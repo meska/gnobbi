@@ -6,6 +6,7 @@
 - Messaggi vocali: lo stato della trascrizione (e della traduzione) e i pulsanti «Annulla», «Scarica» e «Riprova» stanno su una riga allineata; il pulsante che non ci sta va a capo intero.
 - Messaggi vocali: sotto la trascrizione c'è «Traduci», nella lingua di Gnobbi (italiano, inglese, francese, tedesco o spagnolo). La traduzione avviene sul dispositivo, dopo aver scaricato il modello con il tuo consenso; su iPhone serve iOS 26.
 - Modalità debug: nel visualizzatore il riquadro del formato sta in alto a destra sulla riga dei tasti, quando c'è posto, e scompare e ricompare insieme ai comandi.
+- Traduzione dei messaggi, sul dispositivo: «Traduci automaticamente» nelle info della stanza mostra nella tua lingua i messaggi degli altri («Mostra originale» sotto ciascuno), «Traduci» è nel menu del messaggio e nel compositore traduce quello che stai scrivendo, senza inviarlo. Link, codice, emoji e menzioni restano; i modelli si scaricano solo quando lo chiedi. La lingua di lettura si cambia nelle Impostazioni.
 
 ## 0.4.0 - 2026-12-28
 

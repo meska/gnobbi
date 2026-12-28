@@ -20,8 +20,8 @@ pub enum Order {
     Download(Lang),
     CancelDownload,
     DeleteModel,
-    Translate { job: u64, transcript: Transcript, from: Lang, to: Lang, cancel: Arc<AtomicBool> },
-    FetchPair { job: u64, from: String, to: &'static str, cancel: Arc<AtomicBool> },
+    Translate { job: u64, texts: Vec<Zeroizing<String>>, from: Lang, to: Lang, cancel: Arc<AtomicBool> },
+    FetchModels { job: u64, models: Vec<&'static models::Model>, cancel: Arc<AtomicBool> },
 }
 
 /// The translation job of one note.
@@ -40,8 +40,15 @@ pub enum TranslationUpdate {
     Missing { job: u64, mb: u64 },
     Progress { job: u64, percent: u8 },
     Fetched { job: u64, outcome: Result<(), String> },
-    Done { job: u64, text: Zeroizing<String> },
+    Done { job: u64, texts: Vec<Zeroizing<String>> },
     Failed { job: u64, error: SttError },
+}
+
+#[cfg(feature = "mt-local")]
+impl TranslationUpdate {
+    pub fn job(&self) -> u64 {
+        match self { Self::Missing { job, .. } | Self::Progress { job, .. } | Self::Fetched { job, .. } | Self::Done { job, .. } | Self::Failed { job, .. } => *job }
+    }
 }
 
 enum Stage { Fetching, Running }
@@ -147,7 +154,7 @@ impl Run {
             Press::FetchTranslation => {
                 let Some(t) = self.translating.get(&id) else { return };
                 if !matches!(translations(view).get(&id), Some(Row::ConsentPair(_))) { return; }
-                self.orders.push(Order::FetchPair { job: t.job, from: t.from.clone(), to: t.to, cancel: t.cancel.clone() });
+                self.orders.push(Order::FetchModels { job: t.job, models: pair_models(&t.from, t.to), cancel: t.cancel.clone() });
                 translations(view).insert(id, Row::Download(0));
             }
             Press::CancelTranslation | Press::HideTranslation => self.drop_translation(view, &id),
@@ -347,10 +354,10 @@ impl Run {
     /// Hands the shown transcript to the translation worker (again, after the models of its pair arrived).
     fn submit(&mut self, view: &mut View, cache: &TranscriptCache, id: ScopedTimelineId) {
         let Some(Row::Result(text, _)) = rows(view).get(&id) else { return self.drop_translation(view, &id) };
-        let transcript = Transcript { text: Zeroizing::new(text.to_string()), lang: None, engine: self.engine.clone() };
+        let texts = vec![Zeroizing::new(text.to_string())];
         let Some(t) = self.translating.get_mut(&id) else { return };
         t.generation = cache.generation();
-        self.orders.push(Order::Translate { job: t.job, transcript, from: Lang::Tag(t.from.clone()), to: Lang::Tag(t.to.to_owned()), cancel: t.cancel.clone() });
+        self.orders.push(Order::Translate { job: t.job, texts, from: Lang::Tag(t.from.clone()), to: Lang::Tag(t.to.to_owned()), cancel: t.cancel.clone() });
         translations(view).insert(id, Row::Running(None));
     }
 
@@ -370,7 +377,8 @@ impl Run {
             U::Progress { percent, .. } => { translations(view).insert(id, Row::Download(percent)); return; }
             U::Fetched { outcome: Ok(()), .. } => return self.submit(view, cache, id),
             U::Fetched { outcome: Err(message), .. } => end(download_error(&message)),
-            U::Done { text, .. } => {
+            U::Done { mut texts, .. } => {
+                let Some(text) = texts.pop() else { return self.drop_translation(view, &id) };
                 let Some(t) = self.translating.remove(&id) else { return };
                 let row = result(&text, None);
                 let value = Transcript { text, lang: Some(t.to.to_owned()), engine: t.key.engine.clone() };
@@ -474,8 +482,8 @@ impl Back {
             Order::DeleteModel => {
                 if let Ok(path) = models::path(&self.dirs, &models::MODELS[0]) { let _ = std::fs::remove_file(path); }
             }
-            Order::Translate { job, transcript, from, to, cancel } => self.translate(job, transcript, from, to, cancel),
-            Order::FetchPair { job, from, to, cancel } => self.fetch_pair(job, pair_models(&from, to), cancel),
+            Order::Translate { job, texts, from, to, cancel } => self.translate(job, texts, from, to, cancel),
+            Order::FetchModels { job, models, cancel } => self.fetch_pair(job, models, cancel),
             Order::Fetch(_) | Order::CancelFetch => {}
         }
     }
@@ -503,7 +511,7 @@ impl Back {
         self.worker.as_ref().map(|(send, _)| &**send)
     }
 
-    fn translate(&mut self, job: u64, transcript: Transcript, from: Lang, to: Lang, cancel: Arc<AtomicBool>) {
+    fn translate(&mut self, job: u64, texts: Vec<Zeroizing<String>>, from: Lang, to: Lang, cancel: Arc<AtomicBool>) {
         let (Lang::Tag(a), Lang::Tag(b)) = (&from, &to) else { return };
         // Sizes only, no hashing here: the worker verifies each model before loading it.
         let missing: u64 = pair_models(a, b).into_iter().filter(|m| !models::path(&self.dirs, m).is_ok_and(|p| p.is_dir())).map(|m| m.size).sum();
@@ -519,11 +527,11 @@ impl Back {
                 // A damaged model is removed, so that «Retry» asks to download it again.
                 models::open_dir(&dirs, model).map_err(|_| { let _ = models::delete(&dirs, model); SttError::ModelInvalid })
             });
-            let command = TranslateCommand { id: job, transcript, from, to, open, cancel };
+            let command = TranslateCommand { id: job, texts, from, to, open, cancel };
             if self.translator().is_some_and(|send| send(command)) { return; }
         }
         #[cfg(not(feature = "mt-local"))]
-        drop((transcript, cancel));
+        drop((texts, cancel));
         self.translation_pending.push(TranslationUpdate::Failed { job, error: SttError::Engine });
     }
 
@@ -603,7 +611,7 @@ impl Back {
         #[cfg(feature = "mt-local")]
         if let Some((_, receiver)) = &self.translator {
             out.extend(receiver.try_iter().map(|event| Update::Translation(match event {
-                TranslateEvent::Done { id, text } => TranslationUpdate::Done { job: id, text },
+                TranslateEvent::Done { id, texts } => TranslationUpdate::Done { job: id, texts },
                 TranslateEvent::Failed { id, error } => TranslationUpdate::Failed { job: id, error },
             })));
         }
@@ -629,6 +637,16 @@ fn pair_model(pair: &str) -> Option<&'static models::Model> {
 /// The models a translation needs: one, or two through English.
 fn pair_models(from: &str, to: &str) -> Vec<&'static models::Model> {
     matrix_engine::transcribe::translation_route(from, to).unwrap_or_default().iter().filter_map(|pair| pair_model(pair)).collect()
+}
+
+#[cfg(feature = "mt-local")]
+/// The models these (from, to) pairs still need on this device, each once.
+pub fn missing_models(dirs: &AppDirs, pairs: &[(&str, &str)]) -> Vec<&'static models::Model> {
+    let mut out: Vec<&'static models::Model> = Vec::new();
+    for model in pairs.iter().flat_map(|(from, to)| pair_models(from, to)) {
+        if !out.iter().any(|m| m.id == model.id) && !models::path(dirs, model).is_ok_and(|p| p.is_dir()) { out.push(model); }
+    }
+    out
 }
 
 fn download(dirs: &AppDirs, lang: &Lang, cancel: &AtomicBool, percent: &AtomicU8) -> Result<(), String> {
@@ -754,7 +772,7 @@ mod tests {
         let heard = Transcript { text: Zeroizing::new("ciao".into()), lang: Some("it".into()), engine: EngineId::Apple };
         run.on_event(&mut view, &mut cache, TranscribeEvent::Done { id: job, transcript: heard });
         let ordered = |run: &mut Run| std::mem::take(&mut run.orders).into_iter().find_map(|o| match o {
-            Order::Translate { job, transcript, from, to, cancel } => Some((job, transcript.text.to_string(), from, to, cancel)),
+            Order::Translate { job, texts, from, to, cancel } => Some((job, texts[0].to_string(), from, to, cancel)),
             _ => None,
         });
         let shown = |view: &View| view.translations.get(&note).cloned();
@@ -767,7 +785,7 @@ mod tests {
         assert!(matches!(shown(&view), Some(Row::ConsentPair(132))));
         assert!(run.orders.is_empty(), "nothing is downloaded before the consent");
         run.press(&mut view, &mut cache, NEEDS, note.clone(), Press::FetchTranslation);
-        assert!(matches!(run.orders.pop(), Some(Order::FetchPair { to: "fr", .. })));
+        assert!(matches!(run.orders.pop(), Some(Order::FetchModels { .. })));
         run.on_translation(&mut view, &mut cache, TranslationUpdate::Progress { job, percent: 40 });
         assert!(matches!(shown(&view), Some(Row::Download(40))));
         run.on_translation(&mut view, &mut cache, TranslationUpdate::Fetched { job, outcome: Ok(()) });
@@ -777,7 +795,7 @@ mod tests {
         assert!(matches!(shown(&view), Some(Row::Failed(Error::Translation))));
         run.press(&mut view, &mut cache, NEEDS, note.clone(), Press::Translate("fr"));
         let (job, ..) = ordered(&mut run).expect("retry");
-        run.on_translation(&mut view, &mut cache, TranslationUpdate::Done { job, text: Zeroizing::new("salut".into()) });
+        run.on_translation(&mut view, &mut cache, TranslationUpdate::Done { job, texts: vec![Zeroizing::new("salut".into())] });
         assert!(matches!(shown(&view), Some(Row::Result(t, _)) if t.as_str() == "salut"));
         assert!(matches!(view.rows.get(&note), Some(Row::Result(t, _)) if t.as_str() == "ciao"), "the transcript stays");
 
@@ -793,7 +811,7 @@ mod tests {
         let (job, _, _, _, cancel) = ordered(&mut run).expect("a new job");
         run.press(&mut view, &mut cache, NEEDS, note.clone(), Press::Hide);
         assert!(cancel.load(Ordering::Acquire));
-        run.on_translation(&mut view, &mut cache, TranslationUpdate::Done { job, text: Zeroizing::new("hallo".into()) });
+        run.on_translation(&mut view, &mut cache, TranslationUpdate::Done { job, texts: vec![Zeroizing::new("hallo".into())] });
         assert!(shown(&view).is_none() && view.rows.get(&note).is_none());
 
         run.press(&mut view, &mut cache, NEEDS, note.clone(), Press::Start);
@@ -809,7 +827,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("gnobbi-translate-french-{}", std::process::id()));
         let mut back = Back::new(AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") });
         for (job, from, to) in [(1, "fr", "en"), (2, "en", "fr")] {
-            back.exec(Order::Translate { job, transcript: Transcript { text: Zeroizing::new("salut".into()), lang: None, engine: EngineId::Apple }, from: Lang::Tag(from.into()), to: Lang::Tag(to.into()), cancel: Arc::new(AtomicBool::new(false)) });
+            back.exec(Order::Translate { job, texts: vec![Zeroizing::new("salut".into())], from: Lang::Tag(from.into()), to: Lang::Tag(to.into()), cancel: Arc::new(AtomicBool::new(false)) });
             let got = back.poll().into_iter().find_map(|u| if let Update::Translation(TranslationUpdate::Missing { job: j, mb }) = u { (j == job).then_some(mb) } else { None });
             let size = models::MODELS.iter().find(|m| m.id == format!("opus-mt-{from}-{to}")).unwrap().size;
             assert_eq!(got, Some(size / 1_000_000), "{from}>{to}");
@@ -824,7 +842,7 @@ mod tests {
         let size = |pair: &str| pair_model(pair).unwrap().size;
         // Every `Missing` answered to one request: its size in MB.
         let mut asked = |job| {
-            back.exec(Order::Translate { job, transcript: Transcript { text: Zeroizing::new("ciao".into()), lang: None, engine: EngineId::Apple }, from: Lang::Tag("it".into()), to: Lang::Tag("fr".into()), cancel: Arc::new(AtomicBool::new(false)) });
+            back.exec(Order::Translate { job, texts: vec![Zeroizing::new("ciao".into())], from: Lang::Tag("it".into()), to: Lang::Tag("fr".into()), cancel: Arc::new(AtomicBool::new(false)) });
             back.poll().into_iter().filter_map(|u| if let Update::Translation(TranslationUpdate::Missing { mb, .. }) = u { Some(mb) } else { None }).collect::<Vec<_>>()
         };
         assert_eq!(asked(1), [(size("it-en") + size("en-fr")) / 1_000_000]);
@@ -841,7 +859,7 @@ mod tests {
         // The size asked for in the consent is the catalogue's, for each direction and through English.
         let size = |pair: &str| models::MODELS.iter().find(|m| m.id == format!("opus-mt-{pair}")).unwrap().size;
         for (job, from, to, pairs) in [(1, "it", "en", &["it-en"][..]), (2, "en", "it", &["en-it"]), (3, "it", "fr", &["it-en", "en-fr"])] {
-            back.exec(Order::Translate { job, transcript: Transcript { text: Zeroizing::new("ciao".into()), lang: None, engine: EngineId::Apple }, from: Lang::Tag(from.into()), to: Lang::Tag(to.into()), cancel: Arc::new(AtomicBool::new(false)) });
+            back.exec(Order::Translate { job, texts: vec![Zeroizing::new("ciao".into())], from: Lang::Tag(from.into()), to: Lang::Tag(to.into()), cancel: Arc::new(AtomicBool::new(false)) });
             let got = back.poll().into_iter().find_map(|u| if let Update::Translation(TranslationUpdate::Missing { job: j, mb }) = u { (j == job).then_some(mb) } else { None });
             assert_eq!(got, Some(pairs.iter().map(|p| size(p)).sum::<u64>() / 1_000_000), "{from}>{to}");
         }
@@ -855,7 +873,7 @@ mod tests {
         for (job, from, to) in [(1, "es", "en"), (2, "en", "es")] {
             let shown = Row::Result(Arc::new(Zeroizing::new("x".to_owned())), Some(from.into()));
             assert!(crate::transcription::translation_menu(true, to, Some(&shown), None).is_some(), "{from}-{to}");
-            back.exec(Order::Translate { job, transcript: Transcript { text: Zeroizing::new("x".into()), lang: None, engine: EngineId::Apple }, from: Lang::Tag(from.into()), to: Lang::Tag(to.into()), cancel: Arc::new(AtomicBool::new(false)) });
+            back.exec(Order::Translate { job, texts: vec![Zeroizing::new("x".into())], from: Lang::Tag(from.into()), to: Lang::Tag(to.into()), cancel: Arc::new(AtomicBool::new(false)) });
             let got = back.poll().into_iter().find_map(|u| if let Update::Translation(TranslationUpdate::Missing { mb, .. }) = u { Some(mb) } else { None });
             let model = models::MODELS.iter().find(|m| m.id == format!("opus-mt-{from}-{to}")).expect("in the catalogue");
             assert_eq!(got, Some(model.size / 1_000_000));
@@ -875,7 +893,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("gnobbi-translate-german-{}", std::process::id()));
         let mut back = Back::new(AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") });
         for (job, from, to) in [(1, "de", "en"), (2, "en", "de")] {
-            back.exec(Order::Translate { job, transcript: Transcript { text: Zeroizing::new("hallo".into()), lang: None, engine: EngineId::Apple }, from: Lang::Tag(from.into()), to: Lang::Tag(to.into()), cancel: Arc::new(AtomicBool::new(false)) });
+            back.exec(Order::Translate { job, texts: vec![Zeroizing::new("hallo".into())], from: Lang::Tag(from.into()), to: Lang::Tag(to.into()), cancel: Arc::new(AtomicBool::new(false)) });
             let got = back.poll().into_iter().find_map(|u| if let Update::Translation(TranslationUpdate::Missing { job: j, mb }) = u { (j == job).then_some(mb) } else { None });
             let size = models::MODELS.iter().find(|m| m.id == format!("opus-mt-{from}-{to}")).unwrap().size;
             assert_eq!(got, Some(size / 1_000_000), "{from}>{to}");

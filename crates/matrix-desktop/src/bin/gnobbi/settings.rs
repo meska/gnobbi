@@ -283,6 +283,18 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
                     }
                     #[cfg(feature = "stt-whisper")]
                     crate::transcription::settings(ui, &mut rail.transcription, t);
+                    #[cfg(feature = "mt-local")]
+                    if crate::transcription::support() != matrix_engine::transcribe::Availability::Unsupported {
+                        let auto = tr("Auto");
+                        let current = p.translate_to.as_deref().map_or(auto, crate::transcription::language_name);
+                        let mut chosen = p.translate_to.clone();
+                        choice_in(ui, "translate-to", tr("Translate to"), current, |ui| {
+                            ui.selectable_value(&mut chosen, None, auto);
+                            for &code in crate::transcription::LANGS { ui.selectable_value(&mut chosen, Some(code.to_owned()), crate::transcription::language_name(code)); }
+                        });
+                        changed |= chosen != p.translate_to;
+                        p.translate_to = chosen;
+                    }
                     section(ui, tr("Notifications"), t);
                     changed |= switch(ui, tr("Notifications"), &mut p.notifications, t);
                     let push = crate::push_choice::providers();
@@ -396,6 +408,7 @@ pub fn persist(dirs: Option<&AppDirs>, p: &Preferences) {
             saved.close_to_tray = new.close_to_tray;
             saved.update_check_enabled = new.update_check_enabled;
             saved.language = new.language;
+            saved.translate_to = new.translate_to;
             saved.text_size = new.text_size;
             saved.density = new.density;
             saved.auto_download = new.auto_download;

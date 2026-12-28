@@ -115,6 +115,9 @@ fn roundtrip_keeps_values() {
         layout_boxes: false,
         origin_labels: false,
         media_cache_mb: 5120,
+        translate_rooms: ["!r:x".to_owned()].into(),
+        translate_to: Some("de".into()),
+        translate_out: [("!r:x".to_owned(), "en".to_owned())].into(),
     };
     p.save(&d).unwrap();
     assert_eq!(Preferences::load(&d), p);

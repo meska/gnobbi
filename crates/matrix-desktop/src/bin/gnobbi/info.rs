@@ -34,7 +34,7 @@ pub fn members_block(have_list: bool, failed: bool) -> MembersBlock {
     if have_list { MembersBlock::List } else if failed { MembersBlock::Failed } else { MembersBlock::Loading }
 }
 
-pub fn show(ui: &mut egui::Ui, room: &SidebarRoom, members: Option<&crate::members::MemberList>, members_failed: bool, admin: Option<&crate::members::Admin>, knocks: Option<&mut crate::knocks::State>, me: &str, aliases: &mut AliasView, (status, hidden_status): (&mut matrix_desktop::StatusChoice, usize), upgrade: bool, developer: Option<Option<&matrix_engine::room_cache::RoomCache>>, avatars: &crate::avatar::Avatars, t: &DesignTokens) -> Out {
+pub fn show(ui: &mut egui::Ui, room: &SidebarRoom, members: Option<&crate::members::MemberList>, members_failed: bool, admin: Option<&crate::members::Admin>, knocks: Option<&mut crate::knocks::State>, me: &str, aliases: &mut AliasView, (status, hidden_status): (&mut matrix_desktop::StatusChoice, usize), upgrade: bool, developer: Option<Option<&matrix_engine::room_cache::RoomCache>>, avatars: &crate::avatar::Avatars, translate: Option<&mut bool>, t: &DesignTokens) -> Out {
     let mut out = Out::default();
     let area = egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
         ui.add_space(16.);
@@ -81,6 +81,16 @@ pub fn show(ui: &mut egui::Ui, room: &SidebarRoom, members: Option<&crate::membe
                 }
             });
         });
+        if let Some(on) = translate {
+            ui.add_space(8.);
+            ui.horizontal(|ui| {
+                ui.add_space(f32::from(crate::metrics::PAGE_MARGIN));
+                ui.with_layout(crate::dir::col(), |ui| {
+                    ui.set_max_width(ui.available_width() - f32::from(crate::metrics::PAGE_MARGIN));
+                    crate::settings::switch(ui, i18n::t("Translate automatically"), on, t);
+                });
+            });
+        }
         ui.add_space(8.);
         ui.horizontal(|ui| {
             ui.add_space(f32::from(crate::metrics::PAGE_MARGIN));
@@ -1310,7 +1320,7 @@ mod developer_tests {
                 if panel {
                     let (mut status, mut input) = (Default::default(), String::new());
                     let mut view = super::AliasView { data: None, error: None, input: &mut input, action: None };
-                    super::show(ui, &room, None, false, None, None, "@me:t", &mut view, (&mut status, 0), false, on.then_some(Some(&cache)), &Default::default(), &tokens);
+                    super::show(ui, &room, None, false, None, None, "@me:t", &mut view, (&mut status, 0), false, on.then_some(Some(&cache)), &Default::default(), None, &tokens);
                 } else {
                     let (mut action, mut confirm, mut moderation, mut close) = (None, None, None, false);
                     super::card(ui, "@a:t", &profile, None, false, false, false, false, false, false, &crate::avatar::Avatar::Missing, &mut action, &mut confirm, &mut moderation, &mut close, json.as_deref(), &tokens);

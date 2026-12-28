@@ -17,7 +17,7 @@ windows-vault = ["sdk", "dep:windows", "dep:getrandom"]
 sdk = ["dep:windows", "dep:jni", "dep:ndk-context", "dep:tracing", "dep:matrix-sdk", "dep:matrix-sdk-base", "dep:tokio", "dep:url", "dep:reqwest", "dep:serde_json", "dep:matrix-sdk-store-encryption", "dep:image", "dep:avif-parse", "dep:rav1d", "dep:libc", "dep:resvg", "dep:rqrr", "dep:mime_guess", "dep:matrix-sdk-crypto", "dep:matrix-sdk-ui", "dep:eyeball-im", "dep:futures-util", "dep:pulldown-cmark", "dep:gnobbi-nse", "dep:getrandom", "dep:sha2", "dep:serde"]
 stt-whisper = ["sdk", "dep:whisper-rs"]
 # Local translation of transcripts (src/translate.rs): CTranslate2 on the ruy backend, never MKL or CUDA.
-mt-local = ["sdk", "dep:ct2rs"]
+mt-local = ["sdk", "dep:ct2rs", "dep:whichlang"]
 # Apple 26 SpeechAnalyzer backend (Swift wrapper in packaging/apple/stt); no extra crates, off in every package until TV-20.
 stt-apple = ["sdk"]
 
@@ -30,6 +30,7 @@ matrix-sdk-base = { version = "=0.20.1", optional = true, default-features = fal
 opus-pure = "=0.2.6"
 # Tracks of a WebM/Matroska video (src/media_format.rs) and, on Apple, its repacking (src/video_webm.rs).
 matroska-demuxer = "=0.8.3"
+whichlang = { version = "0.1.1", optional = true }
 ct2rs = { version = "=0.12.0", optional = true, default-features = false, features = ["sentencepiece", "ruy"] }
 mime_guess = { version = "=2.0.5", optional = true, default-features = false }
 resvg = { version = "=0.51.0", optional = true, default-features = false }

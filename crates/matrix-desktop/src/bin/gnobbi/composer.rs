@@ -29,6 +29,22 @@ pub enum Mode {
     Edit,
 }
 
+/// Ctx key of [`Translate`]: present when the draft can be translated.
+pub const TRANSLATE: &str = "composer-translate";
+/// Ctx key of the [`TranslateAct`] the bar asks for.
+pub const TRANSLATE_ACT: &str = "composer-translate-act";
+
+#[derive(Clone, Default)]
+pub struct Translate {
+    /// The draft is a translation: the menu offers what was written.
+    pub translated: bool,
+    /// The language chosen last in this room, listed first.
+    pub last: Option<&'static str>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TranslateAct { To(&'static str), Original }
+
 /// Returns the text to send when Enter was pressed on a non-empty draft.
 /// Suffix of the widget ids of the thread drawer's composer, so it can sit beside the main one.
 pub const THREAD: &str = "-thread";
@@ -104,6 +120,8 @@ fn show_bar(ui: &mut egui::Ui, scope: &str, draft: &mut String, mode: Mode, mut 
     ui.data_mut(|d| d.insert_temp(ime_id, ime_event.unwrap_or(composing)));
     let enter = enter && !composing && ime_event.is_none();
     let has_attachment = attachment.is_some();
+    // The room composer only, with something written.
+    let translate = ui.data(|d| d.get_temp::<Translate>(egui::Id::new(TRANSLATE))).filter(|_| scope.is_empty() && !draft.trim().is_empty());
     let error_id = nid("composer-image-error");
     feed_keyboard_content(ui, nid("composer-text"), matrix_desktop::soft_keyboard::take_content);
     if let Some(gif) = take_gif_input(ui, nid("composer-text"), mode != Mode::Edit && recording.is_none()) {
@@ -211,8 +229,8 @@ fn show_bar(ui: &mut egui::Ui, scope: &str, draft: &mut String, mode: Mode, mut 
         if crate::mobile::phone(ui.ctx()) { ui.spacing_mut().item_spacing.x = 0.; }
         if !touch { ui.add_space(12.); }
         // All on the right: text, attach (menu), then the mic/send slot.
-        let slots = 2. + extra as f32;
-        let w = if touch { pill_x.end() - pill_x.start() - PHONE_TEXT_PAD - (1. + grow) * slot - 8. } else { ui.available_width() - slots * slot - (slots + 1.) * gap - 12. }.max(80.); // Keep the right gap close to the 12 px left pad.
+        let slots = 2. + extra as f32 + f32::from(translate.is_some());
+        let w = if touch { pill_x.end() - pill_x.start() - PHONE_TEXT_PAD - (1. + grow + f32::from(translate.is_some())) * slot - 8. } else { ui.available_width() - slots * slot - (slots + 1.) * gap - 12. }.max(80.); // Keep the right gap close to the 12 px left pad.
         let id = nid("composer-text");
         format_shortcuts(ui, id, draft);
         // Borderless like Telegram; grows with the text up to 8 rows, then scrolls. The 6 px vertical padding makes one row as tall as the icon buttons.
@@ -253,6 +271,11 @@ fn show_bar(ui: &mut egui::Ui, scope: &str, draft: &mut String, mode: Mode, mut 
         ui.spacing_mut().item_spacing.y = 0.; // else the space above adds a gap and the icons sit lower than the text
         ui.add_space((text_h - slot).max(0.));
         ui.horizontal(|ui| {
+        if let Some(state) = &translate {
+            // Phone: inside the pill, before the emoji.
+            let rect = if touch { crate::dir::flip(bar, egui::Rect::from_min_size(egui::pos2(pill_x.end() - (2. + grow) * slot, top + text_h.max(slot) - slot), egui::Vec2::splat(slot))) } else { ui.allocate_exact_size(egui::Vec2::splat(slot), egui::Sense::hover()).0 };
+            translate_button(ui, rect, &format!("composer-translate{scope}"), state);
+        }
         // Wide desktop: the Emoji and Sticker buttons sit before the attach one.
         let wide: Vec<egui::Rect> = (0..extra).map(|_| ui.allocate_exact_size(egui::Vec2::splat(slot), egui::Sense::hover()).0).collect();
         let mut wide = wide.into_iter();
@@ -2115,6 +2138,27 @@ fn icon_at(ui: &mut egui::Ui, rect: egui::Rect, id: &str, icon: Icon, alpha: f32
     let color = id.starts_with("composer-send").then(|| ui.visuals().hyperlink_color);
     let resp = crate::icons::button_at(ui, rect, egui::Id::new(id), icon, id.starts_with("composer-send"), crate::metrics::get().icon, label, color, active, alpha);
     if active && !crate::mobile::touch() { resp.on_hover_text(label) } else { resp }
+}
+
+#[cfg(not(feature = "stt-whisper"))]
+fn translate_button(_: &mut egui::Ui, _: egui::Rect, _: &str, _: &Translate) {}
+
+#[cfg(feature = "stt-whisper")]
+/// «Translate»: the languages, the room's last one first; after a translation also the way back.
+fn translate_button(ui: &mut egui::Ui, rect: egui::Rect, id: &str, state: &Translate) {
+    let button = icon_at(ui, rect, id, Icon::Globe, 1., true, i18n::t("Translate"));
+    let mut act = None;
+    egui::Popup::menu(&button).show(|ui| {
+        crate::list::menu_style(ui);
+        if state.translated && ui.button(i18n::t("Show original")).clicked() { act = Some(TranslateAct::Original); }
+        let codes = state.last.into_iter().chain(crate::transcription::LANGS.iter().copied().filter(|c| Some(*c) != state.last));
+        for code in codes {
+            if ui.button(crate::transcription::language_name(code)).clicked() { act = Some(TranslateAct::To(code)); }
+        }
+    });
+    if let Some(act) = act {
+        ui.data_mut(|d| d.insert_temp(egui::Id::new(TRANSLATE_ACT), act));
+    }
 }
 
 /// A phone button inside the pill, in `rect`: `disc` is (fill, ink) of the send disc, none for the emoji icon; a press darkens it. Clickable only when `active`.

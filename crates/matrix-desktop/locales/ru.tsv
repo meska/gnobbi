@@ -1164,3 +1164,8 @@ emoji	Pin	Булавка
 	End call	Завершить звонок
 	Call failed	Не удалось позвонить
 	Calls are not available on this server	Звонки недоступны на этом сервере
+	Translate automatically	Переводить автоматически
+	Translate to	Перевести на
+	Show original	Показать оригинал
+	Show translation	Показать перевод
+	Nothing to translate	Нечего переводить

@@ -1009,3 +1009,8 @@ tab	Join	Intra
 	End call	Vocationem fini
 	Call failed	Vocatio defecit
 	Calls are not available on this server	Vocationes in hoc servitore praesto non sunt
+	Translate automatically	Sua sponte vertere
+	Translate to	Verte in
+	Show original	Exemplar ostende
+	Show translation	Versionem ostende
+	Nothing to translate	Nihil vertendum

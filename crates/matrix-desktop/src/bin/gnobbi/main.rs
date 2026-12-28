@@ -125,10 +125,53 @@ mod touch_menu;
 mod transcription;
 #[cfg(feature = "stt-whisper")]
 mod speech_job;
+#[cfg(feature = "mt-local")]
+mod msg_translate;
 mod video_ui;
 mod viewer;
 mod wallpaper;
 use session::Session;
+
+/// Above the composer: the translation bar (models, draft), and what the composer's button shows.
+#[cfg(feature = "mt-local")]
+fn translate_before(ui: &mut egui::Ui, s: &mut Session, prefs: &Preferences, dirs: Option<&AppDirs>, t: &DesignTokens) {
+    let room = s.draft_scope.clone();
+    if let (Some(room), Some(dirs)) = (&room, dirs)
+        && let Some(bar) = s.translate.bar(dirs, room)
+        && let Some(press) = msg_translate::show_bar(ui, &bar, t)
+    {
+        match press {
+            msg_translate::Press::Download => s.translate.download(dirs, room),
+            msg_translate::Press::Cancel => s.translate.cancel(),
+        }
+        ui.ctx().request_repaint();
+    }
+    let last = room.and_then(|r| prefs.translate_out.get(r.room_id.as_str())).and_then(|code| msg_translate::served(code));
+    let state = composer::Translate { translated: s.draft_is_translated(), last };
+    ui.data_mut(|d| d.insert_temp(egui::Id::new(composer::TRANSLATE), state));
+}
+
+/// What the composer's «Translate» was asked for; the language is remembered for the room.
+#[cfg(feature = "mt-local")]
+fn translate_after(ctx: &egui::Context, s: &mut Session, prefs: &mut Preferences, dirs: Option<&AppDirs>) {
+    let id = egui::Id::new(composer::TRANSLATE_ACT);
+    let asked = ctx.data_mut(|d| { let act = d.get_temp::<composer::TranslateAct>(id); d.remove::<composer::TranslateAct>(id); act });
+    let Some(act) = asked else { return };
+    match act {
+        composer::TranslateAct::Original => s.restore_draft(),
+        composer::TranslateAct::To(code) => {
+            s.translate_draft(code, ctx);
+            if let Some(room) = s.draft_scope.as_ref().map(|r| r.room_id.as_str().to_owned()) {
+                prefs.translate_out.insert(room, code.to_owned());
+                if let Some(dirs) = dirs {
+                    let out = prefs.translate_out.clone();
+                    Preferences::update_later(dirs, move |p| p.translate_out = out, |e| matrix_domain::qeprintln!("translation language not saved: {e}"));
+                }
+            }
+        }
+    }
+    ctx.request_repaint();
+}
 
 /// Avatar fallback colour (identity, not theme).
 pub const AVATAR: u32 = matrix_desktop::AVATAR_FALLBACK;
@@ -961,6 +1004,11 @@ impl eframe::App for App {
         session.set_system_video(self.prefs.system_video);
         session.developer = self.prefs.debug;
         session.origin_labels = self.prefs.shows_origin_labels();
+        #[cfg(feature = "mt-local")]
+        {
+            let to = self.prefs.translate_to.as_deref().and_then(msg_translate::served).or_else(|| msg_translate::served(i18n::current()));
+            session.translate.configure(&self.prefs.translate_rooms, to);
+        }
         session.presence_event = presence;
         session.watching = watching;
         session.poll(ctx, self.prefs.notifications, self.prefs.message_preview);
@@ -2314,6 +2362,8 @@ impl App {
             let upgrade = matrix_engine::upgrade_offered(room.info.upgradable_from.as_deref(), s.recommended_version.as_deref());
             let mut view = info::AliasView { data: s.aliases.as_ref(), error: s.alias_error, input: &mut alias_input, action: None };
             let below = composer_height(ui.ctx());
+            let mut translate = cfg!(feature = "mt-local").then(|| self.prefs.translate_rooms.contains(&room_id));
+            let translate_was = translate;
             layout::side_panel(ui, "info", (!single).then_some(300.), below, |ui, width, _| dir::panel_end("info").exact_size(width).resizable(false).show_separator_line(false).frame(bar(t)).show(ui, |ui| dir::scope(ui, |ui| {
                 let admin = s.admin.as_ref().filter(|a| a.scope == room.scope);
                 // With no chat header above, a page keeps its own air from the top edge.
@@ -2328,7 +2378,7 @@ impl App {
                             back = icons::button(ui, icons::Icon::CaretLeft, false, i18n::t("Back")).clicked();
                         });
                     }
-                    out = info::show(ui, room, s.members.as_ref(), s.members_failed, admin, s.knocks.as_mut().filter(|k| k.scope == room.scope), &s.user, &mut view, (&mut status, hidden_status), upgrade, s.developer.then(|| s.room_cache.as_ref().filter(|(c, _)| *c == room.scope).and_then(|(_, d)| d.as_ref())), &s.avatars, t);
+                    out = info::show(ui, room, s.members.as_ref(), s.members_failed, admin, s.knocks.as_mut().filter(|k| k.scope == room.scope), &s.user, &mut view, (&mut status, hidden_status), upgrade, s.developer.then(|| s.room_cache.as_ref().filter(|(c, _)| *c == room.scope).and_then(|(_, d)| d.as_ref())), &s.avatars, translate.as_mut(), t);
                 }
             })));
             alias_action = view.action.take();
@@ -2338,6 +2388,13 @@ impl App {
             if let Some(s) = &mut self.session {
                 if out.retry_members { s.retry_members(); }
                 s.members_page = (s.members_page && !page_back) || out.members_page;
+            }
+            if translate != translate_was && let Some(on) = translate {
+                if on { self.prefs.translate_rooms.insert(room_id.clone()); } else { self.prefs.translate_rooms.remove(&room_id); }
+                if let Some(dirs) = self.dirs.as_ref() {
+                    let rooms = self.prefs.translate_rooms.clone();
+                    Preferences::update_later(dirs, move |p| p.translate_rooms = rooms, |e| matrix_domain::qeprintln!("translation switch not saved: {e}"));
+                }
             }
             if status != status_was && let Some(s) = &mut self.session {
                 s.status_choices.set(&room_id, status);
@@ -2465,7 +2522,7 @@ impl App {
             && let Some(mut th) = s.thread.take()
         {
             let (mut close, mut out) = (false, info::ThreadOut::default());
-            let mut acts = timeline::Acts { #[cfg(feature = "stt-whisper")] speech: s.speech.frame(), now_playing: s.audio_now(), wishes: s.ops.wishes().to_vec(), transfer: s.transfer(), saved: s.saved_ids(), auto: Some(s.auto_view()), previews: s.previews_view(), origin_labels: s.origin_labels, ..Default::default() };
+            let mut acts = timeline::Acts { #[cfg(feature = "stt-whisper")] speech: s.speech.frame(), #[cfg(feature = "mt-local")] translate: s.translate.frame(), now_playing: s.audio_now(), wishes: s.ops.wishes().to_vec(), transfer: s.transfer(), saved: s.saved_ids(), auto: Some(s.auto_view()), previews: s.previews_view(), origin_labels: s.origin_labels, ..Default::default() };
             // The notified reply: scrolled to and lit once the thread's page holds it.
             let mut jump = None;
             if th.loaded && let Some((id, history)) = s.thread_flash.as_ref().zip(th.history.as_ref())
@@ -2545,6 +2602,11 @@ impl App {
             if let Some(id) = acts.play.take() { s.play_audio(id); }
             #[cfg(feature = "stt-whisper")]
             if let Some((id, press)) = acts.speech.action.take() { s.speech_act(id, press, ui.ctx()); }
+            #[cfg(feature = "mt-local")]
+            {
+                s.translate.take(std::mem::take(&mut acts.translate));
+                if !s.translate.orders.is_empty() { ui.ctx().request_repaint(); }
+            }
             if let Some((id, frac, phase)) = acts.scrub.take() { s.scrub_audio(&id, frac, phase); }
             s.reaction_acts(std::mem::take(&mut acts.react), ui.ctx(), t);
             if acts.open_link.is_some() { self.pending_web = acts.open_link; }
@@ -2647,6 +2709,8 @@ impl App {
                 let mut pasted_image = None;
                 let mut voice_act = None;
                 s.focus_feedback_composer(ui.ctx());
+                #[cfg(feature = "mt-local")]
+                translate_before(ui, s, &self.prefs, self.dirs.as_ref(), t);
                 let members = s.members.as_ref().map_or(&[][..], |l| l.rows());
                 let recording = s.recording(&session::Target::Room);
                 let mut stop = None;
@@ -2671,6 +2735,8 @@ impl App {
                     cancel = composer::quote_bar(ui, &title, &row.map(composer::quote_line).unwrap_or_default(), t);
                 }
                 to_send = composer::show(ui, "", &mut s.draft, mode, s.attachment.as_mut(), &mut attach_acts, &mut open_poll, &mut picked_files, &mut pasted_image, recording, &mut voice_act, &members, &mut s.mentions, Some((&mut s.stickers, &s.avatars)), t);
+                #[cfg(feature = "mt-local")]
+                translate_after(ui.ctx(), s, &mut self.prefs, self.dirs.as_ref());
                 if let Some(id) = stop { s.cancel_upload(&id); } // after the composer: `members` borrows the session until then
                 if let Some(image) = pasted_image {
                     s.attach_image(image, session::Target::Room);
@@ -2774,7 +2840,7 @@ impl App {
                 s.flash.clear_if_over(now, still);
                 if let Some(after) = s.flash.repaint_in(now, still) { ui.ctx().request_repaint_after(after); }
                 let flash = s.flash.lit(now, still).cloned();
-                let mut acts = timeline::Acts { #[cfg(feature = "stt-whisper")] speech: s.speech.frame(), now_playing: s.audio_now(), flash_alpha: flash.as_ref().map_or(0., |id| s.flash.opacity_for(id, now, still)), flash_term: s.flash.term().map(str::to_owned), flash, lift: s.lift.as_ref().map(|l| (l.id.clone(), l.lifted())), wishes: s.ops.wishes().to_vec(), transfer: s.transfer(), saved: s.saved_ids(), auto: Some(s.auto_view()), previews: s.previews_view(), video_frames: s.video_frames(), origin_labels: s.origin_labels, ..Default::default() };
+                let mut acts = timeline::Acts { #[cfg(feature = "stt-whisper")] speech: s.speech.frame(), #[cfg(feature = "mt-local")] translate: s.translate.frame(), now_playing: s.audio_now(), flash_alpha: flash.as_ref().map_or(0., |id| s.flash.opacity_for(id, now, still)), flash_term: s.flash.term().map(str::to_owned), flash, lift: s.lift.as_ref().map(|l| (l.id.clone(), l.lifted())), wishes: s.ops.wishes().to_vec(), transfer: s.transfer(), saved: s.saved_ids(), auto: Some(s.auto_view()), previews: s.previews_view(), video_frames: s.video_frames(), origin_labels: s.origin_labels, ..Default::default() };
                 let jump = s.search_jump.as_ref().and_then(|(id, _)| messages.events().iter().position(|e| e.id.id == matrix_domain::TimelineId::Server(id.clone())));
                 let room = s.sidebar.selected();
                 let members = room.map_or(3, |r| r.info.joined_members);
@@ -2867,6 +2933,14 @@ impl App {
                 }
                 #[cfg(feature = "stt-whisper")]
                 if let Some((id, press)) = acts.speech.action.take() { s.speech_act(id, press, ui.ctx()); }
+                #[cfg(feature = "mt-local")]
+                {
+                    // Under the lifted touch menu the chat takes nothing.
+                    if s.lift.as_ref().is_some_and(|l| !l.desktop) { acts.translate.click = None; }
+                    s.translate.take(std::mem::take(&mut acts.translate));
+                    // The orders go out with the next pump: an idle app draws no frame by itself.
+                    if !s.translate.orders.is_empty() { ui.ctx().request_repaint(); }
+                }
                 if let Some((id, frac, phase)) = acts.scrub.take() { s.scrub_audio(&id, frac, phase); }
                 if let Some((id, ix)) = acts.vote {
                     s.vote(id, ix);

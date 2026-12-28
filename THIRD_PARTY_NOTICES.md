@@ -874,6 +874,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - wgpu-hal 30.0.2 — MIT OR Apache-2.0 — https://github.com/gfx-rs/wgpu
 - wgpu-naga-bridge 30.0.2 — MIT OR Apache-2.0 — https://github.com/gfx-rs/wgpu
 - wgpu-types 30.0.2 — MIT OR Apache-2.0 — https://github.com/gfx-rs/wgpu
+- whichlang 0.1.1 — MIT — https://github.com/quickwit-oss/whichlang
 - whisper-rs 0.16.0 — Unlicense — https://codeberg.org/tazz4843/whisper-rs
 - whisper-rs-sys 0.15.0 — Unlicense — https://codeberg.org/tazz4843/whisper-rs — bundles whisper.cpp and ggml (MIT), see "Native code" below.
 - wide 0.7.33 — Zlib OR Apache-2.0 OR MIT — https://github.com/Lokathor/wide

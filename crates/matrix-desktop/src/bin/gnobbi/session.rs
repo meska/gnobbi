@@ -617,6 +617,12 @@ pub struct Session {
     speech_back: crate::speech_job::Back,
     #[cfg(feature = "stt-whisper")]
     translation: crate::speech_job::Translation,
+    /// Translation of messages and of the draft.
+    #[cfg(feature = "mt-local")]
+    pub translate: crate::msg_translate::Run,
+    /// The draft before its translation and after: «Show original» puts the first back while the second is untouched.
+    #[cfg(feature = "mt-local")]
+    draft_translated: Option<(matrix_domain::RoomScope, zeroize::Zeroizing<String>, zeroize::Zeroizing<String>)>,
     /// Sender photos by mxc; `None` = asked and none came (initials stay).
     pub avatars: crate::avatar::Avatars,
     avatar_failed: std::collections::HashMap<String, std::time::Instant>,
@@ -974,6 +980,10 @@ impl Session {
             speech_back: crate::speech_job::Back::new(dirs.clone()),
             #[cfg(feature = "stt-whisper")]
             translation: crate::speech_job::Translation::new(dirs.clone()),
+            #[cfg(feature = "mt-local")]
+            translate: Default::default(),
+            #[cfg(feature = "mt-local")]
+            draft_translated: None,
             avatars: Default::default(),
             avatar_failed: Default::default(),
             member_avatars: Vec::new(),
@@ -1654,6 +1664,37 @@ impl Session {
     pub fn clear_transcripts(&mut self) {
         self.transcripts.clear();
         self.speech_run.reset(&mut self.speech);
+        #[cfg(feature = "mt-local")]
+        { self.translate.reset(); self.draft_translated = None; }
+    }
+
+    /// The translated draft takes the place of what was written, unless it changed meanwhile.
+    #[cfg(feature = "mt-local")]
+    fn apply_translated_draft(&mut self) {
+        let Some((scope, done)) = self.translate.draft_done.take() else { return };
+        if self.draft_scope.as_ref() != Some(&scope) || self.draft != *done.source { return; }
+        self.draft = done.text.to_string();
+        self.draft_translated = Some((scope, done.source, done.text));
+    }
+
+    /// The draft is the translation just made: «Show original» can undo it.
+    #[cfg(feature = "mt-local")]
+    pub fn draft_is_translated(&self) -> bool {
+        self.draft_translated.as_ref().is_some_and(|(scope, _, text)| self.draft_scope.as_ref() == Some(scope) && self.draft == **text)
+    }
+
+    #[cfg(feature = "mt-local")]
+    pub fn restore_draft(&mut self) {
+        if self.draft_is_translated() && let Some((_, source, _)) = self.draft_translated.take() { self.draft = source.to_string(); }
+    }
+
+    /// «Translate» in the composer: of the original when the draft is already a translation.
+    #[cfg(feature = "mt-local")]
+    pub fn translate_draft(&mut self, to: &'static str, ctx: &egui::Context) {
+        self.restore_draft();
+        let Some(scope) = self.draft_scope.clone() else { return };
+        self.speech_back.set_ctx(ctx);
+        self.translate.write(scope, &self.draft, &self.mentions, i18n::current(), to);
     }
 
     /// A press on a voice note (bubble or menu), or on the «Transcription» settings.
@@ -1701,8 +1742,15 @@ impl Session {
                 Update::Progress(percent) => self.speech_run.on_download_progress(&mut self.speech, percent),
                 Update::Downloaded(outcome) => self.speech_run.on_download(&mut self.speech, &mut self.transcripts, avail, outcome),
                 Update::Event(event) => self.speech_run.on_event(&mut self.speech, &mut self.transcripts, event),
+                #[cfg(feature = "mt-local")]
+                Update::Translation(update) if update.job() & crate::msg_translate::JOBS != 0 => self.translate.on_update(update),
                 Update::Translation(update) => self.speech_run.on_translation(&mut self.speech, &mut self.transcripts, update),
             }
+        }
+        #[cfg(feature = "mt-local")]
+        {
+            self.apply_translated_draft();
+            for order in std::mem::take(&mut self.translate.orders) { self.speech_back.exec(order); }
         }
         for order in std::mem::take(&mut self.speech_run.orders) {
             match order {
@@ -3514,6 +3562,8 @@ impl Session {
                     if events.is_empty() { self.transcripts.invalidate_room(account, room); } else { for event in events { self.transcripts.invalidate(account, room, event); } }
                     // The view and the job in flight go with the cache: no late answer comes back.
                     self.speech_run.forget(&mut self.speech, account, Some(room), events);
+                    #[cfg(feature = "mt-local")]
+                    self.translate.forget(account, Some(room), events);
                 }
             }
             return true;

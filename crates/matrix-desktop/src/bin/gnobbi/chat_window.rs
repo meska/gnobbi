@@ -290,7 +290,7 @@ pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::pa
                     let upgrade = matrix_engine::upgrade_offered(room.info.upgradable_from.as_deref(), s.recommended_version.as_deref());
                     let mut aliases = crate::info::AliasView { data: p.aliases.as_ref(), error: p.alias_error, input: &mut p.alias_input, action: None };
                     let developer = s.developer.then(|| p.room_cache.as_ref().and_then(|c| c.as_ref()));
-                    out = crate::info::show(ui, room, p.members.as_ref(), p.members_failed, admin, s.knocks.as_mut().filter(|k| k.scope == *scope), &s.user, &mut aliases, (&mut status, hidden), upgrade, developer, &s.avatars, t);
+                    out = crate::info::show(ui, room, p.members.as_ref(), p.members_failed, admin, s.knocks.as_mut().filter(|k| k.scope == *scope), &s.user, &mut aliases, (&mut status, hidden), upgrade, developer, &s.avatars, None, t);
                     alias_action = aliases.action.take();
                     ask_version = room.info.upgradable_from.is_some();
                     if status != was {

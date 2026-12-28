@@ -514,6 +514,12 @@ pub struct Preferences {
     pub auto_download: crate::auto_download::AutoDownload,
     /// «Cache dei media»: its largest size on this device, one of `MEDIA_CACHE_MB` (in MiB).
     pub media_cache_mb: u32,
+    /// Rooms with «Translate automatically» on (ids only, never text).
+    pub translate_rooms: BTreeSet<String>,
+    /// The language messages are translated into; `None` = the app language.
+    pub translate_to: Option<String>,
+    /// The language last chosen to translate what is written, by room.
+    pub translate_out: std::collections::BTreeMap<String, String>,
 }
 
 /// The sizes «Cache dei media» offers, in MiB: 500 MB, 1, 2, 5, 10 GB.
@@ -563,6 +569,9 @@ impl Default for Preferences {
             density: Density::System,
             auto_download: Default::default(),
             media_cache_mb: MEDIA_CACHE_DEFAULT_MB,
+            translate_rooms: BTreeSet::new(),
+            translate_to: None,
+            translate_out: Default::default(),
         }
     }
 }
@@ -746,6 +755,11 @@ impl Preferences {
             media_cache_mb: map.get("media_cache_mb").and_then(Value::as_u64)
                 .and_then(|mb| MEDIA_CACHE_MB.into_iter().find(|&offered| u64::from(offered) == mb))
                 .unwrap_or(MEDIA_CACHE_DEFAULT_MB),
+            translate_rooms: map.get("translate_rooms").and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect()).unwrap_or_default(),
+            translate_to: map.get("translate_to").and_then(Value::as_str).map(str::to_owned),
+            translate_out: map.get("translate_out").and_then(Value::as_object)
+                .map(|m| m.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned()))).collect()).unwrap_or_default(),
             no_recovery_offer_accounts: map
                 .get("no_recovery_offer")
                 .and_then(Value::as_array)
@@ -819,7 +833,7 @@ impl Preferences {
     }
 
     fn encode(&self, map: &mut serde_json::Map<String, Value>) {
-        let body = json!({ "theme": self.theme.map_or("system", Theme::name), "accent": self.accent.map_or("system", Accent::name), "debug": self.debug, "frame_times": self.frame_times, "layout_boxes": self.layout_boxes, "origin_labels": self.origin_labels, "read_receipts": self.read_receipts, "auto_night": self.auto_night.name(), "wallpaper": self.wallpaper.name(), "font": self.font.name(), "icon": self.icon.name(), "hide_deleted": self.hide_redacted, "show_status": self.show_status, "close_to_tray": self.close_to_tray, "notifications": self.notifications, "desktop_entry_dont_ask": self.desktop_entry_dont_ask, "update_check_enabled": self.update_check_enabled, "last_check": self.last_check, "max_build_seen": self.max_build_seen, "bad_builds": self.bad_builds, "update_base": self.update_base, "list_width": self.list_width, "message_preview": self.message_preview, "link_previews": self.link_previews, "video_viewer_muted": self.video_viewer_muted, "auto_maps": self.auto_maps, "system_video": self.system_video, "video_autoplay": self.video_autoplay, "unified_list": self.unified_list, "unified_all": self.unified_all, "thread_width": self.thread_width, "emoji_dock": self.emoji_dock, "emoji_sticker_tab": self.emoji_sticker_tab, "language": self.language.code(), "text_size": self.text_size.name(), "density": self.density.name(), "auto_download": self.auto_download.to_json(), "media_cache_mb": self.media_cache_mb });
+        let body = json!({ "theme": self.theme.map_or("system", Theme::name), "accent": self.accent.map_or("system", Accent::name), "debug": self.debug, "frame_times": self.frame_times, "layout_boxes": self.layout_boxes, "origin_labels": self.origin_labels, "read_receipts": self.read_receipts, "auto_night": self.auto_night.name(), "wallpaper": self.wallpaper.name(), "font": self.font.name(), "icon": self.icon.name(), "hide_deleted": self.hide_redacted, "show_status": self.show_status, "close_to_tray": self.close_to_tray, "notifications": self.notifications, "desktop_entry_dont_ask": self.desktop_entry_dont_ask, "update_check_enabled": self.update_check_enabled, "last_check": self.last_check, "max_build_seen": self.max_build_seen, "bad_builds": self.bad_builds, "update_base": self.update_base, "list_width": self.list_width, "message_preview": self.message_preview, "link_previews": self.link_previews, "video_viewer_muted": self.video_viewer_muted, "auto_maps": self.auto_maps, "system_video": self.system_video, "video_autoplay": self.video_autoplay, "unified_list": self.unified_list, "unified_all": self.unified_all, "thread_width": self.thread_width, "emoji_dock": self.emoji_dock, "emoji_sticker_tab": self.emoji_sticker_tab, "language": self.language.code(), "text_size": self.text_size.name(), "density": self.density.name(), "auto_download": self.auto_download.to_json(), "media_cache_mb": self.media_cache_mb, "translate_rooms": self.translate_rooms, "translate_to": self.translate_to, "translate_out": self.translate_out });
         if let Value::Object(own) = body {
             map.extend(own);
         }

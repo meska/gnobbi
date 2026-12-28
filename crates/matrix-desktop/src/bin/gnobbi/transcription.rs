@@ -168,7 +168,7 @@ pub fn bubble(ui: &mut Ui, row: &Row, t: &DesignTokens) -> Option<Press> {
 
 pub const LANGS: &[&str] = &["it", "en", "fr", "de", "es"];
 
-fn language_name(code: &str) -> &str {
+pub fn language_name(code: &str) -> &str {
     match code {
         "it" => i18n::t("Italian"),
         "en" => i18n::t("English"),

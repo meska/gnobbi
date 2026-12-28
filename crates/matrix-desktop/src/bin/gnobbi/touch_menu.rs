@@ -128,6 +128,11 @@ pub enum Action {
     Translate,
     #[cfg(feature = "stt-whisper")]
     HideTranslation,
+    /// A written message into the reading language, and back.
+    #[cfg(feature = "mt-local")]
+    TranslateText,
+    #[cfg(feature = "mt-local")]
+    ShowOriginal,
     EndPoll,
     /// Takes back the first tap on «Close poll».
     Cancel,
@@ -156,6 +161,8 @@ impl Action {
             Action::Transcribe | Action::HideTranscript => Icon::VoiceToText,
             #[cfg(feature = "stt-whisper")]
             Action::Translate | Action::HideTranslation => Icon::Globe,
+            #[cfg(feature = "mt-local")]
+            Action::TranslateText | Action::ShowOriginal => Icon::Globe,
             Action::EndPoll => Icon::ChartBarHorizontal,
             Action::Cancel => Icon::X,
             Action::Report => Icon::WarningCircle,
@@ -187,6 +194,10 @@ impl Action {
             (Action::Translate, _) => i18n::t("Translate"),
             #[cfg(feature = "stt-whisper")]
             (Action::HideTranslation, _) => i18n::t("Hide translation"),
+            #[cfg(feature = "mt-local")]
+            (Action::TranslateText, _) => i18n::t("Translate"),
+            #[cfg(feature = "mt-local")]
+            (Action::ShowOriginal, _) => i18n::t("Show original"),
             (Action::EndPoll, false) => i18n::t("Close poll"),
             (Action::EndPoll, true) => i18n::t("Confirm closing"),
             (Action::Cancel, _) => i18n::t("Cancel"),
@@ -271,6 +282,10 @@ pub fn entries(s: &Session) -> Option<(MessagePermissions, Vec<(Action, bool)>)>
         for action in offered.into_iter().flatten() {
             list.insert(list.iter().position(|a| *a == Action::Delete).unwrap_or(list.len()), action);
         }
+    }
+    #[cfg(feature = "mt-local")]
+    if let Some(shown) = e.and_then(|e| s.translate.menu(e)) {
+        list.insert(list.iter().position(|a| *a == Action::Delete).unwrap_or(list.len()), if shown { Action::ShowOriginal } else { Action::TranslateText });
     }
     if let Some((_, name)) = file(e) {
         let at = list.iter().position(|a| *a == Action::Delete).unwrap_or(list.len());
@@ -483,6 +498,14 @@ pub fn apply(ctx: &egui::Context, s: &mut Session, action: Action) {
         #[cfg(feature = "stt-whisper")]
         Action::Transcribe | Action::HideTranscript | Action::Translate | Action::HideTranslation => {
             s.speech.action = s.ops.selection().cloned().map(|id| (id, crate::transcription::press(action)));
+            s.close_menu();
+        }
+        #[cfg(feature = "mt-local")]
+        Action::TranslateText | Action::ShowOriginal => {
+            if let Some(e) = selected(s).cloned() {
+                s.translate.choose(e);
+                ctx.request_repaint();
+            }
             s.close_menu();
         }
         Action::Reply | Action::Edit => {

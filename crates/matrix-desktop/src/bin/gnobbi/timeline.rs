@@ -39,6 +39,9 @@ pub fn previous_room_shows(status: matrix_desktop::HistoryStatus, predecessor: O
 pub struct Acts {
     #[cfg(feature = "stt-whisper")]
     pub speech: crate::transcription::View,
+    /// Translations to draw, and what the rows ask for.
+    #[cfg(feature = "mt-local")]
+    pub translate: crate::msg_translate::Frame,
     pub vote: Option<(matrix_domain::EventId, usize)>,
     /// «See votes»: the poll whose voters to show.
     pub votes: Option<matrix_domain::EventId>,
@@ -830,6 +833,49 @@ mod tests {
         }
     }
 
+    /// The bubble draws the translation with its line, a tap asks for the original, and the event keeps its words.
+    #[cfg(feature = "mt-local")]
+    #[test]
+    fn a_translated_bubble_shows_the_translation_and_a_tap_brings_the_original_back() {
+        use crate::{msg_translate::Run, speech_job::{Order, TranslationUpdate}};
+        for (touch, width) in [(false, 1280.), (true, 436.)] {
+            crate::mobile::FORCE_TOUCH.set(touch);
+            let mut e = super::test_media("$t:x", matrix_engine::history::MediaKind::File, "File", None);
+            (e.media, e.text, e.outgoing) = (None, "see you tomorrow at the office".into(), false);
+            let mut run = Run::default();
+            run.configure(&[e.id.scope.room_id.as_str().to_owned()].into(), Some("it"));
+            let ctx = crate::icons::test_context();
+            ctx.enable_accesskit();
+            // One frame of the row: the texts painted and where the link is.
+            let mut frame = |run: &mut Run, events: Vec<egui::Event>| {
+                let mut acts = super::Acts { translate: run.frame(), ..Default::default() };
+                let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 600.))), events, ..Default::default() };
+                let mut out = ctx.run_ui(input, |ui| { super::row(ui, &e, &Default::default(), &Default::default(), &mut acts, None, (false, false), false, &[], &[], &matrix_desktop::DARK); });
+                out.textures_delta.clear();
+                run.take(acts.translate);
+                let texts: Vec<String> = out.shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some(t.galley.text().to_owned()) } else { None }).collect();
+                let link = out.platform_output.accesskit_update.into_iter().flat_map(|u| u.nodes).find_map(|(_, n)| {
+                    let b = n.bounds()?;
+                    (n.role() == egui::accesskit::Role::Button && n.label() == Some(i18n::t("Show original"))).then(|| egui::pos2((b.x0 + b.x1) as f32 / 2., (b.y0 + b.y1) as f32 / 2.))
+                });
+                (texts, link)
+            };
+            for _ in 0..3 { frame(&mut run, vec![]); }
+            let job = std::mem::take(&mut run.orders).into_iter().find_map(|o| if let Order::Translate { job, .. } = o { Some(job) } else { None }).expect("asked by the row on screen");
+            run.on_update(TranslationUpdate::Done { job, texts: vec![zeroize::Zeroizing::new("ci vediamo domani in ufficio".into())] });
+            let (mut texts, mut link) = (Vec::new(), None);
+            for _ in 0..3 { (texts, link) = frame(&mut run, vec![]); }
+            assert!(texts.iter().any(|t| t == "ci vediamo domani in ufficio") && !texts.contains(&e.text), "{width}: {texts:?}");
+            let at = link.unwrap_or_else(|| panic!("{width}: no link in {texts:?}"));
+            for pressed in [true, false] {
+                frame(&mut run, vec![egui::Event::PointerMoved(at), egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() }]);
+            }
+            (texts, _) = frame(&mut run, vec![]);
+            assert!(texts.contains(&e.text) && texts.iter().any(|t| t == i18n::t("Show translation")), "{width}: {texts:?}");
+        }
+        crate::mobile::FORCE_TOUCH.set(false);
+    }
+
     /// An audio row has one download, beside the player; «Transcribe» sits next to it only where the build can transcribe.
     #[test]
     fn an_audio_row_has_one_download_and_transcribe_only_where_supported() {
@@ -1467,6 +1513,11 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
         });
         return (menu_at(ui, r.response.rect, e, acts), false, false);
     }
+    // A translated message is drawn from a copy: the event keeps its own words.
+    #[cfg(feature = "mt-local")]
+    let (original, line, translated) = (e, acts.translate.line(e), acts.translate.shown(e));
+    #[cfg(feature = "mt-local")]
+    let e = translated.as_ref().unwrap_or(e);
     // The side margin (12) and, in group rooms, the avatar column (32 + 8) are not available to the bubble: without them a wide bubble overflowed a narrow column and every row shifted right.
     let max = bubble_max(ui.available_width(), group && !e.outgoing);
     let layout = if e.outgoing { crate::dir::row_rev(Align::TOP) } else { crate::dir::row(Align::TOP) };
@@ -1573,6 +1624,11 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                 let l = crate::reactions::in_bubble(tail_w, w, pills_w, foot_w, inner + 2. * PAD_X, PAD_X);
                 w = w.max(l.width - 2. * PAD_X);
                 inline = l.mode == crate::reactions::InBubble::LastLine;
+            }
+            #[cfg(feature = "mt-local")]
+            if let Some(line) = &line {
+                let retry = if *line == crate::msg_translate::Line::Failed { measure(i18n::t("Retry"), 12.) + 8. } else { 0. };
+                w = w.max((measure(line.label(), 12.) + retry).min(inner));
             }
             let mut last = tail_w;
             let dev = acts.origin_labels;
@@ -1949,6 +2005,13 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                     }
                     dev_tag(ui, dev, y, "link_preview · link_preview", t);
                 }
+                #[cfg(feature = "mt-local")]
+                if let Some(line) = &line {
+                    let y = ui.cursor().top();
+                    last = translation_line(ui, original, line, &mut acts.translate, t);
+                    inline = e.thread.is_none() && last + FOOT_GAP + foot_w <= ui.available_width();
+                    dev_tag(ui, dev, y, "translation · local", t);
+                }
                 if let Some(th) = &e.thread {
                     // Rows are drawn a little beyond the view; the hidden frames of an opening room do not count.
                     if ui.is_visible() && let matrix_domain::TimelineId::Server(id) = &e.id.id { acts.thread_seen.push((id.clone(), th.num_replies.is_some())); }
@@ -2030,6 +2093,8 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
             paint_avatar(ui, rect, &pic, &initials, 12., t);
             sender_link(ui.interact(rect, ui.scope_id().with(("sender", &e.id.id)), egui::Sense::click()), &s.id, None, acts);
         }
+        #[cfg(feature = "mt-local")]
+        if ui.is_visible() && ui.is_rect_visible(frame.response.rect) { acts.translate.seen(original); }
         opened = menu_at(ui, frame.response.rect, e, acts);
         bubble = frame.response.rect;
         crate::layout_boxes::mark(ui, bubble, crate::layout_boxes::Kind::Bubble);
@@ -2041,6 +2106,36 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
         }
     }
     (opened, save, thread)
+}
+
+/// «Show original» and the like under a translated message; returns its width, which the time may share.
+#[cfg(feature = "mt-local")]
+fn translation_line(ui: &mut egui::Ui, e: &DemoEvent, line: &crate::msg_translate::Line, translate: &mut crate::msg_translate::Frame, t: &DesignTokens) -> f32 {
+    use crate::msg_translate::{Click, Line};
+    let link = |ui: &mut egui::Ui, text: &str, click: Option<Click>, color: u32| {
+        let r = ui.add(egui::Label::new(RichText::new(text).size(12.).color(rgb(color))).selectable(false));
+        let click = click?;
+        // A finger gets a taller target than the small line.
+        let hit = ui.interact(r.rect.expand2(Vec2::new(4., if crate::mobile::touch() { 12. } else { 2. })), ui.id().with(("translation", &e.id.id, text)), egui::Sense::click());
+        hit.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, text));
+        crate::metrics::clickable(hit).clicked().then_some(click)
+    };
+    let row = ui.scope(|ui| {
+        ui.spacing_mut().interact_size.y = FOOT_H; // a text line, so the time sits on it
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.;
+            match line {
+                Line::ShowOriginal | Line::ShowTranslation => link(ui, line.label(), Some(Click::Toggle), t.accent),
+                Line::Failed => {
+                    link(ui, line.label(), None, t.error);
+                    link(ui, i18n::t("Retry"), Some(Click::Retry), t.accent)
+                }
+                Line::Waiting | Line::Nothing => link(ui, line.label(), None, t.secondary),
+            }
+        })
+    }).inner;
+    if let Some(click) = row.inner { translate.click = Some((e.clone(), click)); }
+    row.response.rect.width()
 }
 
 /// Text of 1-3 emoji alone: drawn big, with no bubble (its reactions stay on the row under it).
@@ -2435,7 +2530,7 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
             if let Some(clip) = ui.ctx().data(|d| d.get_temp::<Option<egui::Rect>>(crate::touch_menu::lift_clip_id())).flatten() { ui.set_clip_rect(clip.intersect(ui.clip_rect())); }
             ui.set_min_width(line.width());
             ui.set_max_width(line.width());
-            let mut inert = Acts { #[cfg(feature = "stt-whisper")] speech: acts.speech.frame(), now_playing: acts.now_playing.clone(), lift: Some(lift), wishes: acts.wishes.clone(), ..Default::default() };
+            let mut inert = Acts { #[cfg(feature = "stt-whisper")] speech: acts.speech.frame(), #[cfg(feature = "mt-local")] translate: acts.translate.frame(), now_playing: acts.now_playing.clone(), lift: Some(lift), wishes: acts.wishes.clone(), ..Default::default() };
             row(ui, e, pictures, avatars, &mut inert, label.as_deref(), (above(i), below(i)), members > 2, album_of(i), readers.get(&i).map_or(&[][..], Vec::as_slice), t);
             });
         }
