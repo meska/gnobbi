@@ -1025,8 +1025,8 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 - Phosphor Icons, version 2.1 (the version string inside both font files is «Version 2.1»). Copyright (c) 2023 Phosphor Icons (licence file of the `core` repository); the font files name the licence of the `homepage` repository, which carries Copyright (c) 2020 Phosphor Icons. The MIT texts differ only in the year.
 - Source: https://github.com/phosphor-icons/core (icon set). The repository has no tag for version 2.1, so the source is not pinned to a tag.
-- SHA-256 `e35b3990f6877e1a0639f47deebb509d3e0c4a3be40ea221aaccafc4b1c592e7`: `crates/matrix-desktop/assets/fonts/Phosphor-subset.ttf` (Regular weight).
-- SHA-256 `c9cbf927fc276227790a78d0c55006e675a56379f99e00099ff2c1cf62ab4b87`: `crates/matrix-desktop/assets/fonts/Phosphor-Fill-subset.ttf` (Fill weight, for active and selected states).
+- SHA-256 `d56fc73ee61b19d8ccf88c7adfea5448f3ca621a84f7365b694159f15aa4db36`: `crates/matrix-desktop/assets/fonts/Phosphor-subset.ttf` (Regular weight).
+- SHA-256 `0871861c05c1d9edd77daf27f65886fbba5bf80d8367b9d29108f18718af314e`: `crates/matrix-desktop/assets/fonts/Phosphor-Fill-subset.ttf` (Fill weight, for active and selected states).
 - Both files are subsets of the upstream fonts: they contain only the glyphs the app uses, listed in `crates/matrix-desktop/src/bin/gnobbi/icons.rs`.
 - The fonts are embedded in the binary at build time. Licence text (MIT):
 

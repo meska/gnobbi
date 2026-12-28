@@ -153,7 +153,7 @@ impl Action {
             Action::Share => Icon::Export,
             Action::Save => Icon::DownloadSimple,
             #[cfg(feature = "stt-whisper")]
-            Action::Transcribe | Action::HideTranscript => Icon::ChatCircleDots,
+            Action::Transcribe | Action::HideTranscript => Icon::VoiceToText,
             #[cfg(feature = "stt-whisper")]
             Action::Translate | Action::HideTranslation => Icon::Globe,
             Action::EndPoll => Icon::ChartBarHorizontal,
@@ -1311,6 +1311,27 @@ mod tests {
                 assert!(cancel.is_none_or(|i| rows[i - 1] == (Action::EndPoll, true)));
             }
         }
+    }
+
+    /// «Transcribe» reads «voice to text» (an arrow into a letter), not a speech balloon; the bubble button takes the same icon.
+    #[cfg(feature = "stt-whisper")]
+    #[test]
+    fn transcribe_is_drawn_as_an_arrow_into_a_letter() {
+        use crate::icons::Icon;
+        for action in [super::Action::Transcribe, super::Action::HideTranscript] {
+            assert_eq!(action.icon(), Icon::VoiceToText);
+        }
+        let ctx = crate::icons::test_context();
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            crate::icons::paint(ui.painter(), egui::pos2(50., 50.), Icon::VoiceToText, false, 20., egui::Color32::WHITE);
+        });
+        out.textures_delta.clear();
+        let glyphs: Vec<(String, f32)> = out.shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.visual_bounding_rect().center().x)),
+            _ => None,
+        }).collect();
+        assert_eq!(glyphs.iter().map(|g| g.0.as_str()).collect::<Vec<_>>(), ["\u{e06c}", "\u{e48a}"]);
+        assert!(glyphs[0].1 < glyphs[1].1, "{glyphs:?}");
     }
 
     #[test]

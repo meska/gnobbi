@@ -20,6 +20,8 @@ macro_rules! icons {
 
 icons! {
     ChatCircleDots = 0xe16c "chat-circle-dots",
+    ArrowRight = 0xe06c "arrow-right",
+    VoiceToText = 0xe48a "text-t",
     Chats = 0xe17c "chats",
     SlidersHorizontal = 0xe434 "sliders-horizontal",
     GearSix = 0xe272 "gear-six",
@@ -154,8 +156,15 @@ pub fn with_label(icon: Icon, text: &str) -> egui::text::LayoutJob {
 /// Paints the icon centred on `c` (for custom-drawn cells such as the rail).
 /// Icons that point along the reading direction (back, chevron, send, reply, sign out) are mirrored in RTL.
 pub fn paint(p: &egui::Painter, c: Pos2, icon: Icon, fill: bool, size: f32, color: Color32) {
+    if icon == Icon::VoiceToText {
+        // Phosphor has no «→A» glyph: an arrow leading into the letter, in one icon cell.
+        let side = if crate::dir::rtl() { -size } else { size };
+        paint(p, c - Vec2::new(0.32 * side, 0.), Icon::ArrowRight, fill, 0.7 * size, color);
+        p.text(c + Vec2::new(0.24 * side, 0.), egui::Align2::CENTER_CENTER, icon.ch(), FontId::new(0.85 * size, family(fill)), color);
+        return;
+    }
     let font = FontId::new(size, family(fill));
-    if !(crate::dir::rtl() && matches!(icon, Icon::CaretLeft | Icon::CaretRight | Icon::PaperPlaneRight | Icon::ShareFat | Icon::ArrowUUpLeft | Icon::SignOut)) {
+    if !(crate::dir::rtl() && matches!(icon, Icon::CaretLeft | Icon::CaretRight | Icon::PaperPlaneRight | Icon::ShareFat | Icon::ArrowUUpLeft | Icon::SignOut | Icon::ArrowRight)) {
         p.text(c, egui::Align2::CENTER_CENTER, icon.ch(), font, color);
         return;
     }
