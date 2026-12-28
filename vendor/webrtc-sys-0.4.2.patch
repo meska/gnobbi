@@ -285,13 +285,15 @@
    rtc_use_h265=true \
    use_custom_libcxx=false \
    use_clang_modules=false \
-@@ -143,8 +143,8 @@
+@@ -142,9 +142,10 @@
+ # archive and their methods are missing at runtime ("unrecognized selector")
  # unless every consumer links with -ObjC. Merged into one member, they are
  # loaded whenever any sdk symbol is referenced.
++# -oso_prefix: without it the debug map holds the absolute path of the work directory.
  rm -f "$ARTIFACTS_DIR/lib/libwebrtc.a"
 -ld -r -keep_private_externs -o "$OUTPUT_DIR/sdk.o" `find "$OUTPUT_DIR/obj/sdk" -name '*.o'`
 -ar -rc "$ARTIFACTS_DIR/lib/libwebrtc.a" "$OUTPUT_DIR/sdk.o" `find "$OUTPUT_DIR/obj" -name '*.o' -not -path "*/third_party/nasm/*" -not -path "*/obj/sdk/*"`
-+ld -r -keep_private_externs -o "$OUTPUT_DIR/sdk.o" `find "$OUTPUT_DIR/obj/sdk" -name '*.o' | LC_ALL=C sort`
++ld -r -keep_private_externs -oso_prefix "$OUTPUT_DIR/" -o "$OUTPUT_DIR/sdk.o" `find "$OUTPUT_DIR/obj/sdk" -name '*.o' | LC_ALL=C sort`
 +ar -rc "$ARTIFACTS_DIR/lib/libwebrtc.a" "$OUTPUT_DIR/sdk.o" `find "$OUTPUT_DIR/obj" -name '*.o' -not -path "*/third_party/nasm/*" -not -path "*/obj/sdk/*" | LC_ALL=C sort`
  
  # License generation - may fail locally due to GN warnings breaking JSON parsing

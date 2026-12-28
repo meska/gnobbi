@@ -15,6 +15,6 @@ libwebrtc without FFmpeg and H.264, built by `packaging/build-libwebrtc.sh` (wha
 
 - `libwebrtc/build_linux.sh`, `build_macos.sh`, `build_windows.cmd`: `rtc_use_h264=false`, no `ffmpeg_branding`. On Windows a failed `gn` or `ninja` now stops the script. `LW_JOBS` limits the `ninja` jobs there.
 - `libwebrtc/.gclient`: the revision is pinned instead of the moving `m150_release` branch.
-- `libwebrtc/build_linux.sh`, `build_macos.sh`: object files are archived in sorted order, so two builds give the same library.
+- `libwebrtc/build_linux.sh`, `build_macos.sh`: object files are archived in sorted order (and on macOS `ld -oso_prefix` keeps the work directory out of the debug map), so two builds give the same library.
 
 Remove this directory and the `[patch]` entry once upstream offers a way to hold remote playout until the application accepts the track.
