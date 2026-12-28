@@ -132,6 +132,30 @@ impl HistorySession {
             until: None,
         })
     }
+    /// The same room on a new worker (back from the background), with its rows still on screen.
+    /// The window keeps those rows, so what the new worker reads goes in as the room's newer messages, below them:
+    /// opened again it would answer with older pages, which go on top and push the last shown messages up.
+    pub fn reconnect(&mut self, scope: Option<RoomScope>) -> Option<HistoryRequest> {
+        // Nothing shown yet (or another room): a plain opening.
+        let Some(shown) = scope.clone().filter(|_| self.scope == scope && !self.seen.is_empty()) else {
+            *self = Self::new();
+            return self.select(scope);
+        };
+        // What the old worker was asked is lost with it.
+        self.pagination_tag = self.views.start(shown).ok();
+        self.live_views.cancel();
+        (self.live_pending, self.live_failed, self.fresh) = (false, false, false);
+        self.live_before = None;
+        self.live_rows.clear();
+        self.live_cursors.clear();
+        self.superseded = None;
+        if self.status == HistoryStatus::Loading {
+            self.status = HistoryStatus::More;
+        }
+        self.dirty = true;
+        self.refresh()
+    }
+
     pub fn apply(&mut self, result: HistoryResult) -> Option<Vec<HistoryEvent>> {
         if !self.views.accepts(&result.tag) {
             return None;

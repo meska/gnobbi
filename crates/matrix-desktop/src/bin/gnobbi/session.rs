@@ -1078,8 +1078,7 @@ impl Session {
         std::mem::swap(&mut self.media_route, &mut new.media_route);
         self.media.rerouted();
         std::mem::swap(&mut self.avatar_slot, &mut new.avatar_slot);
-        self.history = HistorySession::new();
-        self.pending = self.history.select(self.sidebar.selected().map(|r| r.scope.clone()));
+        self.pending = self.history.reconnect(self.sidebar.selected().map(|r| r.scope.clone()));
         self.forget_shared_lists();
         #[cfg(feature = "stt-whisper")]
         self.clear_transcripts();
@@ -7213,6 +7212,51 @@ mod leave_tests {
     #[test]
     fn a_full_list_past_a_hole_replaces_the_saved_one() {
         assert_eq!(tapped_rows(&["$saved"], &["$new", "$newest"]), ["$new", "$newest"]);
+    }
+
+    /// Back from the background: the rows on screen stay where they are and what arrived meanwhile lands below them,
+    /// even when the new worker's saved list holds only the newest ones.
+    #[test]
+    fn the_rows_on_screen_stay_in_order_when_the_app_comes_back() {
+        use matrix_engine::history::{HistoryEvent, HistoryPage, HistoryResult, HistorySender};
+        let (mut s, dir) = session_in_dir();
+        let dirs = AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") };
+        let row = |id: &&str| HistoryEvent {
+            forwarded: false, poll: None, location: None, redacted: false, event_id: EventId::new(*id), body: "text".into(), outgoing: false,
+            timestamp_ms: 1, sender: HistorySender::new("@peer:t.invalid", None), video: None, audio: None,
+            styles: Vec::new(), mentions: Vec::new(), highlighted: false, thread: None, thread_root: None, reply_to: None,
+            status: false, status_row: None, reactions: Vec::new(), utd: false, attachment_name: None, attachment_size: None, media: None,
+        };
+        let answer = |results: &mut matrix_engine::Sender<HistoryResult>, tag: &matrix_engine::RequestTag, ids: &[&str]| {
+            let page = HistoryPage { tag: tag.clone(), events: ids.iter().map(row).collect(), next: Some(ids[0].into()), local: vec![] };
+            assert!(results.try_send(HistoryResult { tag: tag.clone(), page: Ok(page) }).is_ok());
+        };
+        assert!(s.open_room(&scope(OTHER)));
+        let (mut asked, mut results) = s.capture_history();
+        frames(&mut s);
+        let open = asked.try_recv().expect("open request");
+        answer(&mut results, &open.tag, &["$a", "$b", "$c", "$d"]);
+        frames(&mut s);
+        s.account = Some(AccountId::new(1));
+        assert!(s.reconnect(&dirs, dir.join("root"), None).is_ok());
+        let (mut asked, mut results) = s.capture_history();
+        frames(&mut s);
+        let back = asked.try_recv().expect("read after the return");
+        // The new worker: its saved list first (newest chunk only), then what the sync brought.
+        answer(&mut results, &back.tag, &["$c", "$d"]);
+        frames(&mut s);
+        if back.open {
+            answer(&mut results, &back.tag, &["$c", "$d", "$e"]);
+        } else {
+            s.history.activity(&scope(OTHER));
+            frames(&mut s);
+            let next = asked.try_recv().expect("read after the sync");
+            answer(&mut results, &next.tag, &["$c", "$d", "$e"]);
+        }
+        frames(&mut s);
+        let shown: Vec<_> = s.messages.as_ref().unwrap().events().iter().map(|e| match &e.id.id { TimelineId::Server(id) => id.as_str().to_owned(), other => format!("{other:?}") }).collect();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(shown, ["$a", "$b", "$c", "$d", "$e"]);
     }
 
     /// Two sessions in the real window; a tap on the other room, drawn for a few frames.
