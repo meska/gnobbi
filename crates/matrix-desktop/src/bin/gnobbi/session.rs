@@ -1078,6 +1078,8 @@ impl Session {
         std::mem::swap(&mut self.media_route, &mut new.media_route);
         self.media.rerouted();
         std::mem::swap(&mut self.avatar_slot, &mut new.avatar_slot);
+        // The old worker never answers what it had in flight: ask again (and free the member places).
+        self.avatars.retain(|_, a| !matches!(a, Avatar::Loading));
         self.pending = self.history.reconnect(self.sidebar.selected().map(|r| r.scope.clone()));
         self.forget_shared_lists();
         #[cfg(feature = "stt-whisper")]
@@ -1595,11 +1597,8 @@ impl Session {
         let mut budget = 6;
         let mut wanted: Vec<String> = ctx.data_mut(|d| d.remove_temp::<Vec<String>>(egui::Id::new(crate::avatar::MENTION_AVATARS))).unwrap_or_default();
         let on_screen = ctx.data_mut(|d| d.remove_temp::<Vec<String>>(egui::Id::new(crate::avatar::MEMBER_AVATARS))).unwrap_or_default();
-        for m in &on_screen {
-            if !self.member_avatars.contains(m) { self.member_avatars.push(m.clone()); }
-        }
-        crate::avatar::trim_members(&mut self.avatars, &mut self.member_avatars, &on_screen);
-        wanted.extend(on_screen);
+        wanted.extend(on_screen.iter().cloned());
+        let mut members_loading = self.member_avatars.iter().filter(|m| matches!(self.avatars.get(*m), Some(Avatar::Loading))).count();
         wanted.extend(self.sidebar.rooms().iter().filter_map(|r| r.info.avatar.clone()));
         wanted.extend(self.sidebar.navigation_entries().into_iter().filter_map(|e| e.avatar));
         if let Some(crate::space::SpaceView { children: Some(Ok(c)), .. }) = &self.space_view { wanted.extend(c.children.iter().filter_map(|c| c.avatar_url.clone())); }
@@ -1611,12 +1610,18 @@ impl Session {
         wanted.extend(self.poll_votes.iter().filter_map(|s| s.votes.as_ref()).flat_map(|v| &v.options).flat_map(|o| &o.voters).filter_map(|v| v.avatar_url.as_ref()).map(|m| m.to_string()));
         if let (Some(_), matrix_engine::search::SearchState::Results { hits, .. }) = (&self.explore, &self.public_rooms) { wanted.extend(hits.iter().filter_map(|h| h.avatar_url.clone())); }
         for mxc in wanted {
-            if budget > 0 && self.avatar_wanted(&mxc) {
+            let member = on_screen.contains(&mxc);
+            if budget > 0 && self.avatar_wanted(&mxc) && !(member && members_loading >= crate::avatar::MEMBER_IN_FLIGHT) {
                 budget -= 1;
+                members_loading += usize::from(member);
                 self.avatars.insert(mxc.clone(), Avatar::Loading);
                 source.request(mxc, self.avatar_chan.0.clone());
             }
         }
+        for m in &on_screen {
+            if self.avatars.contains_key(m) && !self.member_avatars.contains(m) { self.member_avatars.push(m.clone()); }
+        }
+        crate::avatar::trim_members(&mut self.avatars, &mut self.member_avatars, &on_screen);
         if let Some((_, p)) = &self.profile && let Some(mxc) = &p.avatar && self.avatar_wanted(&matrix_engine::avatar::large_key(mxc)) {
             self.avatars.insert(matrix_engine::avatar::large_key(mxc), Avatar::Loading);
             source.request_large(mxc.clone(), self.avatar_chan.0.clone());
@@ -8375,6 +8380,48 @@ mod leave_tests {
         s.drive_avatars(&ctx);
         let _ = std::fs::remove_dir_all(&dir);
         assert!(asked.lock().unwrap().contains(&"mxc://t/peer".to_owned()));
+    }
+
+    #[test]
+    fn member_pictures_in_flight_are_capped_and_a_freed_place_goes_to_a_row_on_screen() {
+        let ((mut s, dir), ctx) = (session_in_dir(), crate::icons::test_context());
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        *s.avatar_slot.lock().unwrap() = Some(Box::new(Asked(asked.clone())));
+        let rows = |from: usize| (from..from + 12).map(|i| format!("mxc://t/m{i}")).collect::<Vec<_>>();
+        let show = |s: &mut Session, from: usize| {
+            ctx.data_mut(|d| d.insert_temp(egui::Id::new(crate::avatar::MEMBER_AVATARS), rows(from)));
+            s.drive_avatars(&ctx);
+        };
+        let answer = |s: &Session, mxc: String| s.avatar_chan.0.send(matrix_engine::avatar::AvatarPicture { mxc, rgba: None, retry: false, anim: None }).unwrap();
+        // Hundreds of rows scrolled past a source that never answers.
+        for from in 0..500 { show(&mut s, from); }
+        assert_eq!(asked.lock().unwrap().len(), crate::avatar::MEMBER_IN_FLIGHT);
+        let first = asked.lock().unwrap()[0].clone();
+        answer(&s, first);
+        show(&mut s, 500);
+        assert_eq!(asked.lock().unwrap()[crate::avatar::MEMBER_IN_FLIGHT..], ["mxc://t/m500".to_owned()]);
+        // A still list: each answer brings the next row, until all on screen are done.
+        let mut done = 1;
+        loop {
+            let Some(mxc) = asked.lock().unwrap().get(done).cloned() else { break };
+            answer(&s, mxc);
+            done += 1;
+            show(&mut s, 500);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(rows(500).iter().all(|m| matches!(s.avatars.get(m), Some(Avatar::Missing))));
+    }
+
+    #[test]
+    fn a_picture_in_flight_at_reconnect_is_asked_again() {
+        let (mut s, dir) = session_in_dir();
+        let dirs = AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") };
+        s.avatars.insert("mxc://t/lost".into(), Avatar::Loading);
+        s.account = Some(AccountId::new(1));
+        assert!(s.reconnect(&dirs, dir.join("root"), None).is_ok());
+        let wanted = s.avatar_wanted("mxc://t/lost");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(wanted, "the old worker's answer never comes");
     }
 
     fn event(id: &str) -> matrix_engine::history::HistoryEvent {

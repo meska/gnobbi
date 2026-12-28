@@ -18,6 +18,10 @@ pub const MENTION_AVATARS: &str = "mention-avatars";
 /// Same for the member rows on screen (preview and members page).
 pub const MEMBER_AVATARS: &str = "member-avatars";
 
+/// Member pictures downloading at once: the engine serves requests in order and cannot drop one,
+/// so rows scrolled past must not queue ahead of those on screen.
+pub const MEMBER_IN_FLIGHT: usize = 8;
+
 pub type Avatars = std::collections::HashMap<String, Avatar>;
 
 /// Above this many member pictures the oldest ones that are not on screen are dropped (a room of 8000 would hold ~300 MB of textures);
