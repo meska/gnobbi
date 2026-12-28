@@ -60,6 +60,24 @@ private func convert(_ input: AVAudioPCMBuffer, to format: AVAudioFormat) -> AVA
     return status == .error ? nil : output
 }
 
+/// One-second copies of a mono buffer: SpeechAnalyzer silently drops the start of a single buffer longer
+/// than about 160 s (no error, and no text at all if the speech was only there).
+private func slices(_ input: AVAudioPCMBuffer) -> [AVAudioPCMBuffer]? {
+    let step = max(1, Int(input.format.sampleRate))
+    let bytes = Int(input.format.streamDescription.pointee.mBytesPerFrame)
+    guard let source = input.audioBufferList.pointee.mBuffers.mData else { return nil }
+    var out: [AVAudioPCMBuffer] = []
+    for start in stride(from: 0, to: Int(input.frameLength), by: step) {
+        let count = min(step, Int(input.frameLength) - start)
+        guard let slice = AVAudioPCMBuffer(pcmFormat: input.format, frameCapacity: AVAudioFrameCount(count)) else { return nil }
+        slice.frameLength = AVAudioFrameCount(count)
+        guard let target = slice.audioBufferList.pointee.mBuffers.mData else { return nil }
+        memcpy(target, source + start * bytes, count * bytes)
+        out.append(slice)
+    }
+    return out
+}
+
 @available(macOS 26.0, iOS 26.0, *)
 private func resolve(_ wanted: Locale) async -> Locale? {
     guard SpeechTranscriber.isAvailable,
@@ -99,7 +117,7 @@ private func transcribe26(_ input: AVAudioPCMBuffer, _ wanted: Locale, _ cancel:
     guard await availability26(wanted) == 0 else { return 2 }
     let module = SpeechTranscriber(locale: found, preset: .transcription)
     guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module]),
-          let buffer = convert(input, to: format) else { return 4 }
+          let buffer = convert(input, to: format), let chunks = slices(buffer) else { return 4 }
     let analyzer = SpeechAnalyzer(modules: [module])
     let (stream, feed) = AsyncStream<AnalyzerInput>.makeStream()
     let collector = Task { () -> Bool in
@@ -115,7 +133,7 @@ private func transcribe26(_ input: AVAudioPCMBuffer, _ wanted: Locale, _ cancel:
             return false
         }) {
             try await analyzer.start(inputSequence: stream)
-            feed.yield(AnalyzerInput(buffer: buffer))
+            for chunk in chunks { feed.yield(AnalyzerInput(buffer: chunk)) }
             feed.finish()
             try await analyzer.finalizeAndFinishThroughEndOfInput()
         }

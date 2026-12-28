@@ -9,6 +9,7 @@
 - Trascrizione dei messaggi vocali molto più veloce su PC e Mac Intel. Serve un processore con AVX2: sugli altri la trascrizione non è proposta.
 - Sincronizzazione che restava «in attesa della rete» con un server Synapse recente, dopo l'aggiornamento da una versione vecchia dell'app: riparata da sola.
 - Sincronizzazione rifiutata dal server (errore 400): i tentativi si diradano fino a uno ogni 30 secondi, invece di ripetersi di continuo.
+- Messaggi vocali lunghi su iPhone e Mac: la trascrizione comprende anche l'inizio; prima oltre i 2-3 minuti circa andava perso e poteva comparire «Nessun parlato».
 - Aggiornamento di matrix-rust-sdk a 0.21.0: accesso e chiavi salvati restano.
 - Ritorno dal background: la chat aperta mostra gli ultimi messaggi in fondo, con quelli nuovi sotto. Prima i messaggi più vecchi potevano finire in fondo al posto degli ultimi.
 - Chat scorsa indietro: dopo l'arrivo di messaggi nuovi i messaggi più vecchi si caricano ancora, invece di restare su «Impossibile caricare».
