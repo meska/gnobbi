@@ -36,8 +36,8 @@ struct Translating {
 }
 
 pub enum TranslationUpdate {
-    /// Models of the pair not on disk: their size in MB.
-    Missing { job: u64, mb: u64 },
+    /// Models of the pair not on disk.
+    Missing { job: u64, models: Vec<&'static models::Model> },
     Progress { job: u64, percent: u8 },
     Fetched { job: u64, outcome: Result<(), String> },
     Done { job: u64, texts: Vec<Zeroizing<String>> },
@@ -373,7 +373,7 @@ impl Run {
         let Some(id) = self.translating.iter().find(|(_, t)| t.job == *job).map(|(id, _)| id.clone()) else { return };
         let end = |error: Option<Error>| error.map(Row::Failed);
         let row = match update {
-            U::Missing { mb, .. } => { translations(view).insert(id, Row::ConsentPair(mb)); return; }
+            U::Missing { models, .. } => { translations(view).insert(id, Row::ConsentPair(models)); return; }
             U::Progress { percent, .. } => { translations(view).insert(id, Row::Download(percent)); return; }
             U::Fetched { outcome: Ok(()), .. } => return self.submit(view, cache, id),
             U::Fetched { outcome: Err(message), .. } => end(download_error(&message)),
@@ -514,9 +514,9 @@ impl Back {
     fn translate(&mut self, job: u64, texts: Vec<Zeroizing<String>>, from: Lang, to: Lang, cancel: Arc<AtomicBool>) {
         let (Lang::Tag(a), Lang::Tag(b)) = (&from, &to) else { return };
         // Sizes only, no hashing here: the worker verifies each model before loading it.
-        let missing: u64 = pair_models(a, b).into_iter().filter(|m| !models::path(&self.dirs, m).is_ok_and(|p| p.is_dir())).map(|m| m.size).sum();
-        if missing > 0 {
-            self.translation_pending.push(TranslationUpdate::Missing { job, mb: missing / 1_000_000 });
+        let missing: Vec<_> = pair_models(a, b).into_iter().filter(|m| !models::path(&self.dirs, m).is_ok_and(|p| p.is_dir())).collect();
+        if !missing.is_empty() {
+            self.translation_pending.push(TranslationUpdate::Missing { job, models: missing });
             return;
         }
         #[cfg(feature = "mt-local")]
@@ -659,7 +659,7 @@ fn download(dirs: &AppDirs, lang: &Lang, cancel: &AtomicBool, percent: &AtomicU8
     models::download(dirs, model, cancel, &mut |bytes| percent.store((bytes.saturating_mul(100) / model.size).min(100) as u8, Ordering::Relaxed))
 }
 
-fn translation_models() -> impl Iterator<Item = &'static models::Model> {
+pub fn translation_models() -> impl Iterator<Item = &'static models::Model> {
     models::MODELS.iter().filter(|m| matches!(m.kind, models::Kind::Translation { .. }))
 }
 
@@ -781,8 +781,8 @@ mod tests {
         assert!(text == "ciao" && from == Lang::Tag("it".into()) && to == Lang::Tag("fr".into()));
         assert!(matches!(shown(&view), Some(Row::Running(None))));
 
-        run.on_translation(&mut view, &mut cache, TranslationUpdate::Missing { job, mb: 132 });
-        assert!(matches!(shown(&view), Some(Row::ConsentPair(132))));
+        run.on_translation(&mut view, &mut cache, TranslationUpdate::Missing { job, models: pair_models("it", "fr") });
+        assert!(matches!(shown(&view), Some(Row::ConsentPair(m)) if m == pair_models("it", "fr")));
         assert!(run.orders.is_empty(), "nothing is downloaded before the consent");
         run.press(&mut view, &mut cache, NEEDS, note.clone(), Press::FetchTranslation);
         assert!(matches!(run.orders.pop(), Some(Order::FetchModels { .. })));
@@ -822,13 +822,15 @@ mod tests {
         assert!(cancel.load(Ordering::Acquire) && view.translations.is_empty());
     }
 
+    fn megabytes(models: &[&models::Model]) -> u64 { models.iter().map(|m| m.size).sum::<u64>() / 1_000_000 }
+
     #[test]
     fn the_french_consent_shows_the_catalogue_size() {
         let dir = std::env::temp_dir().join(format!("gnobbi-translate-french-{}", std::process::id()));
         let mut back = Back::new(AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") });
         for (job, from, to) in [(1, "fr", "en"), (2, "en", "fr")] {
             back.exec(Order::Translate { job, texts: vec![Zeroizing::new("salut".into())], from: Lang::Tag(from.into()), to: Lang::Tag(to.into()), cancel: Arc::new(AtomicBool::new(false)) });
-            let got = back.poll().into_iter().find_map(|u| if let Update::Translation(TranslationUpdate::Missing { job: j, mb }) = u { (j == job).then_some(mb) } else { None });
+            let got = back.poll().into_iter().find_map(|u| if let Update::Translation(TranslationUpdate::Missing { job: j, models }) = u { (j == job).then(|| megabytes(&models)) } else { None });
             let size = models::MODELS.iter().find(|m| m.id == format!("opus-mt-{from}-{to}")).unwrap().size;
             assert_eq!(got, Some(size / 1_000_000), "{from}>{to}");
         }
@@ -843,7 +845,7 @@ mod tests {
         // Every `Missing` answered to one request: its size in MB.
         let mut asked = |job| {
             back.exec(Order::Translate { job, texts: vec![Zeroizing::new("ciao".into())], from: Lang::Tag("it".into()), to: Lang::Tag("fr".into()), cancel: Arc::new(AtomicBool::new(false)) });
-            back.poll().into_iter().filter_map(|u| if let Update::Translation(TranslationUpdate::Missing { mb, .. }) = u { Some(mb) } else { None }).collect::<Vec<_>>()
+            back.poll().into_iter().filter_map(|u| if let Update::Translation(TranslationUpdate::Missing { models, .. }) = u { Some(megabytes(&models)) } else { None }).collect::<Vec<_>>()
         };
         assert_eq!(asked(1), [(size("it-en") + size("en-fr")) / 1_000_000]);
         let dirs = AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") };
@@ -860,7 +862,7 @@ mod tests {
         let size = |pair: &str| models::MODELS.iter().find(|m| m.id == format!("opus-mt-{pair}")).unwrap().size;
         for (job, from, to, pairs) in [(1, "it", "en", &["it-en"][..]), (2, "en", "it", &["en-it"]), (3, "it", "fr", &["it-en", "en-fr"])] {
             back.exec(Order::Translate { job, texts: vec![Zeroizing::new("ciao".into())], from: Lang::Tag(from.into()), to: Lang::Tag(to.into()), cancel: Arc::new(AtomicBool::new(false)) });
-            let got = back.poll().into_iter().find_map(|u| if let Update::Translation(TranslationUpdate::Missing { job: j, mb }) = u { (j == job).then_some(mb) } else { None });
+            let got = back.poll().into_iter().find_map(|u| if let Update::Translation(TranslationUpdate::Missing { job: j, models }) = u { (j == job).then(|| megabytes(&models)) } else { None });
             assert_eq!(got, Some(pairs.iter().map(|p| size(p)).sum::<u64>() / 1_000_000), "{from}>{to}");
         }
         let _ = std::fs::remove_dir_all(dir);
@@ -874,7 +876,7 @@ mod tests {
             let shown = Row::Result(Arc::new(Zeroizing::new("x".to_owned())), Some(from.into()));
             assert!(crate::transcription::translation_menu(true, to, Some(&shown), None).is_some(), "{from}-{to}");
             back.exec(Order::Translate { job, texts: vec![Zeroizing::new("x".into())], from: Lang::Tag(from.into()), to: Lang::Tag(to.into()), cancel: Arc::new(AtomicBool::new(false)) });
-            let got = back.poll().into_iter().find_map(|u| if let Update::Translation(TranslationUpdate::Missing { mb, .. }) = u { Some(mb) } else { None });
+            let got = back.poll().into_iter().find_map(|u| if let Update::Translation(TranslationUpdate::Missing { models, .. }) = u { Some(megabytes(&models)) } else { None });
             let model = models::MODELS.iter().find(|m| m.id == format!("opus-mt-{from}-{to}")).expect("in the catalogue");
             assert_eq!(got, Some(model.size / 1_000_000));
         }
@@ -894,7 +896,7 @@ mod tests {
         let mut back = Back::new(AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") });
         for (job, from, to) in [(1, "de", "en"), (2, "en", "de")] {
             back.exec(Order::Translate { job, texts: vec![Zeroizing::new("hallo".into())], from: Lang::Tag(from.into()), to: Lang::Tag(to.into()), cancel: Arc::new(AtomicBool::new(false)) });
-            let got = back.poll().into_iter().find_map(|u| if let Update::Translation(TranslationUpdate::Missing { job: j, mb }) = u { (j == job).then_some(mb) } else { None });
+            let got = back.poll().into_iter().find_map(|u| if let Update::Translation(TranslationUpdate::Missing { job: j, models }) = u { (j == job).then(|| megabytes(&models)) } else { None });
             let size = models::MODELS.iter().find(|m| m.id == format!("opus-mt-{from}-{to}")).unwrap().size;
             assert_eq!(got, Some(size / 1_000_000), "{from}>{to}");
         }

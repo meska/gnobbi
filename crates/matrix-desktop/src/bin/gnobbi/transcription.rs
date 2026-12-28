@@ -1,9 +1,9 @@
 //! Voice note controls. An absent row leaves the waveform untouched.
 use crate::{list::rgb, touch_menu::Action};
 use eframe::egui::{self, RichText, Ui};
-use matrix_desktop::{DesignTokens, i18n};
+use matrix_desktop::{DesignTokens, i18n, models::{MODELS, Model as Catalogued}};
 use matrix_domain::ScopedTimelineId;
-use matrix_engine::transcribe::{Availability, Lang};
+use matrix_engine::transcribe::{self, Availability, Backend, Lang};
 use std::{collections::HashMap, sync::Arc};
 use zeroize::Zeroizing;
 
@@ -55,8 +55,8 @@ impl Error {
 #[derive(Clone)]
 pub enum Row {
     Consent, Download(u8), Queued, Running(Option<u8>),
-    /// Consent for the models of a language pair, with their size in MB.
-    ConsentPair(u64),
+    /// Consent for the models a language pair still needs.
+    ConsentPair(Vec<&'static Catalogued>),
     /// The text and the language it was spoken in, when known.
     Result(Arc<Zeroizing<String>>, Option<String>), Empty, Failed(Error),
 }
@@ -111,7 +111,93 @@ fn button(ui: &mut Ui, label: &str) -> bool {
     crate::metrics::clickable(ui.add(egui::Button::new(label).min_size(egui::vec2(h, h)))).clicked()
 }
 
-fn download() -> &'static str { i18n::t("Download · 60 MB") }
+/// What a download button offers: its label, and the box behind «Info». The box is the one place where the app explains
+/// something (asked by the owner); every sentence in it must stay true of the code.
+pub enum Download<'a> {
+    Speech,
+    /// The system's own model (Apple 26): the app knows neither its size nor its licence, and the system updates it.
+    SystemSpeech,
+    /// `mb` is what is left to fetch.
+    Translation { models: &'a [&'static Catalogued], mb: u64 },
+}
+
+fn speech_mb() -> u64 { (MODELS[0].size + 500_000) / 1_000_000 }
+
+impl<'a> Download<'a> {
+    pub fn speech() -> Self { if transcribe::backend() == Backend::Apple { Self::SystemSpeech } else { Self::Speech } }
+
+    pub fn pairs(models: &'a [&'static Catalogued]) -> Self { Self::Translation { models, mb: models.iter().map(|m| m.size).sum::<u64>() / 1_000_000 } }
+
+    fn label(&self) -> String {
+        match self {
+            Self::Speech => i18n::t("Download speech model ({n} MB)").replace("{n}", &speech_mb().to_string()),
+            Self::SystemSpeech => i18n::t("Download speech model").to_owned(),
+            Self::Translation { models, mb } => {
+                let label = if models.len() == 1 { i18n::t("Download translation model ({n} MB)") } else { i18n::t("Download translation models ({n} MB)") };
+                label.replace("{n}", &mb.to_string())
+            }
+        }
+    }
+
+    fn lines(&self) -> Vec<String> {
+        let size = |mb: u64| i18n::t("Size: {n} MB").replace("{n}", &mb.to_string());
+        let license = |names: &str| i18n::t("License: {name}").replace("{name}", names);
+        let once = || i18n::t("Downloaded only once: it stays on this device.").to_owned();
+        let heard = || i18n::t("Transcription happens on this device: the audio does not leave it.").to_owned();
+        match self {
+            Self::Speech => vec![i18n::t("Speech recognition model.").to_owned(), once(), heard(), size(speech_mb()), license(MODELS[0].license)],
+            Self::SystemSpeech => vec![i18n::t("Apple speech recognition model, downloaded by the system for the chosen language.").to_owned(), heard()],
+            Self::Translation { models, mb } => {
+                let pairs: Vec<(&str, &str)> = models.iter().filter_map(|m| m.id.strip_prefix("opus-mt-")?.split_once('-')).collect();
+                // One or two models: the directions. All of them: just the languages.
+                let languages: Vec<String> = if pairs.len() <= 2 {
+                    pairs.iter().map(|(from, to)| format!("{} → {}", language_name(from), language_name(to))).collect()
+                } else {
+                    LANGS.iter().filter(|c| pairs.iter().any(|(from, to)| from == *c || to == *c)).map(|c| language_name(c).to_owned()).collect()
+                };
+                let mut licenses: Vec<&str> = models.iter().map(|m| m.license).collect();
+                licenses.sort_unstable();
+                licenses.dedup();
+                vec![
+                    if models.len() == 1 { i18n::t("Translation model.") } else { i18n::t("Translation models.") }.to_owned(),
+                    languages.join(", "),
+                    once(),
+                    i18n::t("Translation happens on this device: the text is not sent out to be translated.").to_owned(),
+                    size(*mb),
+                    license(&licenses.join(", ")),
+                ]
+            }
+        }
+    }
+
+    /// The width of the button and of its «i» on one line.
+    fn width(&self, ui: &Ui) -> f32 {
+        let font = egui::TextStyle::Button.resolve(ui.style());
+        let text = ui.painter().layout_no_wrap(self.label(), font, egui::Color32::PLACEHOLDER).size().x;
+        text + 2. * ui.spacing().button_padding.x + crate::metrics::get().gap + crate::metrics::button()
+    }
+}
+
+/// The download button and, beside it, the «i» that opens the box. True when the download was asked.
+pub fn offer(ui: &mut Ui, what: &Download) -> bool {
+    let h = crate::metrics::button();
+    let button = egui::Button::new(what.label()).min_size(egui::vec2(h, h));
+    // A label longer than the line wraps inside the button and leaves room for the «i».
+    let response = if what.width(ui) > ui.available_width() {
+        ui.add_sized(egui::vec2((ui.available_width() - h - crate::metrics::get().gap).max(h), h), button.wrap())
+    } else {
+        ui.add(button)
+    };
+    let pressed = crate::metrics::clickable(response).clicked();
+    let info = crate::icons::button(ui, crate::icons::Icon::Info, false, i18n::t("Info"));
+    egui::Popup::from_toggle_button_response(&info).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+        crate::dir::scope(ui, |ui| {
+            ui.set_width(crate::dir::fit(ui, 260.));
+            for line in what.lines() { ui.add(egui::Label::new(line).wrap()); }
+        });
+    });
+    pressed
+}
 
 fn progress(percent: u8, downloading: bool) -> String {
     let label = if downloading { i18n::t("Download {n} %") } else { i18n::t("In progress {n} %") };
@@ -142,8 +228,8 @@ pub fn bubble(ui: &mut Ui, row: &Row, t: &DesignTokens) -> Option<Press> {
         }),
         _ => return status_row(ui, |ui| {
             match row {
-                Row::Consent => if button(ui, download()) { return Some(Press::Download); },
-                Row::ConsentPair(mb) => if button(ui, &i18n::t("Download · {n} MB").replace("{n}", &mb.to_string())) { return Some(Press::Download); },
+                Row::Consent => if offer(ui, &Download::speech()) { return Some(Press::Download); },
+                Row::ConsentPair(models) => if offer(ui, &Download::pairs(models)) { return Some(Press::Download); },
                 Row::Download(n) | Row::Running(Some(n)) => {
                     let label = progress(*n, matches!(row, Row::Download(_)));
                     // Sized beforehand: a column laid out as it comes hangs from the top of the row.
@@ -204,7 +290,7 @@ pub fn settings(ui: &mut Ui, state: &mut Settings, t: &DesignTokens) {
         for &code in LANGS { ui.selectable_value(&mut state.language, Some(code), language_name(code)); }
     });
     if matches!(backend, Availability::NeedsModel { .. })
-        && let Some(press) = model_row(ui, state.model, i18n::t("Installed · 60 MB"), download())
+        && let Some(press) = model_row(ui, state.model, &i18n::t("Installed · {n} MB").replace("{n}", &speech_mb().to_string()), &Download::speech())
     {
         state.action = Some(press);
     }
@@ -212,7 +298,8 @@ pub fn settings(ui: &mut Ui, state: &mut Settings, t: &DesignTokens) {
         crate::settings::section(ui, i18n::t("Translation"), t);
         let mb = |bytes: u64| (bytes / 1_000_000).to_string();
         let installed = i18n::t("Installed · {n} MB").replace("{n}", &mb(have));
-        let fetch = i18n::t("Download · {n} MB").replace("{n}", &mb(crate::speech_job::translation_bytes() - have));
+        let models: Vec<_> = crate::speech_job::translation_models().collect();
+        let fetch = Download::Translation { models: &models, mb: (crate::speech_job::translation_bytes() - have) / 1_000_000 };
         // Only some pairs (a note downloaded them): they can be removed, the row below fetches the rest.
         if model == Model::Absent && have > 0
             && let Some(press) = model_row(ui, Model::Installed, &installed, &fetch) { state.translation_action = Some(press); }
@@ -220,22 +307,33 @@ pub fn settings(ui: &mut Ui, state: &mut Settings, t: &DesignTokens) {
     }
 }
 
-fn model_row(ui: &mut Ui, model: Model, installed: &str, fetch: &str) -> Option<Press> {
+fn model_row(ui: &mut Ui, model: Model, installed: &str, fetch: &Download) -> Option<Press> {
     let (status, label, press) = match model {
-        Model::Absent => (i18n::t("Not installed").to_owned(), fetch, Press::Download),
-        Model::Download(n) => (progress(n, true), i18n::t("Cancel"), Press::Cancel),
-        Model::Installed => (installed.to_owned(), i18n::t("Delete"), Press::Delete),
+        Model::Absent => (i18n::t("Not installed").to_owned(), None, Press::Download),
+        Model::Download(n) => (progress(n, true), Some(i18n::t("Cancel")), Press::Cancel),
+        Model::Installed => (installed.to_owned(), Some(i18n::t("Delete")), Press::Delete),
     };
-    let mut pressed = None;
-    ui.horizontal(|ui| {
-        ui.with_layout(crate::dir::row_rev(egui::Align::Center), |ui| {
-            if button(ui, label) { pressed = Some(press); }
-            ui.with_layout(crate::dir::row(egui::Align::Center), |ui| {
-                ui.add(egui::Label::new(status).wrap());
+    let mut pressed = false;
+    let mut row = |ui: &mut Ui, status: Option<&str>| {
+        ui.horizontal(|ui| {
+            ui.with_layout(crate::dir::row_rev(egui::Align::Center), |ui| {
+                pressed |= match label { Some(label) => button(ui, label), None => offer(ui, fetch) };
+                if let Some(status) = status {
+                    ui.with_layout(crate::dir::row(egui::Align::Center), |ui| { ui.add(egui::Label::new(status).wrap()); });
+                }
             });
         });
-    });
-    pressed
+    };
+    // The long download label takes its own line when it does not fit beside the status.
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let beside = ui.painter().layout_no_wrap(status.clone(), font, egui::Color32::PLACEHOLDER).size().x + ui.spacing().item_spacing.x;
+    if label.is_none() && beside + fetch.width(ui) > ui.available_width() {
+        ui.add(egui::Label::new(status.as_str()).wrap());
+        row(ui, None);
+    } else {
+        row(ui, Some(&status));
+    }
+    pressed.then_some(press)
 }
 
 #[cfg(test)]
@@ -255,6 +353,10 @@ mod tests {
             let text = n.label().or_else(|| n.value())?.to_owned();
             Some((text, egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32))))
         }).collect()
+    }
+
+    fn pair(names: &[&str]) -> Vec<&'static Catalogued> {
+        names.iter().map(|n| MODELS.iter().find(|m| m.id == format!("opus-mt-{n}")).unwrap()).collect()
     }
 
     fn context() -> egui::Context {
@@ -311,14 +413,14 @@ mod tests {
         let under = |t: Row| translation_menu(true, "en", Some(&shown), Some(&t));
         assert_eq!(under(spoken(None)), Some(Action::HideTranslation));
         assert_eq!(under(Row::Failed(Error::Translation)), Some(Action::Translate));
-        for busy in [Row::ConsentPair(1), Row::Download(1), Row::Running(None)] { assert_eq!(under(busy), None); }
+        for busy in [Row::ConsentPair(vec![]), Row::Download(1), Row::Running(None)] { assert_eq!(under(busy), None); }
     }
 
     #[test]
     fn the_pair_consent_shows_its_size_and_reports_the_press() {
         let t = &matrix_desktop::LIGHT;
-        for (name, want) in [("Download · 132 MB", Press::Download), ("Cancel", Press::Cancel)] {
-            assert_eq!(tap(name, &mut |ui| bubble(ui, &Row::ConsentPair(132), t).map(|p| std::mem::discriminant(&p))), Some(std::mem::discriminant(&want)));
+        for (name, want) in [("Download translation models (131 MB)", Press::Download), ("Cancel", Press::Cancel)] {
+            assert_eq!(tap(name, &mut |ui| bubble(ui, &Row::ConsentPair(pair(&["it-en", "en-fr"])), t).map(|p| std::mem::discriminant(&p))), Some(std::mem::discriminant(&want)));
         }
     }
 
@@ -362,7 +464,7 @@ mod tests {
 
     #[test]
     fn status_and_buttons_never_overlap_and_share_a_centre_line() {
-        let states = [Row::Consent, Row::ConsentPair(132), Row::Download(100), Row::Queued, Row::Running(None), Row::Running(Some(100)),
+        let states = [Row::Consent, Row::ConsentPair(pair(&["it-en", "en-fr"])), Row::Download(100), Row::Queued, Row::Running(None), Row::Running(Some(100)),
             Row::Failed(Error::Storage), Row::Failed(Error::Translation)];
         // 436 and 1280 windows' bubbles, the phone at zoom 150, and a column too narrow for one line.
         let mut bad = std::collections::BTreeSet::new();
@@ -383,6 +485,54 @@ mod tests {
             }
         }
         assert!(bad.is_empty(), "{bad:#?}");
+    }
+
+    /// The labels on screen before and after a tap on the «i» beside the download button.
+    fn info(draw: &mut dyn FnMut(&mut Ui)) -> (Vec<String>, Vec<String>) {
+        let ctx = context();
+        let mut nodes = Vec::new();
+        for _ in 0..3 { nodes = frame(&ctx, vec![], draw); }
+        let before: Vec<String> = nodes.iter().map(|n| n.0.clone()).collect();
+        let at = nodes.iter().find(|(l, _)| l == "Info").unwrap_or_else(|| panic!("no «Info» in {before:?}")).1.center();
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        for events in [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)], vec![], vec![]] { nodes = frame(&ctx, events, draw); }
+        (before, nodes.into_iter().map(|n| n.0).collect())
+    }
+
+    #[test]
+    fn the_download_button_names_the_model_and_the_box_opens_only_on_info() {
+        let t = &matrix_desktop::LIGHT;
+        if support() == Availability::Unsupported { return; }
+        let (before, after) = info(&mut |ui| { bubble(ui, &Row::Consent, t); });
+        assert!(before.iter().any(|l| l == "Download speech model (60 MB)"), "{before:?}");
+        let box_lines = ["Speech recognition model.", "Downloaded only once: it stays on this device.",
+            "Transcription happens on this device: the audio does not leave it.", "Size: 60 MB", "License: MIT"];
+        for line in box_lines {
+            assert!(!before.iter().any(|l| l == line), "shown under the button: {line}");
+            assert!(after.iter().any(|l| l == line), "missing {line:?} in {after:?}");
+        }
+    }
+
+    #[test]
+    fn the_translation_box_names_the_languages_and_the_licences_of_what_it_downloads() {
+        let t = &matrix_desktop::LIGHT;
+        let row = Row::ConsentPair(pair(&["it-en", "en-de"]));
+        let (before, after) = info(&mut |ui| { bubble(ui, &row, t); });
+        assert!(before.iter().any(|l| l == "Download translation models (132 MB)"), "{before:?}");
+        for line in ["Translation models.", "Italian → English, English → German", "Translation happens on this device: the text is not sent out to be translated.",
+            "Size: 132 MB", "License: Apache-2.0, CC-BY-4.0"] {
+            assert!(after.iter().any(|l| l == line), "missing {line:?} in {after:?}");
+        }
+        assert_eq!(Download::pairs(&pair(&["it-en"])).label(), "Download translation model (69 MB)");
+        let all: Vec<_> = crate::speech_job::translation_models().collect();
+        assert_eq!(Download::pairs(&all).lines()[1], "Italian, English, French, German, Spanish");
+    }
+
+    #[test]
+    fn the_system_model_box_claims_neither_size_nor_licence_nor_a_single_download() {
+        assert_eq!(Download::SystemSpeech.label(), "Download speech model");
+        assert_eq!(Download::SystemSpeech.lines(), ["Apple speech recognition model, downloaded by the system for the chosen language.",
+            "Transcription happens on this device: the audio does not leave it."]);
     }
 
     #[test]
@@ -421,7 +571,7 @@ mod tests {
         let t = &matrix_desktop::LIGHT;
         if support() == Availability::Unsupported { return; }
         let size = (crate::speech_job::translation_bytes() / 1_000_000).to_string();
-        let fetch = format!("Download · {size} MB");
+        let fetch = format!("Download translation models ({size} MB)");
         for (model, name, want) in [(Model::Absent, fetch.as_str(), Press::Download), (Model::Download(10), "Cancel", Press::Cancel), (Model::Installed, "Delete", Press::Delete)] {
             // The speech row is installed and shows «Delete»: its press goes to `action`, never to the translation one.
             let have = if model == Model::Installed { crate::speech_job::translation_bytes() } else { 0 };
@@ -433,7 +583,7 @@ mod tests {
         }
         // Some pairs came with a note: they can be removed, and the rest downloaded.
         let have = 70_000_000;
-        let rest = format!("Download · {} MB", (crate::speech_job::translation_bytes() - have) / 1_000_000);
+        let rest = format!("Download translation models ({} MB)", (crate::speech_job::translation_bytes() - have) / 1_000_000);
         for (name, want) in [("Delete", Press::Delete), (rest.as_str(), Press::Download)] {
             let mut state = Settings { model: Model::Download(0), translation: Some((Model::Absent, have)), ..Default::default() };
             let got = tap(name, &mut |ui| { settings(ui, &mut state, t); state.translation_action.take().map(|p| std::mem::discriminant(&p)) });

@@ -785,3 +785,17 @@ emoji	Pin	Alfinete
 	Autoplay	Reprodução automática
 	Transcribe	Transcrever
 	Hide transcription	Ocultar transcrição
+	Download speech model ({n} MB)	Baixar modelo de voz ({n} MB)
+	Download speech model	Baixar modelo de voz
+	Download translation model ({n} MB)	Baixar modelo de tradução ({n} MB)
+	Download translation models ({n} MB)	Baixar modelos de tradução ({n} MB)
+	Speech recognition model.	Modelo de reconhecimento de fala.
+	Apple speech recognition model, downloaded by the system for the chosen language.	Modelo de reconhecimento de fala da Apple, baixado pelo sistema para o idioma escolhido.
+	Translation model.	Modelo de tradução.
+	Translation models.	Modelos de tradução.
+	Downloaded only once: it stays on this device.	Baixado uma única vez: fica neste dispositivo.
+	Transcription happens on this device: the audio does not leave it.	A transcrição é feita neste dispositivo: o áudio não sai dele.
+	Translation happens on this device: the text is not sent out to be translated.	A tradução é feita neste dispositivo: o texto não é enviado para fora para ser traduzido.
+	Size: {n} MB	Tamanho: {n} MB
+	License: {name}	Licença: {name}
+	Installed · {n} MB	Instalado · {n} MB

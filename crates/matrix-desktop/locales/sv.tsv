@@ -870,3 +870,17 @@ emoji	Pin	Häftstift
 	Autoplay	Spela automatiskt
 	Transcribe	Transkribera
 	Hide transcription	Dölj transkriptionen
+	Download speech model ({n} MB)	Ladda ner talmodell ({n} MB)
+	Download speech model	Ladda ner talmodell
+	Download translation model ({n} MB)	Ladda ner översättningsmodell ({n} MB)
+	Download translation models ({n} MB)	Ladda ner översättningsmodeller ({n} MB)
+	Speech recognition model.	Modell för taligenkänning.
+	Apple speech recognition model, downloaded by the system for the chosen language.	Apples modell för taligenkänning, som systemet laddar ner för det valda språket.
+	Translation model.	Översättningsmodell.
+	Translation models.	Översättningsmodeller.
+	Downloaded only once: it stays on this device.	Laddas ner bara en gång och finns kvar på den här enheten.
+	Transcription happens on this device: the audio does not leave it.	Transkriberingen sker på den här enheten: ljudet lämnar den inte.
+	Translation happens on this device: the text is not sent out to be translated.	Översättningen sker på den här enheten: texten skickas ingenstans för att översättas.
+	Size: {n} MB	Storlek: {n} MB
+	License: {name}	Licens: {name}
+	Installed · {n} MB	Installerad · {n} MB

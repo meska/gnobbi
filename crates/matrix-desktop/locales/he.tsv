@@ -719,3 +719,17 @@ tab	Join	הצטרפות
 	Autoplay	הפעלה אוטומטית
 	Transcribe	תמלול
 	Hide transcription	הסתרת התמלול
+	Download speech model ({n} MB)	הורדת מודל דיבור ({n} MB)
+	Download speech model	הורדת מודל דיבור
+	Download translation model ({n} MB)	הורדת מודל תרגום ({n} MB)
+	Download translation models ({n} MB)	הורדת מודלי תרגום ({n} MB)
+	Speech recognition model.	מודל לזיהוי דיבור.
+	Apple speech recognition model, downloaded by the system for the chosen language.	מודל זיהוי הדיבור של Apple, שהמערכת מורידה עבור השפה שנבחרה.
+	Translation model.	מודל תרגום.
+	Translation models.	מודלי תרגום.
+	Downloaded only once: it stays on this device.	ההורדה מתבצעת פעם אחת בלבד, והמודל נשאר במכשיר.
+	Transcription happens on this device: the audio does not leave it.	התמלול מתבצע במכשיר הזה: השמע לא יוצא ממנו.
+	Translation happens on this device: the text is not sent out to be translated.	התרגום מתבצע במכשיר הזה: הטקסט לא נשלח החוצה לצורך תרגום.
+	Size: {n} MB	גודל: {n} MB
+	License: {name}	רישיון: {name}
+	Installed · {n} MB	מותקן · {n} MB

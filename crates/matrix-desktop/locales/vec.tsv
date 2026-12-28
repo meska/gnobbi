@@ -972,7 +972,6 @@ room_access	Public	Pùblica
 	Translate	Tradusi
 	Hide translation	Scondi traduzion
 	Translation failed	Traduzion falìa
-	Download · 60 MB	Descarga · 60 MB
 	Download {n} %	Descarga {n} %
 	In progress	In corsa
 	In progress {n} %	In corsa {n} %
@@ -985,9 +984,7 @@ room_access	Public	Pùblica
 	Transcription failed	Trascrizion falìa
 	Transcription	Trascrizion
 	Not installed	Mia instalà
-	Installed · 60 MB	Instalà · 60 MB
 	Translation	Traduzion
-	Download · {n} MB	Descarga · {n} MB
 	Installed · {n} MB	Instalà · {n} MB
 	Auto	Automatico
 	Copy image	Copia imàxine
@@ -1014,3 +1011,16 @@ tab	Join	Vien drento
 	Show original	Mostra l’originale
 	Show translation	Mostra la traduzion
 	Nothing to translate	Gnente da tradur
+	Download speech model ({n} MB)	Descarga modeło vocałe ({n} MB)
+	Download speech model	Descarga modeło vocałe
+	Download translation model ({n} MB)	Descarga modeło de traduzion ({n} MB)
+	Download translation models ({n} MB)	Descarga modełi de traduzion ({n} MB)
+	Speech recognition model.	Modeło par riconósar ła voze.
+	Apple speech recognition model, downloaded by the system for the chosen language.	Modeło de Apple par riconósar ła voze, descargà dal sistema par ła łéngua sielta.
+	Translation model.	Modeło de traduzion.
+	Translation models.	Modełi de traduzion.
+	Downloaded only once: it stays on this device.	Se descarga solo ła prima volta: el resta so sto aparecio.
+	Transcription happens on this device: the audio does not leave it.	Ła trascrizion ła vien fata so sto aparecio: l'audio no'l va fora.
+	Translation happens on this device: the text is not sent out to be translated.	Ła traduzion ła vien fata so sto aparecio: el testo no'l vien mandà fora par esar tradoto.
+	Size: {n} MB	Grandesa: {n} MB
+	License: {name}	Łisensa: {name}

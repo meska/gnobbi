@@ -719,3 +719,17 @@ tab	Join	Pridruži
 	Autoplay	Automatska reprodukcija
 	Transcribe	Transkribiraj
 	Hide transcription	Sakrij transkripciju
+	Download speech model ({n} MB)	Preuzmi govorni model ({n} MB)
+	Download speech model	Preuzmi govorni model
+	Download translation model ({n} MB)	Preuzmi model za prevođenje ({n} MB)
+	Download translation models ({n} MB)	Preuzmi modele za prevođenje ({n} MB)
+	Speech recognition model.	Model za prepoznavanje govora.
+	Apple speech recognition model, downloaded by the system for the chosen language.	Appleov model za prepoznavanje govora, koji sistem preuzima za odabrani jezik.
+	Translation model.	Model za prevođenje.
+	Translation models.	Modeli za prevođenje.
+	Downloaded only once: it stays on this device.	Preuzima se samo jednom i ostaje na ovom uređaju.
+	Transcription happens on this device: the audio does not leave it.	Transkripcija se obavlja na ovom uređaju: zvuk ga ne napušta.
+	Translation happens on this device: the text is not sent out to be translated.	Prevođenje se obavlja na ovom uređaju: tekst se nigdje ne šalje na prevođenje.
+	Size: {n} MB	Veličina: {n} MB
+	License: {name}	Licenca: {name}
+	Installed · {n} MB	Instalirano · {n} MB

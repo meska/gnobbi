@@ -804,3 +804,17 @@ tab	Join	შესვლა
 	Autoplay	ავტომატური დაკვრა
 	Transcribe	ტრანსკრიფცია
 	Hide transcription	ტრანსკრიფციის დამალვა
+	Download speech model ({n} MB)	მეტყველების მოდელის ჩამოტვირთვა ({n} MB)
+	Download speech model	მეტყველების მოდელის ჩამოტვირთვა
+	Download translation model ({n} MB)	თარგმნის მოდელის ჩამოტვირთვა ({n} MB)
+	Download translation models ({n} MB)	თარგმნის მოდელების ჩამოტვირთვა ({n} MB)
+	Speech recognition model.	მეტყველების ამოცნობის მოდელი.
+	Apple speech recognition model, downloaded by the system for the chosen language.	Apple-ის მეტყველების ამოცნობის მოდელი, რომელსაც სისტემა არჩეული ენისთვის ტვირთავს.
+	Translation model.	თარგმნის მოდელი.
+	Translation models.	თარგმნის მოდელები.
+	Downloaded only once: it stays on this device.	მხოლოდ ერთხელ ჩამოიტვირთება და ამ მოწყობილობაზე რჩება.
+	Transcription happens on this device: the audio does not leave it.	ტრანსკრიფცია ამ მოწყობილობაზე სრულდება: აუდიო მას არ ტოვებს.
+	Translation happens on this device: the text is not sent out to be translated.	თარგმნა ამ მოწყობილობაზე სრულდება: ტექსტი სათარგმნად არსად იგზავნება.
+	Size: {n} MB	ზომა: {n} MB
+	License: {name}	ლიცენზია: {name}
+	Installed · {n} MB	დაყენებულია · {n} MB

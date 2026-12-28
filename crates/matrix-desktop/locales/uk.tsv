@@ -870,3 +870,17 @@ emoji	Pin	Кнопка
 	Autoplay	Автовідтворення
 	Transcribe	Розшифрувати
 	Hide transcription	Сховати розшифровку
+	Download speech model ({n} MB)	Завантажити мовну модель ({n} МБ)
+	Download speech model	Завантажити мовну модель
+	Download translation model ({n} MB)	Завантажити модель перекладу ({n} МБ)
+	Download translation models ({n} MB)	Завантажити моделі перекладу ({n} МБ)
+	Speech recognition model.	Модель розпізнавання мовлення.
+	Apple speech recognition model, downloaded by the system for the chosen language.	Модель розпізнавання мовлення Apple: система завантажує її для вибраної мови.
+	Translation model.	Модель перекладу.
+	Translation models.	Моделі перекладу.
+	Downloaded only once: it stays on this device.	Завантажується лише раз і залишається на цьому пристрої.
+	Transcription happens on this device: the audio does not leave it.	Розшифрування виконується на цьому пристрої: аудіо його не залишає.
+	Translation happens on this device: the text is not sent out to be translated.	Переклад виконується на цьому пристрої: текст нікуди не надсилається для перекладу.
+	Size: {n} MB	Розмір: {n} МБ
+	License: {name}	Ліцензія: {name}
+	Installed · {n} MB	Встановлено · {n} МБ

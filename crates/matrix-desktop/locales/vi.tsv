@@ -871,3 +871,17 @@ emoji	Pin	Ghim
 	Autoplay	Tự động phát
 	Transcribe	Chép lời
 	Hide transcription	Ẩn bản chép lời
+	Download speech model ({n} MB)	Tải mô hình giọng nói ({n} MB)
+	Download speech model	Tải mô hình giọng nói
+	Download translation model ({n} MB)	Tải mô hình dịch ({n} MB)
+	Download translation models ({n} MB)	Tải các mô hình dịch ({n} MB)
+	Speech recognition model.	Mô hình nhận dạng giọng nói.
+	Apple speech recognition model, downloaded by the system for the chosen language.	Mô hình nhận dạng giọng nói của Apple, do hệ thống tải cho ngôn ngữ đã chọn.
+	Translation model.	Mô hình dịch.
+	Translation models.	Các mô hình dịch.
+	Downloaded only once: it stays on this device.	Chỉ tải một lần và được giữ trên thiết bị này.
+	Transcription happens on this device: the audio does not leave it.	Việc chép lời diễn ra trên thiết bị này: âm thanh không rời khỏi thiết bị.
+	Translation happens on this device: the text is not sent out to be translated.	Việc dịch diễn ra trên thiết bị này: văn bản không được gửi ra ngoài để dịch.
+	Size: {n} MB	Kích thước: {n} MB
+	License: {name}	Giấy phép: {name}
+	Installed · {n} MB	Đã cài đặt · {n} MB

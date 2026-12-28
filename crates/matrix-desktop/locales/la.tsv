@@ -972,7 +972,6 @@ room_access	Public	Publicum
 	Translate	Verte
 	Hide translation	Cela versionem
 	Translation failed	Translatio defecit
-	Download · 60 MB	Depone · 60 MB
 	Download {n} %	Depone {n} %
 	In progress	In itinere
 	In progress {n} %	In itinere {n} %
@@ -985,9 +984,7 @@ room_access	Public	Publicum
 	Transcription failed	Transcriptio defecit
 	Transcription	Transcriptio
 	Not installed	Non installatum
-	Installed · 60 MB	Installatum · 60 MB
 	Translation	Translatio
-	Download · {n} MB	Depone · {n} MB
 	Installed · {n} MB	Installatum · {n} MB
 	Auto	Sponte
 	Copy image	Imaginem exscribe
@@ -1014,3 +1011,16 @@ tab	Join	Intra
 	Show original	Exemplar ostende
 	Show translation	Versionem ostende
 	Nothing to translate	Nihil vertendum
+	Download speech model ({n} MB)	Depone exemplar vocis ({n} MB)
+	Download speech model	Depone exemplar vocis
+	Download translation model ({n} MB)	Depone exemplar translationis ({n} MB)
+	Download translation models ({n} MB)	Depone exemplaria translationis ({n} MB)
+	Speech recognition model.	Exemplar ad vocem agnoscendam.
+	Apple speech recognition model, downloaded by the system for the chosen language.	Exemplar Apple ad vocem agnoscendam, quod systema pro lingua electa deponit.
+	Translation model.	Exemplar translationis.
+	Translation models.	Exemplaria translationis.
+	Downloaded only once: it stays on this device.	Semel tantum deponitur et in hoc instrumento manet.
+	Transcription happens on this device: the audio does not leave it.	Transcriptio in hoc instrumento fit: sonus inde non exit.
+	Translation happens on this device: the text is not sent out to be translated.	Translatio in hoc instrumento fit: textus transferendus foras non mittitur.
+	Size: {n} MB	Magnitudo: {n} MB
+	License: {name}	Licentia: {name}

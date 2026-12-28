@@ -784,3 +784,17 @@ emoji	Pin	Pinezka
 	Autoplay	Autoodtwarzanie
 	Transcribe	Transkrybuj
 	Hide transcription	Ukryj transkrypcję
+	Download speech model ({n} MB)	Pobierz model mowy ({n} MB)
+	Download speech model	Pobierz model mowy
+	Download translation model ({n} MB)	Pobierz model tłumaczenia ({n} MB)
+	Download translation models ({n} MB)	Pobierz modele tłumaczenia ({n} MB)
+	Speech recognition model.	Model rozpoznawania mowy.
+	Apple speech recognition model, downloaded by the system for the chosen language.	Model rozpoznawania mowy Apple, pobierany przez system dla wybranego języka.
+	Translation model.	Model tłumaczenia.
+	Translation models.	Modele tłumaczenia.
+	Downloaded only once: it stays on this device.	Pobierany tylko raz: zostaje na tym urządzeniu.
+	Transcription happens on this device: the audio does not leave it.	Transkrypcja odbywa się na tym urządzeniu: dźwięk go nie opuszcza.
+	Translation happens on this device: the text is not sent out to be translated.	Tłumaczenie odbywa się na tym urządzeniu: tekst nie jest nigdzie wysyłany do przetłumaczenia.
+	Size: {n} MB	Rozmiar: {n} MB
+	License: {name}	Licencja: {name}
+	Installed · {n} MB	Zainstalowano · {n} MB

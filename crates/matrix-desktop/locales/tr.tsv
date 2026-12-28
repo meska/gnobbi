@@ -719,3 +719,17 @@ tab	Join	Katıl
 	Autoplay	Otomatik oynat
 	Transcribe	Yazıya dök
 	Hide transcription	Dökümü gizle
+	Download speech model ({n} MB)	Konuşma modelini indir ({n} MB)
+	Download speech model	Konuşma modelini indir
+	Download translation model ({n} MB)	Çeviri modelini indir ({n} MB)
+	Download translation models ({n} MB)	Çeviri modellerini indir ({n} MB)
+	Speech recognition model.	Konuşma tanıma modeli.
+	Apple speech recognition model, downloaded by the system for the chosen language.	Sistemin seçilen dil için indirdiği Apple konuşma tanıma modeli.
+	Translation model.	Çeviri modeli.
+	Translation models.	Çeviri modelleri.
+	Downloaded only once: it stays on this device.	Yalnızca bir kez indirilir ve bu cihazda kalır.
+	Transcription happens on this device: the audio does not leave it.	Yazıya dökme bu cihazda yapılır: ses cihazdan çıkmaz.
+	Translation happens on this device: the text is not sent out to be translated.	Çeviri bu cihazda yapılır: metin çevrilmek üzere dışarı gönderilmez.
+	Size: {n} MB	Boyut: {n} MB
+	License: {name}	Lisans: {name}
+	Installed · {n} MB	Yüklü · {n} MB
