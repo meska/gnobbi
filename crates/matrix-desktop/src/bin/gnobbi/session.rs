@@ -2320,6 +2320,16 @@ impl Session {
     /// «Retry» on a failed members read: the next `queue_lookups` asks again.
     pub fn retry_members(&mut self) {
         (self.members_failed, self.members_requested) = (false, None);
+        if let Some(list) = &mut self.members { list.failed = false; }
+    }
+
+    /// The same for the space window, which asks for its list itself.
+    pub fn retry_space_members(&mut self) {
+        let Some(v) = &mut self.space_view else { return };
+        self.op_queue.push(OperationCommand::Members { scope: v.scope.clone() });
+        // With nothing to keep, back to the ring.
+        v.members = v.members.take().filter(|l| l.len() > 0);
+        if let Some(list) = &mut v.members { list.failed = false; }
     }
 
     pub fn page_request(&self) -> u32 { self.history.requests() }
@@ -3594,29 +3604,37 @@ impl Session {
             }
             return changed;
         }
-        if let OperationResult::Members { scope, members, upload_limit } = result {
+        if let OperationResult::Members { scope, members, upload_limit, partial } = result {
             let activity = self.member_activity(&scope);
             let mark = self.timeline_mark(&scope);
             let me = self.user.clone();
+            let listed = |rows| {
+                let mut list = crate::members::MemberList::new(scope.clone(), rows, &me, &activity, mark);
+                list.partial = partial;
+                list
+            };
             let mut window = false;
             if let Some(p) = self.window_info(&scope).filter(|p| p.members_requested.is_some()) {
                 window = true;
                 p.members_failed = members.is_err();
-                if let Ok(list) = &members {
-                    p.members = Some(crate::members::MemberList::new(scope.clone(), list.clone(), &me, &activity, mark));
-                }
+                crate::members::receive(&mut p.members, members.clone().map(listed).map_err(drop));
             }
             // An answer for a room already left is dropped.
             if self.draft_scope.as_ref() == Some(&scope) {
-                self.upload_limit = upload_limit;
-                crate::pick::UPLOAD_LIMIT.store(upload_limit.unwrap_or(50 << 20), std::sync::atomic::Ordering::Relaxed);
-                self.members_failed = members.is_err();
-                if let Ok(list) = members {
-                    self.members = Some(crate::members::MemberList::new(scope.clone(), list, &self.user, &activity, mark));
+                // The early, local answer has not asked for the limit.
+                if partial.is_none() {
+                    self.upload_limit = upload_limit;
+                    crate::pick::UPLOAD_LIMIT.store(upload_limit.unwrap_or(50 << 20), std::sync::atomic::Ordering::Relaxed);
                 }
+                self.members_failed = members.is_err();
+                crate::members::receive(&mut self.members, members.map(listed).map_err(drop));
                 changed = true;
             } else if let Some(v) = &mut self.space_view && v.scope == scope {
-                v.members = Some(crate::members::MemberList::new(scope, members.unwrap_or_default(), &self.user, &Default::default(), (0, 0, 0)));
+                // A space has no info panel to show the error in: an empty list carries it and «Retry».
+                if members.is_err() && v.members.is_none() {
+                    v.members = Some(listed(Vec::new()));
+                }
+                crate::members::receive(&mut v.members, members.map(listed).map_err(drop));
                 changed = true;
             }
             return changed || window;
@@ -4298,8 +4316,10 @@ impl Session {
     /// What was clicked in a member list.
     pub fn member_act(&mut self, act: crate::members::Act) {
         use crate::members::Act;
-        if let Act::Profile(user) = act {
-            return self.open_profile(user);
+        match act {
+            Act::Profile(user) => return self.open_profile(user),
+            Act::Retry => return self.retry_members(),
+            _ => {}
         }
         let Some(mut a) = self.admin.take() else { return };
         self.admin_act(&mut a, act);
@@ -4321,7 +4341,7 @@ impl Session {
                 let scope = a.scope.clone();
                 self.moderate_in(scope, user_id, matrix_engine::operations::Moderation::Unban(None));
             }
-            Act::Profile(_) => {}
+            Act::Profile(_) | Act::Retry => {}
         }
     }
 
@@ -7569,10 +7589,46 @@ mod leave_tests {
         fn member(id: &str, name: &str) -> Member { Member { user_id: id.into(), name: name.into(), avatar: None, role: MemberRole::Member } }
 
         fn answer_members(s: &mut Session, members: Vec<Member>) {
-            s.handle_result(OperationResult::Members { scope: bots(), members: Ok(members), upload_limit: None });
+            s.handle_result(OperationResult::Members { scope: bots(), members: Ok(members), upload_limit: None, partial: None });
         }
 
         fn asked_members(s: &Session) -> usize { queued(s).filter(|c| matches!(c, OperationCommand::Members { scope } if *scope == bots())).count() }
+
+        fn answer(s: &mut Session, members: Result<Vec<Member>, matrix_engine::operations::OperationError>, partial: Option<u64>) {
+            s.handle_result(OperationResult::Members { scope: bots(), members, upload_limit: None, partial });
+        }
+
+        #[test]
+        fn a_slow_then_failed_members_read_keeps_the_local_rows_with_retry() {
+            let (mut s, ctx) = info_on_bots(|_| {});
+            answer(&mut s, Ok(vec![member("@bob:t.invalid", "Bob")]), Some(4000));
+            find(&mut s, &ctx, "Bob");
+            find(&mut s, &ctx, "4000");
+            answer(&mut s, Err(matrix_engine::operations::OperationError::Transport), None);
+            find(&mut s, &ctx, i18n::t("Couldn't load members"));
+            find(&mut s, &ctx, "Bob");
+            s.op_queue.clear();
+            s.op_pending = None;
+            click(&mut s, &ctx, i18n::t("Retry"));
+            assert_eq!(asked_members(&s), 1);
+            answer(&mut s, Ok(vec![member("@bob:t.invalid", "Bob"), member("@eve:t.invalid", "Eve")]), None);
+            find(&mut s, &ctx, "Eve");
+            // A later local-only answer never shrinks a complete list.
+            answer(&mut s, Ok(vec![member("@bob:t.invalid", "Bob")]), Some(4000));
+            find(&mut s, &ctx, "Eve");
+        }
+
+        #[test]
+        fn a_space_whose_members_fail_offers_retry() {
+            let (mut s, _ctx, _rx) = window_on_bots();
+            s.open_space(bots(), true);
+            answer(&mut s, Err(matrix_engine::operations::OperationError::Transport), None);
+            assert!(s.space_view.as_ref().unwrap().members.as_ref().is_some_and(|l| l.failed));
+            s.op_queue.clear();
+            s.retry_space_members();
+            assert!(s.space_view.as_ref().unwrap().members.is_none(), "back to the ring");
+            assert_eq!(asked_members(&s), 1);
+        }
 
         #[test]
         fn the_members_of_the_window_room_are_asked_and_listed() {
@@ -7587,7 +7643,7 @@ mod leave_tests {
         #[test]
         fn retry_reads_the_window_members_again() {
             let (mut s, ctx) = info_on_bots(|_| {});
-            s.handle_result(OperationResult::Members { scope: bots(), members: Err(matrix_engine::operations::OperationError::Unavailable), upload_limit: None });
+            s.handle_result(OperationResult::Members { scope: bots(), members: Err(matrix_engine::operations::OperationError::Unavailable), upload_limit: None, partial: None });
             s.op_queue.clear();
             s.op_pending = None;
             click(&mut s, &ctx, i18n::t("Retry"));

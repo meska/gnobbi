@@ -304,6 +304,10 @@ pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::pa
                 match out.member {
                     // Opened once the windows are back: the card takes the name from this window's list.
                     Some(crate::members::Act::Profile(user)) => { w.confirm = None; opened.push((scope.clone(), user)); }
+                    Some(crate::members::Act::Retry) => {
+                        w.info.members_requested = None;
+                        if let Some(list) = &mut w.info.members { list.failed = false; }
+                    }
                     Some(act) => if let Some(admin) = &mut w.info.admin { s.admin_act(admin, act); },
                     None => {}
                 }

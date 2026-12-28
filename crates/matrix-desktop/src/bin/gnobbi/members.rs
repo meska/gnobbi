@@ -40,6 +40,8 @@ pub enum Act {
     Ask { user_id: String, name: String, ban: bool },
     Invite,
     Unban(String),
+    /// «Retry» after a failed members read.
+    Retry,
 }
 
 impl Admin {
@@ -125,11 +127,15 @@ pub struct MemberList {
     /// Last search asked and its answer (indices into `rows`).
     query: (String, Option<String>),
     hits: Vec<u32>,
+    /// `Some(joined count)`: only the members the store had; the full list is still to come.
+    pub partial: Option<u64>,
+    /// The full read failed: what is here stays, with «Retry».
+    pub failed: bool,
 }
 
 impl MemberList {
     pub fn new(scope: RoomScope, rows: Vec<Member>, me: &str, activity: &Activity, mark: Mark) -> Self {
-        let mut l = Self { scope, me: me.to_owned(), rows, duplicate: Vec::new(), keys: Vec::new(), mark, query: Default::default(), hits: Vec::new() };
+        let mut l = Self { scope, me: me.to_owned(), rows, duplicate: Vec::new(), keys: Vec::new(), mark, query: Default::default(), hits: Vec::new(), partial: None, failed: false };
         l.resort(mark, activity);
         l
     }
@@ -140,6 +146,11 @@ impl MemberList {
 
     pub fn len(&self) -> usize {
         self.rows.len()
+    }
+
+    /// Members of the room, also when not all of them are here yet.
+    pub fn count(&self) -> u64 {
+        self.partial.unwrap_or(self.rows.len() as u64)
     }
 
     pub fn duplicate(&self, i: usize) -> bool {
@@ -209,6 +220,30 @@ fn invite(ui: &mut egui::Ui, perms: MemberPermissions) -> Option<Act> {
     act
 }
 
+/// Puts an answer of the members read in `slot`; an error keeps the rows already there. A partial list never replaces a complete one.
+pub fn receive(slot: &mut Option<MemberList>, answer: Result<MemberList, ()>) {
+    match (answer, slot.as_mut()) {
+        (Err(()), Some(list)) => list.failed = true,
+        (Err(()), None) => {}
+        (Ok(new), Some(old)) if new.partial.is_some() && old.partial.is_none() && old.scope == new.scope => {}
+        (Ok(new), _) => *slot = Some(new),
+    }
+}
+
+/// What a list that is not complete shows: the ring while the read is in flight, one line and «Retry» when it failed.
+fn pending(ui: &mut egui::Ui, list: &MemberList, t: &DesignTokens) -> Option<Act> {
+    if list.failed {
+        let retry = egui::Frame::NONE.inner_margin(egui::Margin::symmetric(16, 0))
+            .show(ui, |ui| crate::loading::error_line(ui, i18n::t("Couldn't load members"), true, rgb(t.error), Align::Center))
+            .inner;
+        return retry.then_some(Act::Retry);
+    }
+    if list.partial.is_some() {
+        ui.vertical_centered(|ui| ui.spinner());
+    }
+    None
+}
+
 /// One member row of fixed height, with its «⋮» menu when the user may moderate.
 fn row(ui: &mut egui::Ui, m: &Member, duplicate: bool, perms: MemberPermissions, me: &str, hook: &mut bool, avatars: &crate::avatar::Avatars, t: &DesignTokens) -> Option<Act> {
     let mut act = None;
@@ -275,15 +310,16 @@ pub fn publish_avatars(ui: &egui::Ui, rows: impl Iterator<Item = Option<String>>
 /// `all` is set when that row is clicked.
 pub fn preview(ui: &mut egui::Ui, list: &MemberList, admin: Option<&Admin>, me: &str, all: &mut bool, avatars: &crate::avatar::Avatars, t: &DesignTokens) -> Option<Act> {
     let perms = admin.map(|a| a.perms).unwrap_or_default();
-    let mut act = invite(ui, perms);
+    let mut act = pending(ui, list, t);
+    act = invite(ui, perms).or(act);
     let mut hook = menu_hook();
     let shown = list.len().min(PREVIEW);
     for (m, i) in list.rows().iter().zip(0..shown) {
         act = row(ui, m, list.duplicate(i), perms, me, &mut hook, avatars, t).or(act);
     }
     publish_avatars(ui, list.rows()[..shown].iter().map(|m| m.avatar.clone()));
-    if list.len() > shown {
-        let n = list.len() as u64;
+    let n = list.count();
+    if n > shown as u64 {
         let line = ui.horizontal(|ui| {
             ui.set_min_height(row_h());
             ui.spacing_mut().item_spacing.x = 0.;
@@ -323,7 +359,7 @@ pub fn page(ui: &mut egui::Ui, list: &mut MemberList, query: &mut String, promot
     ui.horizontal(|ui| {
         out.back = crate::icons::button(ui, crate::icons::Icon::CaretLeft, false, i18n::t("Back")).clicked();
         ui.label(RichText::new(i18n::t("Members")).strong());
-        ui.label(RichText::new(list.len().to_string()).color(rgb(t.secondary)));
+        ui.label(RichText::new(list.count().to_string()).color(rgb(t.secondary)));
     });
     ui.horizontal(|ui| {
         ui.add_space(12.);
@@ -331,8 +367,9 @@ pub fn page(ui: &mut egui::Ui, list: &mut MemberList, query: &mut String, promot
         crate::metrics::search(ui, [w, crate::metrics::button()], query, i18n::t("Search"));
     });
     ui.add_space(4.);
+    out.act = pending(ui, list, t);
     if promote.is_none() {
-        out.act = invite(ui, perms);
+        out.act = invite(ui, perms).or(out.act);
     }
     list.refresh_filter(query, promote.is_some().then_some(me));
     let (rows, hits) = (list.rows(), list.hits());

@@ -36,6 +36,8 @@ struct State {
     rate_limited_join: bool,
     /// Sliding sync lists this joined room.
     room: Option<&'static str>,
+    /// `/members` answers after the delay with this status and this many joined users; None: never answered.
+    members: Option<(u16, usize, Duration)>,
     log: Vec<(Duration, String)>,
 }
 
@@ -59,6 +61,7 @@ impl Fake {
                 pos: 0,
                 rate_limited_join: false,
                 room: None,
+                members: None,
                 log: Vec::new(),
             })),
             cut: Arc::new(Notify::new()),
@@ -80,6 +83,10 @@ impl Fake {
     /// One joined room in every sliding answer; its `/members` is never answered.
     pub fn join_room(&self, room: &'static str) {
         self.state.lock().unwrap().room = Some(room);
+    }
+
+    pub fn serve_members(&self, status: u16, joined: usize, after: Duration) {
+        self.state.lock().unwrap().members = Some((status, joined, after));
     }
 
     pub fn set_sync(&self, mode: SyncMode) {
@@ -138,8 +145,17 @@ impl Fake {
             "sliding" => self.sliding(&path).await,
             "members" => {
                 self.note(format!("{method} members -> held"));
-                sleep(Duration::from_secs(86400)).await;
-                None
+                let members = self.state.lock().unwrap().members;
+                match members {
+                    Some((status, joined, after)) => {
+                        sleep(after).await;
+                        Some((status, if status == 200 { members_body(joined) } else { r#"{"errcode":"M_UNKNOWN","error":"boom"}"#.to_owned() }))
+                    }
+                    None => {
+                        sleep(Duration::from_secs(86400)).await;
+                        None
+                    }
+                }
             }
             "profile" => Some((200, r#"{"displayname":"Bob"}"#.to_owned())),
             "join" if self.state.lock().unwrap().rate_limited_join => Some((
@@ -211,14 +227,16 @@ impl Fake {
             tokio::select! { _ = sleep(timeout) => {}, _ = self.cut.notified() => return None }
             self.hold_if_mute().await;
         }
-        let (pos, room) = {
+        let (pos, room, joined) = {
             let mut state = self.state.lock().unwrap();
             state.pos += 1;
-            (state.pos, state.room)
+            (state.pos, state.room, state.members.map_or(2, |m| m.1))
         };
+        // Lazy loading: only two member events come with the sync, the rest with `/members`.
+        let loaded = format!("{},{}", member_event(0), member_event(1));
         let rooms = room.map_or(String::new(), |id| {
             format!(
-                r#""{id}":{{"joined_count":2,"required_state":[{{"type":"m.room.create","state_key":"","sender":"@a:fake.test","event_id":"$c","origin_server_ts":1,"content":{{"room_version":"10","creator":"@a:fake.test"}}}},{{"type":"m.room.power_levels","state_key":"","sender":"@a:fake.test","event_id":"$p","origin_server_ts":1,"content":{{"users":{{"@a:fake.test":100}}}}}}]}}"#
+                r#""{id}":{{"joined_count":{joined},"required_state":[{loaded},{{"type":"m.room.create","state_key":"","sender":"@a:fake.test","event_id":"$c","origin_server_ts":1,"content":{{"room_version":"10","creator":"@a:fake.test"}}}},{{"type":"m.room.power_levels","state_key":"","sender":"@a:fake.test","event_id":"$p","origin_server_ts":1,"content":{{"users":{{"@a:fake.test":100}}}}}}]}}"#
             )
         });
         let count = usize::from(room.is_some());
@@ -238,6 +256,16 @@ impl Fake {
             sleep(Duration::from_secs(86400)).await;
         }
     }
+}
+
+fn member_event(i: usize) -> String {
+    format!(
+        r#"{{"type":"m.room.member","room_id":"!r:fake.test","state_key":"@u{i}:fake.test","sender":"@u{i}:fake.test","event_id":"$m{i}","origin_server_ts":1,"content":{{"membership":"join","displayname":"User {i}","avatar_url":"mxc://fake.test/{i}"}}}}"#
+    )
+}
+
+fn members_body(joined: usize) -> String {
+    format!(r#"{{"chunk":[{}]}}"#, (0..joined).map(member_event).collect::<Vec<_>>().join(","))
 }
 
 fn kind(path: &str) -> &'static str {
