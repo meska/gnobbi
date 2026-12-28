@@ -50,8 +50,8 @@ if [ $os = win ]; then
     (cd depot_tools && cmd //c 'bootstrap\win_tools.bat')
     gclient=gclient.bat
 else
-    # shellcheck disable=SC1091
-    (cd depot_tools && . ./ensure_bootstrap)
+    # Run, not sourced: sourced it sees our arguments and refuses them.
+    (cd depot_tools && ./ensure_bootstrap)
     gclient=gclient
 fi
 

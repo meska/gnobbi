@@ -3,3 +3,9 @@ crates/matrix-desktop/tests/fixtures/** -text
 crates/matrix-desktop/update-keys.pub -text
 # Vendored as published: keep the archive's bytes.
 vendor/webrtc-sys-0.4.2/libwebrtc/prefixed-jni/gradlew.bat -text
+# libwebrtc build: bash and cmd must work on a Windows checkout with autocrlf.
+packaging/*.sh text eol=lf
+vendor/webrtc-sys-0.4.2/libwebrtc/*.sh text eol=lf
+vendor/webrtc-sys-0.4.2/libwebrtc/.gclient text eol=lf
+vendor/webrtc-sys-0.4.2/libwebrtc/patches/*.patch text eol=lf
+vendor/webrtc-sys-0.4.2/libwebrtc/build_windows.cmd text eol=crlf
