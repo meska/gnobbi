@@ -2401,7 +2401,7 @@ impl App {
                             back = icons::button(ui, icons::Icon::CaretLeft, false, i18n::t("Back")).clicked();
                         });
                     }
-                    out = info::show(ui, room, s.members.as_ref(), s.members_failed, admin, s.knocks.as_mut().filter(|k| k.scope == room.scope), &s.user, &mut view, (&mut status, hidden_status), upgrade, s.developer.then(|| s.room_cache.as_ref().filter(|(c, _)| *c == room.scope).and_then(|(_, d)| d.as_ref())), &s.avatars, translate.as_mut(), t);
+                    out = info::show(ui, room, s.members.as_ref(), s.members_failed, admin, s.knocks.as_mut().filter(|k| k.scope == room.scope), &s.user, room.info.dm_user_id.as_deref().and_then(|u| s.statuses.get(u)).map(String::as_str), &mut view, (&mut status, hidden_status), upgrade, s.developer.then(|| s.room_cache.as_ref().filter(|(c, _)| *c == room.scope).and_then(|(_, d)| d.as_ref())), &s.avatars, translate.as_mut(), t);
                 }
             })));
             alias_action = view.action.take();
@@ -2478,7 +2478,7 @@ impl App {
             let picture = s.profile_picture(profile.avatar.as_deref());
             let copy_json = info::user_copy(s.developer, &id, Some(&profile), rights.as_ref(), s.presence.get(&id).and_then(|(_, x)| *x));
             let below = composer_height(ui.ctx());
-            layout::side_panel(ui, "member", (!single).then_some(300.), below, |ui, width, _| { dir::panel_end("member").exact_size(width).resizable(false).show_separator_line(false).frame(bar(t)).show(ui, |ui| dir::scope(ui, |ui| flip = info::card(ui, &id, &profile, rights.as_ref(), load_failed, failed, busy, s.new_failed, me, can_verify, &picture, &mut action, &mut self.confirm, &mut moderation, &mut close, copy_json.as_deref(), t))); });
+            layout::side_panel(ui, "member", (!single).then_some(300.), below, |ui, width, _| { dir::panel_end("member").exact_size(width).resizable(false).show_separator_line(false).frame(bar(t)).show(ui, |ui| dir::scope(ui, |ui| flip = info::card(ui, &id, s.statuses.get(&id).map(String::as_str), &profile, rights.as_ref(), load_failed, failed, busy, s.new_failed, me, can_verify, &picture, &mut action, &mut self.confirm, &mut moderation, &mut close, copy_json.as_deref(), t))); });
             match action {
                 Some(info::ProfileAction::Message) => s.start_dm(id.clone()),
                 Some(info::ProfileAction::Mention) => {

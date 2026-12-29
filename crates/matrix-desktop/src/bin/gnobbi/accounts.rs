@@ -22,6 +22,9 @@ enum Photo {
 #[derive(Default)]
 pub struct Form {
     name: String,
+    /// The status phrase field, and the server value it was last filled from.
+    status: String,
+    status_seed: Option<Option<String>>,
     /// The profile the name field was filled from: a new one (saved, other account) refills it.
     seeded: Option<(String, Option<String>)>,
     photo: Photo,
@@ -52,6 +55,19 @@ impl Form {
             let _ = std::fs::remove_file(draft(&self.profile));
         }
         *self = Form { hooked: self.hooked, profile: std::mem::take(&mut self.profile), ..Default::default() };
+    }
+
+    /// Fills the field from the server unless it holds an edit, which stays.
+    fn follow_status(&mut self, server: &Option<String>) {
+        if self.status_seed.as_ref() == Some(server) {
+            return;
+        }
+        let clean = matrix_engine::presence::clean_status;
+        let seeded = self.status_seed.take().flatten();
+        if clean(&self.status) == seeded {
+            self.status = server.clone().unwrap_or_default();
+        }
+        self.status_seed = Some(server.clone());
     }
 
     /// The card is now on `profile`'s folder: what was edited on another account is dropped first, so it never lands on this one.
@@ -188,9 +204,19 @@ fn ask_gnome(f: &mut Form, female: bool, make: impl FnOnce(u32) -> Editor) {
 
 /// The card of the account on screen. False until the profile has arrived (the plain row is drawn instead).
 fn card(ui: &mut egui::Ui, s: &mut Session, f: &mut Form, profile: &std::path::Path, logout: &mut bool, t: &DesignTokens) -> bool {
-    let Some(v) = &mut s.verification else { return false };
-    let Some(shown) = v.profile().cloned() else { return false };
+    let Some(shown) = s.verification.as_ref().and_then(|v| v.profile().cloned()) else { return false };
     f.follow(profile);
+    // Our phrase: only on a server with presence, and only once read, so an unread one is never saved as empty.
+    if s.read_own_status(std::time::Instant::now()) {
+        ui.ctx().request_repaint();
+    }
+    let status = s.own_status.clone().filter(|_| s.presence_supported);
+    if let Some(server) = &status {
+        f.follow_status(server);
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs(15));
+    }
+    let status_changed = status.as_ref().is_some_and(|server| matrix_engine::presence::clean_status(&f.status) != *server);
+    let Some(v) = &mut s.verification else { return false };
     // Until the server's answer arrives nothing is editable, so no control appears and then vanishes.
     let (can_name, can_photo) = s.profile_caps.unwrap_or((false, false));
     if f.seeded.as_ref() != Some(&shown) {
@@ -237,8 +263,9 @@ fn card(ui: &mut egui::Ui, s: &mut Session, f: &mut Form, profile: &std::path::P
     let own = crate::avatar::lookup(&s.avatars, current.as_deref());
     let busy = s.profile_busy;
     let name_changed = can_name && f.name.trim() != name.as_deref().unwrap_or("") && !f.name.trim().is_empty();
-    let dirty = name_changed || !matches!(f.photo, Photo::Keep);
-    let edited = (can_name && f.name.trim() != name.as_deref().unwrap_or("")) || !matches!(f.photo, Photo::Keep);
+    let profile_dirty = name_changed || !matches!(f.photo, Photo::Keep);
+    let dirty = profile_dirty || status_changed;
+    let edited = (can_name && f.name.trim() != name.as_deref().unwrap_or("")) || !matches!(f.photo, Photo::Keep) || status_changed;
     let (mut save, mut choose, mut retouch) = (false, false, false);
     ui.add_enabled_ui(!busy, |ui| {
         // Avatar and the name/id block share one axis: the block has a known height, so the row centres both.
@@ -275,10 +302,15 @@ fn card(ui: &mut egui::Ui, s: &mut Session, f: &mut Form, profile: &std::path::P
         // `Sides` names its halves left and right: in RTL picture and name go to the right one.
         let sides = egui::containers::Sides::new().height(72.);
         if crate::dir::rtl() { sides.shrink_right().show(ui, |ui| *logout = sign_out_button(ui), main); } else { sides.shrink_left().show(ui, main, |ui| *logout = sign_out_button(ui)); }
+        if status.is_some() {
+            let field = ui.add_sized([ui.available_width(), crate::metrics::button()], crate::metrics::line(&mut f.status).hint_text(i18n::t("Status phrase")));
+            f.status.truncate(matrix_engine::presence::fit_status(&f.status));
+            save |= field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        }
         if can_photo {
             gnome = gnome_buttons(ui, f).or(gnome);
         }
-        if can_name || can_photo {
+        if can_name || can_photo || status.is_some() {
             ui.add_space(4.);
             let (c, sv) = profile_buttons(ui, f, can_photo, current.is_some(), busy, dirty, edited);
             (choose, save) = (choose | c, save | sv);
@@ -297,6 +329,9 @@ fn card(ui: &mut egui::Ui, s: &mut Session, f: &mut Form, profile: &std::path::P
     if let Some(path) = crate::pick::done(i18n::t("Profile photo")) {
         f.pick(path, profile, ui.ctx());
     }
+    if s.status_failed {
+        ui.add(egui::Label::new(RichText::new(i18n::t("Failed")).color(ui.visuals().error_fg_color)).wrap());
+    }
     // One line: the answer to the last «Salva».
     match (s.profile_saved, dirty) {
         (Some(Err(line)), _) => {
@@ -313,10 +348,14 @@ fn card(ui: &mut egui::Ui, s: &mut Session, f: &mut Form, profile: &std::path::P
             Photo::Remove => ProfileAvatar::Remove,
             Photo::Set(path, _) => ProfileAvatar::Set(path.clone()),
         };
-        if v.save_profile(name_changed.then(|| f.name.trim().to_owned()), avatar) {
+        s.profile_saved = None;
+        if profile_dirty && v.save_profile(name_changed.then(|| f.name.trim().to_owned()), avatar) {
             s.profile_busy = true;
             f.sent = true;
-            s.profile_saved = None;
+        }
+        if status_changed {
+            s.set_status(f.status.clone());
+            ui.ctx().request_repaint();
         }
     }
     // The picture in the circle is the one to retouch: the applied one, else the account's; with none, a file is asked for first.
@@ -905,6 +944,67 @@ mod tests {
                 assert!(seen.iter().any(|s| s == a), "{width}: {a} in {seen:?}");
             }
         }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// The phrase field: only on a server with presence and once read; an unchanged field sends nothing, so a phrase set
+    /// elsewhere is never overwritten with empty; an edit is kept over a remote change and «Salva» sends it, empty to remove.
+    #[test]
+    fn account_page_sets_and_removes_the_status_phrase() {
+        use matrix_desktop::DeviceVerification;
+        use matrix_domain::AccountId;
+        use matrix_engine::verification::VerificationEvent;
+        let base = std::env::temp_dir().join(format!("gnobbi-account-status-{}", std::process::id()));
+        let dirs = matrix_desktop::AppDirs { config: base.join("c"), data: base.join("d"), cache: base.join("k") };
+        let mut session = crate::session::Session::start(&dirs, base.join("root"), None).expect("session");
+        let mut v = DeviceVerification::new(AccountId::new(1));
+        v.apply(VerificationEvent::Profile { account_id: AccountId::new(1), user_id: "@a:x".into(), display_name: Some("A".into()), device_id: None, avatar: None });
+        session.verification = Some(v);
+        session.user = "@a:x".into();
+        session.watching = true;
+        let ctx = crate::icons::test_context();
+        let mut rail = crate::rail::State { accounts: true, panel: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(crate::rail::WIDTH, 1200.))), ..Default::default() };
+        let mut form = super::Form::default();
+        let mut draw = |session: &mut crate::session::Session, form: &mut super::Form| {
+            let mut painted = String::new();
+            for _ in 0..3 {
+                let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 1200.))), ..Default::default() }, |ui| {
+                    super::show(ui.ctx(), &mut rail, &dirs, std::path::Path::new("/x"), Some(session), &[], form, false, &matrix_desktop::DARK);
+                });
+                out.textures_delta.clear();
+                painted = out.shapes.iter().filter_map(|c| match &c.shape { egui::Shape::Text(t) => Some(t.galley.text().to_owned()), _ => None }).collect::<Vec<_>>().join("|");
+            }
+            painted
+        };
+        let save = |form: &mut super::Form| (form.hooked, form.hook_save) = (true, true);
+        let hint = matrix_desktop::i18n::t("Status phrase");
+        assert!(!draw(&mut session, &mut form).contains(hint), "server without presence");
+        session.presence_supported = true;
+        assert!(!draw(&mut session, &mut form).contains(hint), "not read yet");
+        save(&mut form);
+        draw(&mut session, &mut form);
+        assert!(session.sent_statuses().is_empty());
+        session.own_status = Some(None);
+        assert!(draw(&mut session, &mut form).contains(hint));
+        session.own_status = Some(Some("in ferie".into()));
+        assert!(draw(&mut session, &mut form).contains("in ferie"), "set on another device");
+        save(&mut form);
+        draw(&mut session, &mut form);
+        assert!(session.sent_statuses().is_empty(), "unchanged");
+        form.status = "ciao".into();
+        session.own_status = Some(Some("altro".into()));
+        draw(&mut session, &mut form);
+        assert_eq!(form.status, "ciao", "an edit survives a remote change");
+        save(&mut form);
+        draw(&mut session, &mut form);
+        assert_eq!(session.sent_statuses(), ["ciao"]);
+        form.status.clear();
+        save(&mut form);
+        draw(&mut session, &mut form);
+        assert_eq!(session.sent_statuses(), ["ciao", ""]);
+        form.status = "a".repeat(500);
+        draw(&mut session, &mut form);
+        assert_eq!(form.status.len(), matrix_engine::presence::STATUS_MAX);
         let _ = std::fs::remove_dir_all(&base);
     }
 

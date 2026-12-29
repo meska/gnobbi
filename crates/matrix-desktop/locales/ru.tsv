@@ -1196,3 +1196,4 @@ emoji	Pin	Булавка
 	Size: {n} MB	Размер: {n} МБ
 	License: {name}	Лицензия: {name}
 	Only {from} → {to}	Только {from} → {to}
+	Status phrase	Текст статуса

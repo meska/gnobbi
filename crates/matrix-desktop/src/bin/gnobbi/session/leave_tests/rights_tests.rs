@@ -32,7 +32,7 @@ fn info_page(s: &Session) -> Vec<String> {
     let (mut input, mut status) = (String::new(), matrix_desktop::StatusChoice::default());
     seen(|ui| {
         let mut aliases = crate::info::AliasView { data: None, error: None, input: &mut input, action: None };
-        crate::info::show(ui, room, None, false, None, None, "@me:t.invalid", &mut aliases, (&mut status, 0), false, None, &s.avatars, None, &matrix_desktop::DARK);
+        crate::info::show(ui, room, None, false, None, None, "@me:t.invalid", None, &mut aliases, (&mut status, 0), false, None, &s.avatars, None, &matrix_desktop::DARK);
     })
 }
 

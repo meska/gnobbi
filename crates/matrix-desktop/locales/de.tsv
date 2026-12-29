@@ -1196,3 +1196,4 @@ emoji	Pin	Stecknadel
 	Size: {n} MB	Größe: {n} MB
 	License: {name}	Lizenz: {name}
 	Only {from} → {to}	Nur {from} → {to}
+	Status phrase	Statusnachricht

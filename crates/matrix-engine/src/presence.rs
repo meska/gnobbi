@@ -52,6 +52,11 @@ pub(crate) async fn read(client: &matrix_sdk::Client, user: &str) -> (Option<Pre
 pub const STATUS_MAX: usize = 100;
 const STATUS_MAX_BYTES: usize = 512;
 
+/// Bytes of `text` that fit the phrase limits, on a grapheme boundary: the field stops there.
+pub fn fit_status(text: &str) -> usize {
+    text.grapheme_indices(true).take(STATUS_MAX).map(|(at, g)| at + g.len()).take_while(|&end| end <= STATUS_MAX_BYTES).last().unwrap_or(0)
+}
+
 /// A phrase as one bounded plain line, `None` when nothing visible is left. Used on what we send and, as untrusted text, on
 /// what others sent: whitespace runs become one space, control and direction characters go, an emoji is never cut.
 pub fn clean_status(raw: &str) -> Option<String> {
@@ -62,13 +67,8 @@ pub fn clean_status(raw: &str) -> Option<String> {
         .filter(|&c| !c.is_control() && !matches!(c, '\u{061c}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}'))
         .collect();
     let line = line.split(' ').filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
-    let mut out = String::new();
-    for grapheme in line.graphemes(true).take(STATUS_MAX) {
-        if out.len() + grapheme.len() > STATUS_MAX_BYTES {
-            break;
-        }
-        out.push_str(grapheme);
-    }
+    let mut out = line;
+    out.truncate(fit_status(&out));
     out.truncate(out.trim_end().len());
     out.chars().any(|c| !matches!(c, ' ' | '\u{200c}' | '\u{200d}' | '\u{fe00}'..='\u{fe0f}')).then_some(out)
 }
@@ -319,6 +319,15 @@ mod tests {
         assert_eq!(clean_status(&format!("{text}tail")), Some(text));
         // One grapheme of endless combining marks is bounded too.
         assert_eq!(clean_status(&format!("a{}", "\u{301}".repeat(5000))), None);
+    }
+
+    #[test]
+    fn the_field_stops_at_the_limit_and_keeps_what_was_typed() {
+        assert_eq!(fit_status(" due  spazi "), " due  spazi ".len());
+        assert_eq!(fit_status(&"a".repeat(STATUS_MAX + 1)), STATUS_MAX);
+        let family = "👨‍👩‍👧";
+        assert_eq!(fit_status(&family.repeat(500)), (STATUS_MAX_BYTES / family.len()) * family.len());
+        assert_eq!(fit_status(""), 0);
     }
 
     const S: fn(u64) -> Duration = Duration::from_secs;

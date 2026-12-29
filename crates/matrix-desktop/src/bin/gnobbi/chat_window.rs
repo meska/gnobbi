@@ -156,7 +156,7 @@ fn member_card(ui: &mut egui::Ui, s: &mut crate::session::Session, w: &mut ChatW
     let picture = s.profile_picture(profile.avatar.as_deref());
     let copy_json = crate::info::user_copy(s.developer, &id, Some(&profile), rights.as_ref(), s.presence.get(&id).and_then(|(_, x)| *x));
     crate::layout::side_panel(ui, "member", Some(300.), 0., |ui, width, _| { crate::dir::panel_end("member").exact_size(width).resizable(false).show_separator_line(false).frame(crate::bar(t)).show(ui, |ui| crate::dir::scope(ui, |ui| {
-        flip = crate::info::card(ui, &id, &profile, rights.as_ref(), s.profile_failed, s.moderation_failed, s.moderating, s.new_failed, id == s.user, false, &picture, &mut action, &mut w.confirm, &mut moderation, &mut close, copy_json.as_deref(), t);
+        flip = crate::info::card(ui, &id, s.statuses.get(&id).map(String::as_str), &profile, rights.as_ref(), s.profile_failed, s.moderation_failed, s.moderating, s.new_failed, id == s.user, false, &picture, &mut action, &mut w.confirm, &mut moderation, &mut close, copy_json.as_deref(), t);
     })); });
     match action {
         Some(ProfileAction::Message) => s.start_dm(id.clone()),
@@ -293,7 +293,7 @@ pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::pa
                     let upgrade = matrix_engine::upgrade_offered(room.info.upgradable_from.as_deref(), s.recommended_version.as_deref());
                     let mut aliases = crate::info::AliasView { data: p.aliases.as_ref(), error: p.alias_error, input: &mut p.alias_input, action: None };
                     let developer = s.developer.then(|| p.room_cache.as_ref().and_then(|c| c.as_ref()));
-                    out = crate::info::show(ui, room, p.members.as_ref(), p.members_failed, admin, s.knocks.as_mut().filter(|k| k.scope == *scope), &s.user, &mut aliases, (&mut status, hidden), upgrade, developer, &s.avatars, None, t);
+                    out = crate::info::show(ui, room, p.members.as_ref(), p.members_failed, admin, s.knocks.as_mut().filter(|k| k.scope == *scope), &s.user, room.info.dm_user_id.as_deref().and_then(|u| s.statuses.get(u)).map(String::as_str), &mut aliases, (&mut status, hidden), upgrade, developer, &s.avatars, None, t);
                     alias_action = aliases.action.take();
                     ask_version = room.info.upgradable_from.is_some();
                     if status != was {

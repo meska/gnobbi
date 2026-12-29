@@ -548,6 +548,15 @@ pub struct Session {
     pub typers: matrix_desktop::typing::Typers,
     /// DM peers' presence; ours is decided by `presence_machine`, fed with `presence_event` (set by the window once per frame).
     pub presence: Presences,
+    /// Status phrase of others, by user id: untrusted text, already one bounded line.
+    pub statuses: std::collections::HashMap<String, String>,
+    /// Ours as the server holds it; None until read (nothing to edit yet), Some(None) = no phrase.
+    pub own_status: Option<Option<String>>,
+    /// The server has presence: without it there is no phrase to set.
+    pub presence_supported: bool,
+    presence_asked: bool,
+    /// The last phrase set here was refused.
+    pub status_failed: bool,
     presence_machine: matrix_engine::presence::Machine,
     presence_t0: std::time::Instant,
     pub presence_event: Option<matrix_engine::presence::Event>,
@@ -937,6 +946,11 @@ impl Session {
             typing_sender: Default::default(),
             typers: Default::default(),
             presence: Default::default(),
+            statuses: Default::default(),
+            own_status: None,
+            presence_supported: false,
+            presence_asked: false,
+            status_failed: false,
             presence_machine: matrix_engine::presence::Machine::new(false, std::time::Duration::ZERO),
             presence_t0: std::time::Instant::now(),
             presence_event: None,
@@ -2845,12 +2859,17 @@ impl Session {
         let from_event = self.presence_event.take().and_then(|e| self.presence_machine.event(e, t));
         if let Some(state) = from_event.or(from_option) {
             self.op_queue.push(OperationCommand::PublishPresence { state });
+            // The answer is only meaningful after the first publish.
+            if !std::mem::replace(&mut self.presence_asked, true) {
+                self.op_queue.push(OperationCommand::PresenceSupport);
+            }
             changed = true;
         }
         let reading = |c: &OperationCommand| matches!(c, OperationCommand::ReadPresence { .. });
         if self.watching && !self.op_queue.iter().any(reading) && !self.op_pending.as_ref().is_some_and(reading) {
             let open = self.sidebar.selected().and_then(|r| r.info.dm_user_id.as_deref());
-            let peers = open.into_iter().chain(self.sidebar.rooms().iter().filter_map(|r| r.info.dm_user_id.as_deref()));
+            let card = self.profile.as_ref().map(|(id, _)| id.as_str());
+            let peers = card.into_iter().chain(open).chain(self.sidebar.rooms().iter().filter_map(|r| r.info.dm_user_id.as_deref()));
             let (mut any, mut due) = (false, None);
             for u in peers {
                 any = true;
@@ -2867,6 +2886,33 @@ impl Session {
         changed
     }
 
+    /// Re-reads our own phrase (another device may change it) while the Account page shows it; true = a read was queued.
+    pub fn read_own_status(&mut self, now: std::time::Instant) -> bool {
+        if !self.presence_supported || !self.watching || !presence_due(self.presence.get(&self.user), now, OWN_STATUS_EVERY) { return false; }
+        let shown = self.presence.get(&self.user).and_then(|(_, p)| *p);
+        self.presence.insert(self.user.clone(), (now, shown));
+        self.op_queue.push(OperationCommand::ReadPresence { user: self.user.clone() });
+        true
+    }
+
+    /// Sets our phrase; empty removes it.
+    pub fn set_status(&mut self, status: String) {
+        self.status_failed = false;
+        self.op_queue.push(OperationCommand::SetStatus { status });
+    }
+
+    fn note_status(&mut self, user: &str, status: Option<&String>) {
+        match status {
+            Some(s) => { self.statuses.insert(user.to_owned(), s.clone()); }
+            None => { self.statuses.remove(user); }
+        }
+    }
+
+    #[cfg(test)]
+    pub fn sent_statuses(&self) -> Vec<String> {
+        self.op_queue.iter().filter_map(|c| match c { OperationCommand::SetStatus { status } => Some(status.clone()), _ => None }).collect()
+    }
+
     /// «Waiting for network…» while the SyncService is offline (`SyncFailed`, gated by the engine against blips); gone with `Ready`.
     pub fn offline_line(&self) -> Option<&'static str> {
         (self.sync == Some(RoomSyncStatus::SyncFailed)).then(|| matrix_desktop::i18n::t("Waiting for network…"))
@@ -2876,17 +2922,26 @@ impl Session {
     pub fn header_status(&self, scope: &matrix_domain::RoomScope) -> Option<String> {
         let room = self.sidebar.rooms().iter().find(|r| r.scope == *scope)?;
         self.typers.line(&room.scope).or_else(|| {
-            let (_, presence) = self.presence.get(room.info.dm_user_id.as_deref()?)?;
-            matrix_desktop::time_fmt::presence_line(*presence)
+            let peer = room.info.dm_user_id.as_deref()?;
+            self.with_phrase(peer, self.presence.get(peer).and_then(|(_, p)| matrix_desktop::time_fmt::presence_line(*p)))
         })
+    }
+
+    /// «online · phrase»; either alone when the other is missing.
+    fn with_phrase(&self, peer: &str, presence: Option<String>) -> Option<String> {
+        match (presence, self.statuses.get(peer)) {
+            (Some(p), Some(s)) => Some(format!("{p} · {s}")),
+            (p, s) => p.or_else(|| s.cloned()),
+        }
     }
 
     /// Shorter second line for a narrow header (the last-seen time without its words); None = no short form.
     pub fn header_status_short(&self, scope: &matrix_domain::RoomScope) -> Option<String> {
         let room = self.sidebar.rooms().iter().find(|r| r.scope == *scope)?;
         if self.typers.line(&room.scope).is_some() { return None; }
-        let (_, presence) = self.presence.get(room.info.dm_user_id.as_deref()?)?;
-        matrix_desktop::time_fmt::presence_short(*presence)
+        let peer = room.info.dm_user_id.as_deref()?;
+        let (_, presence) = self.presence.get(peer)?;
+        self.with_phrase(peer, Some(matrix_desktop::time_fmt::presence_short(*presence)?))
     }
 
     /// The popup's Inspect goes before any command holding the slot (read marker, lookups): the menu block waits for it. The bumped command goes first in the queue.
@@ -3517,8 +3572,32 @@ impl Session {
             }
             return true;
         }
-        if let OperationResult::PresenceRead { user, presence, .. } = &result {
+        if let OperationResult::PresenceRead { user, presence, status } = &result {
             self.presence.insert(user.clone(), (std::time::Instant::now(), *presence));
+            self.note_status(user, status.as_ref());
+            // Nothing at all is a failed read: it must not pass for «ours was removed».
+            if *user == self.user && (presence.is_some() || status.is_some()) {
+                self.own_status = Some(status.clone());
+            }
+            return true;
+        }
+        if let OperationResult::PresenceSupport { supported } = result {
+            self.presence_supported = supported;
+            return true;
+        }
+        if let OperationResult::StatusSet { status, ok } = &result {
+            self.status_failed = !ok;
+            if *ok {
+                let user = self.user.clone();
+                self.note_status(&user, status.as_ref());
+                self.own_status = Some(status.clone());
+                // A set delayed by the server's limit must not be read back stale at once.
+                let shown = self.presence.get(&user).and_then(|(_, p)| *p);
+                self.presence.insert(user, (std::time::Instant::now(), shown));
+                if !self.profile_busy && self.profile_saved.is_none() {
+                    self.profile_saved = Some(Ok(()));
+                }
+            }
             return true;
         }
         if let OperationResult::ReadMarkers { scope, markers } = result {
@@ -5955,6 +6034,8 @@ fn profile_mention_preserves_draft_and_user() {
 
 /// How often the open DM peer's presence is re-read; the dot in the list trusts a value for at most twice this.
 const PRESENCE_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+/// Ours while the Account page is open; also longer than the server's 10 s limit, so a delayed set is not read back stale.
+const OWN_STATUS_EVERY: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// DM peers' presence: when it was asked and what the server said (None = nothing to show).
 pub type Presences = std::collections::HashMap<String, (std::time::Instant, Option<matrix_engine::presence::Presence>)>;
@@ -8008,6 +8089,101 @@ mod leave_tests {
         s.presence.clear();
         s.drive_presence(&ctx, now);
         assert_eq!(queued_reads(&s), ["@a:t"], "the open chat goes first");
+    }
+
+    fn read(s: &mut Session, user: &str, presence: Option<matrix_engine::presence::Presence>, status: Option<&str>) {
+        s.handle_result(OperationResult::PresenceRead { user: user.into(), presence, status: status.map(str::to_owned) });
+    }
+
+    #[test]
+    fn presence_support_is_asked_once_after_the_first_publish() {
+        let (mut s, ctx) = (session(), egui::Context::default());
+        s.watching = false;
+        let now = std::time::Instant::now();
+        s.drive_presence(&ctx, now);
+        assert!(matches!(s.op_queue.as_slice(), [OperationCommand::PublishPresence { .. }, OperationCommand::PresenceSupport]), "{:?}", s.op_queue.len());
+        s.op_queue.clear();
+        s.reading.2 = !s.reading.2;
+        s.drive_presence(&ctx, now);
+        assert!(!s.op_queue.iter().any(|c| matches!(c, OperationCommand::PresenceSupport)), "asked once");
+        assert!(!s.presence_supported);
+        s.handle_result(OperationResult::PresenceSupport { supported: true });
+        assert!(s.presence_supported);
+    }
+
+    #[test]
+    fn a_phrase_follows_what_the_server_says() {
+        use matrix_engine::presence::Presence;
+        let mut s = session();
+        read(&mut s, "@a:t", None, Some("in ferie"));
+        assert_eq!(s.statuses.get("@a:t").map(String::as_str), Some("in ferie"));
+        read(&mut s, "@a:t", Some(Presence::Online), None);
+        assert_eq!(s.statuses.get("@a:t"), None, "removed there, removed here");
+        s.user = "@me:t".into();
+        assert_eq!(s.own_status, None);
+        read(&mut s, "@me:t", None, None);
+        assert_eq!(s.own_status, None, "a failed read says nothing");
+        read(&mut s, "@me:t", Some(Presence::Online), Some("in ferie"));
+        assert_eq!(s.own_status, Some(Some("in ferie".into())));
+        read(&mut s, "@me:t", None, None);
+        assert_eq!(s.own_status, Some(Some("in ferie".into())), "a failed read never empties ours");
+        read(&mut s, "@me:t", Some(Presence::Online), None);
+        assert_eq!(s.own_status, Some(None), "removed from another device");
+    }
+
+    #[test]
+    fn setting_the_phrase_queues_it_and_takes_the_answer() {
+        let mut s = session();
+        s.user = "@me:t".into();
+        s.own_status = Some(None);
+        s.set_status("in ferie".into());
+        assert_eq!(s.sent_statuses(), ["in ferie"]);
+        s.handle_result(OperationResult::StatusSet { status: Some("in ferie".into()), ok: false });
+        assert!(s.status_failed);
+        assert_eq!(s.own_status, Some(None), "refused: the server still has none");
+        s.set_status("in ferie".into());
+        assert!(!s.status_failed, "a new try drops the old error");
+        s.handle_result(OperationResult::StatusSet { status: Some("in ferie".into()), ok: true });
+        assert_eq!(s.own_status, Some(Some("in ferie".into())));
+        assert_eq!(s.statuses.get("@me:t").map(String::as_str), Some("in ferie"), "our own card shows it");
+    }
+
+    #[test]
+    fn our_phrase_is_read_again_only_when_shown_supported_and_old() {
+        let mut s = session();
+        s.user = "@me:t".into();
+        s.watching = true;
+        let now = std::time::Instant::now();
+        assert!(!s.read_own_status(now), "server without presence");
+        s.presence_supported = true;
+        assert!(s.read_own_status(now));
+        assert_eq!(queued_reads(&s), ["@me:t"]);
+        assert!(!s.read_own_status(now + std::time::Duration::from_secs(1)));
+        assert!(s.read_own_status(now + OWN_STATUS_EVERY));
+    }
+
+    #[test]
+    fn the_open_member_card_is_read_first() {
+        let (mut s, ctx) = (session(), egui::Context::default());
+        dm(&mut s, "!a:t.invalid", "@a:t");
+        s.watching = true;
+        s.profile = Some(("@card:t".into(), matrix_engine::operations::UserProfile { user_id: "@card:t".into(), name: "C".into(), avatar: None, verified: None, ignored: None }));
+        s.drive_presence(&ctx, std::time::Instant::now());
+        assert_eq!(queued_reads(&s), ["@card:t"]);
+    }
+
+    #[test]
+    fn the_header_puts_the_phrase_after_presence_and_typing_wins() {
+        use matrix_engine::presence::Presence;
+        let mut s = session();
+        dm(&mut s, "!a:t.invalid", "@a:t");
+        let room = scope("!a:t.invalid");
+        assert_eq!(s.header_status(&room), None);
+        read(&mut s, "@a:t", None, Some("in ferie"));
+        assert_eq!(s.header_status(&room).as_deref(), Some("in ferie"), "a phrase with no presence");
+        read(&mut s, "@a:t", Some(Presence::Online), Some("in ferie"));
+        let online = matrix_desktop::time_fmt::presence_line(Some(Presence::Online)).unwrap();
+        assert_eq!(s.header_status(&room), Some(format!("{online} · in ferie")));
     }
 
     fn other() -> RoomScope { scope("!other:t.invalid") }

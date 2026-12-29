@@ -34,7 +34,14 @@ pub fn members_block(have_list: bool, failed: bool) -> MembersBlock {
     if have_list { MembersBlock::List } else if failed { MembersBlock::Failed } else { MembersBlock::Loading }
 }
 
-pub fn show(ui: &mut egui::Ui, room: &SidebarRoom, members: Option<&crate::members::MemberList>, members_failed: bool, admin: Option<&crate::members::Admin>, knocks: Option<&mut crate::knocks::State>, me: &str, aliases: &mut AliasView, (status, hidden_status): (&mut matrix_desktop::StatusChoice, usize), upgrade: bool, developer: Option<Option<&matrix_engine::room_cache::RoomCache>>, avatars: &crate::avatar::Avatars, translate: Option<&mut bool>, t: &DesignTokens) -> Out {
+/// Somebody's status phrase: untrusted text, so one plain truncated line, never markup or a link.
+fn phrase_line(ui: &mut egui::Ui, phrase: Option<&str>, t: &DesignTokens) {
+    if let Some(phrase) = phrase {
+        ui.add(egui::Label::new(RichText::new(phrase).color(rgb(t.secondary))).truncate());
+    }
+}
+
+pub fn show(ui: &mut egui::Ui, room: &SidebarRoom, members: Option<&crate::members::MemberList>, members_failed: bool, admin: Option<&crate::members::Admin>, knocks: Option<&mut crate::knocks::State>, me: &str, peer_status: Option<&str>, aliases: &mut AliasView, (status, hidden_status): (&mut matrix_desktop::StatusChoice, usize), upgrade: bool, developer: Option<Option<&matrix_engine::room_cache::RoomCache>>, avatars: &crate::avatar::Avatars, translate: Option<&mut bool>, t: &DesignTokens) -> Out {
     let mut out = Out::default();
     let area = egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
         ui.add_space(16.);
@@ -51,6 +58,7 @@ pub fn show(ui: &mut egui::Ui, room: &SidebarRoom, members: Option<&crate::membe
                         out.edit = true;
                     }
                 });
+                phrase_line(ui, peer_status, t);
                 if let Some(topic) = room.info.shown_topic().filter(|t| !t.text.is_empty()) {
                     ui.add_space(4.);
                     out.open_link = topic_view(ui, &topic, t);
@@ -540,7 +548,7 @@ pub enum ProfileAction { Message, Mention, Verify, ReadReceipt, Picture }
 const PICTURE: f32 = 104.;
 
 /// A member's card; returns the new ignore state when flipped.
-pub fn card(ui: &mut egui::Ui, id: &str, p: &matrix_engine::operations::UserProfile, rights: Option<&matrix_engine::operations::MemberRights>, load_failed: bool, failed: bool, busy: bool, dm_failed: bool, me: bool, can_verify: bool, picture: &crate::avatar::Avatar, action: &mut Option<ProfileAction>, confirm: &mut Option<&'static str>, moderation: &mut Option<matrix_engine::operations::Moderation>, close: &mut bool, copy_json: Option<&str>, t: &DesignTokens) -> Option<bool> {
+pub fn card(ui: &mut egui::Ui, id: &str, status: Option<&str>, p: &matrix_engine::operations::UserProfile, rights: Option<&matrix_engine::operations::MemberRights>, load_failed: bool, failed: bool, busy: bool, dm_failed: bool, me: bool, can_verify: bool, picture: &crate::avatar::Avatar, action: &mut Option<ProfileAction>, confirm: &mut Option<&'static str>, moderation: &mut Option<matrix_engine::operations::Moderation>, close: &mut bool, copy_json: Option<&str>, t: &DesignTokens) -> Option<bool> {
     let mut flip = None;
     ui.add_space(16.);
     ui.horizontal(|ui| {
@@ -563,6 +571,7 @@ pub fn card(ui: &mut egui::Ui, id: &str, p: &matrix_engine::operations::UserProf
                 if crate::metrics::clickable(resp).clicked() { *action = Some(ProfileAction::Picture); }
                 ui.add_space(8.);
                 ui.heading(&p.name);
+                phrase_line(ui, status, t);
                 let id_w = ui.painter().layout_no_wrap(id.to_owned(), FontId::proportional(14.), Color32::WHITE).size().x + crate::metrics::button() + ui.spacing().item_spacing.x;
                 ui.horizontal_wrapped(|ui| {
                     ui.add_space(((ui.available_width() - id_w) / 2.).max(0.));
@@ -1322,16 +1331,45 @@ mod developer_tests {
                 if panel {
                     let (mut status, mut input) = (Default::default(), String::new());
                     let mut view = super::AliasView { data: None, error: None, input: &mut input, action: None };
-                    super::show(ui, &room, None, false, None, None, "@me:t", &mut view, (&mut status, 0), false, on.then_some(Some(&cache)), &Default::default(), None, &tokens);
+                    super::show(ui, &room, None, false, None, None, "@me:t", None, &mut view, (&mut status, 0), false, on.then_some(Some(&cache)), &Default::default(), None, &tokens);
                 } else {
                     let (mut action, mut confirm, mut moderation, mut close) = (None, None, None, false);
-                    super::card(ui, "@a:t", &profile, None, false, false, false, false, false, false, &crate::avatar::Avatar::Missing, &mut action, &mut confirm, &mut moderation, &mut close, json.as_deref(), &tokens);
+                    super::card(ui, "@a:t", None, &profile, None, false, false, false, false, false, false, &crate::avatar::Avatar::Missing, &mut action, &mut confirm, &mut moderation, &mut close, json.as_deref(), &tokens);
                 }
             });
             out.textures_delta.clear();
             texts.extend(out.shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some(t.galley.text().to_owned()) } else { None }));
         }
         texts.join("|")
+    }
+
+    /// The member card and the info panel paint the phrase as one plain truncated line: a long one with a URL never
+    /// wraps, never becomes a link and leaves the panel its width.
+    #[test]
+    fn a_long_phrase_is_one_truncated_plain_line() {
+        let phrase = format!("👨‍👩‍👧 https://example.com/{}", "x".repeat(200));
+        let tokens = matrix_desktop::Theme::Dark.tokens();
+        let profile = matrix_engine::operations::UserProfile { user_id: "@a:t".into(), name: "Ada".into(), avatar: None, verified: None, ignored: None };
+        let room = matrix_desktop::SidebarRoom { scope: matrix_domain::RoomScope { account_id: matrix_domain::AccountId::new(1), room_id: matrix_domain::RoomId::new("!r:t") }, name: "Ada".into(), initials: String::new(), preview: String::new(), time: "", color: 0, unread: 0, info: Default::default() };
+        for panel in [false, true] {
+            let ctx = crate::icons::test_context();
+            let mut rows = Vec::new();
+            for _ in 0..3 {
+                let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300., 900.))), ..Default::default() }, |ui| {
+                    if panel {
+                        let (mut status, mut input) = (Default::default(), String::new());
+                        let mut view = super::AliasView { data: None, error: None, input: &mut input, action: None };
+                        super::show(ui, &room, None, false, None, None, "@me:t", Some(&phrase), &mut view, (&mut status, 0), false, None, &Default::default(), None, &tokens);
+                    } else {
+                        let (mut action, mut confirm, mut moderation, mut close) = (None, None, None, false);
+                        super::card(ui, "@a:t", Some(&phrase), &profile, None, false, false, false, false, false, false, &crate::avatar::Avatar::Missing, &mut action, &mut confirm, &mut moderation, &mut close, None, &tokens);
+                    }
+                });
+                out.textures_delta.clear();
+                rows = out.shapes.iter().filter_map(|s| match &s.shape { egui::Shape::Text(t) if t.galley.text().contains("example.com") => Some((t.galley.rows.len(), t.galley.elided, t.galley.rect.width())), _ => None }).collect();
+            }
+            assert!(matches!(rows[..], [(1, true, w)] if w <= 300.), "panel {panel}: {rows:?}");
+        }
     }
 
     #[test]
@@ -1349,7 +1387,7 @@ mod developer_tests {
         let ctx = crate::icons::test_context();
         let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300., 900.))), ..Default::default() }, |ui| {
             let (mut action, mut confirm, mut moderation, mut close) = (None, None, None, false);
-            super::card(ui, "@a:t", &p, None, true, false, false, false, false, false, &crate::avatar::Avatar::Missing, &mut action, &mut confirm, &mut moderation, &mut close, None, &matrix_desktop::Theme::Dark.tokens());
+            super::card(ui, "@a:t", None, &p, None, true, false, false, false, false, false, &crate::avatar::Avatar::Missing, &mut action, &mut confirm, &mut moderation, &mut close, None, &matrix_desktop::Theme::Dark.tokens());
         });
         out.textures_delta.clear();
         let painted: Vec<_> = out.shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some(t.galley.text().to_owned()) } else { None }).collect();
