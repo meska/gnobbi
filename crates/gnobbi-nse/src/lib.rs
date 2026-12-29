@@ -1270,6 +1270,11 @@ mod tests {
             assert_eq!(kinds(true), contact, "contact, {file}");
             assert_eq!(kinds(false), stranger, "stranger, {file}");
         }
+        // There but unreadable (a folder in its place): nobody rings.
+        std::fs::remove_file(dir.join(CALL_FILTER_FILE)).unwrap();
+        std::fs::create_dir(dir.join(CALL_FILTER_FILE)).unwrap();
+        assert_eq!(kinds(true), hidden, "unreadable");
+        assert_eq!(kinds(false), hidden, "unreadable");
         // Nothing but the calls is filtered.
         assert_eq!(push_json(&Outcome::Encrypted, &dir), json!({"kind": "encrypted"}));
         std::fs::remove_dir_all(&dir).unwrap();
@@ -1283,6 +1288,7 @@ mod tests {
             (Some(r#"["not a map"]"#), false),
             (Some(r#"{"@a:h":["!r:h"]}"#), true),
             (Some(r#"{"@a:h":[]}"#), false),
+            (Some(r#"{"@b:h":["!r:h"]}"#), false),
         ]
         .into_iter()
         .enumerate()
