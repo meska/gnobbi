@@ -3,11 +3,14 @@
 
 use std::sync::{Arc, Mutex};
 
+use livekit::track::TrackSource;
 use livekit::webrtc::video_frame::native::VideoFrameBufferExt;
 use livekit::webrtc::video_frame::{I420Buffer, VideoBuffer, VideoFormatType, VideoRotation};
 
 /// Longest side of a picture handed to the window: more costs time and memory, not sight.
-const MAX_SIDE: u32 = 1280;
+pub(crate) const MAX_SIDE: u32 = 1280;
+/// A shared screen holds text: it keeps more.
+pub(crate) const SHARE_SIDE: u32 = 1920;
 
 /// Upright RGBA.
 pub struct Picture {
@@ -67,8 +70,8 @@ impl Slot {
     }
 
     /// Nothing to show for now.
-    pub(crate) fn blank(&self) {
-        self.set(None, |state| state.picture = None);
+    pub(crate) fn blank(&self, token: u64) {
+        self.set(Some(token), |state| state.picture = None);
     }
 
     /// The track of `token` is over: nothing of it shows any more, even a frame still being made.
@@ -91,6 +94,8 @@ impl Slot {
 pub struct Screen {
     pub remote: Slot,
     pub own: Slot,
+    /// The screen the other side shares.
+    pub share: Slot,
     /// The GStreamer source of the camera (Linux).
     pub camera: String,
 }
@@ -101,9 +106,17 @@ impl Screen {
         let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake);
         Self {
             remote: Slot::new(wake.clone()),
-            own: Slot::new(wake),
+            own: Slot::new(wake.clone()),
+            share: Slot::new(wake),
             camera: "v4l2src".into(),
         }
+    }
+}
+
+impl Screen {
+    /// Where the pictures of a remote track of `source` go.
+    pub(crate) fn slot(&self, source: TrackSource) -> &Slot {
+        if source == TrackSource::Screenshare { &self.share } else { &self.remote }
     }
 }
 
@@ -126,11 +139,11 @@ fn convert(buffer: &I420Buffer) -> Picture {
 }
 
 /// Turned as the sender's camera says, and no larger than the window needs.
-pub(crate) fn picture(buffer: &dyn VideoBuffer, rotation: VideoRotation) -> Picture {
+pub(crate) fn picture(buffer: &dyn VideoBuffer, rotation: VideoRotation, most: u32) -> Picture {
     let mut i420 = buffer.to_i420();
     let side = i420.width().max(i420.height());
-    if side > MAX_SIDE {
-        let fit = |n: u32| (n * MAX_SIDE / side).max(2) as i32;
+    if side > most {
+        let fit = |n: u32| (n * most / side).max(2) as i32;
         i420 = i420.scale(fit(i420.width()), fit(i420.height()));
     }
     rotate(convert(&i420), rotation)
@@ -175,7 +188,7 @@ mod tests {
         y.fill(81);
         u.fill(90);
         v.fill(240);
-        let picture = picture(&red, VideoRotation::VideoRotation0);
+        let picture = picture(&red, VideoRotation::VideoRotation0, MAX_SIDE);
         assert_eq!((picture.width, picture.height), (1280, 640));
         let [r, g, b, a] = picture.rgba[..4] else {
             panic!()

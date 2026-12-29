@@ -28,14 +28,18 @@ objc2 = "=0.6.5"
 objc2-av-foundation = { version = "=0.3.2", default-features = false, features = ["std", "block2", "dispatch2", "objc2-core-media", "AVCaptureDevice", "AVCaptureInput", "AVCaptureOutputBase", "AVCaptureSession", "AVCaptureSessionPreset", "AVCaptureVideoDataOutput", "AVMediaFormat"] }
 objc2-core-media = { version = "=0.3.2", default-features = false, features = ["std", "CMSampleBuffer", "objc2-core-video"] }
 objc2-core-video = { version = "=0.3.2", default-features = false, features = ["std", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVReturn"] }
-objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSDictionary", "NSString", "NSValue", "NSObject"] }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSDictionary", "NSProcessInfo", "NSString", "NSValue", "NSObject"] }
 
 [target.'cfg(target_os = "ios")'.dependencies]
 objc2-ui-kit = { version = "0.3", default-features = false, features = ["std", "UIApplication", "UIOrientation", "UIResponder", "UIScene", "UIView", "UIWindow", "UIWindowScene"] }
 
-# The camera (Media Foundation).
+# The camera (Media Foundation) and the screen (Windows Graphics Capture).
 [target.'cfg(target_os = "windows")'.dependencies]
-windows = { version = "=0.62.2", features = ["Win32_Media_MediaFoundation", "Win32_System_Com"] }
+windows = { version = "=0.62.2", features = ["Foundation", "Graphics_Capture", "Graphics_DirectX_Direct3D11", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi_Common", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_WinRT_Direct3D11", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+# The screen: the portal behind libwebrtc's capturer answers through GLib.
+[target.'cfg(target_os = "linux")'.dependencies]
+glib = "=0.22.11"
 
 # The `jni` of livekit's own Android entry points (the app's JNI code is on a newer one).
 [target.'cfg(target_os = "android")'.dependencies]

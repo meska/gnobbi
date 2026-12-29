@@ -7,7 +7,7 @@ use livekit::webrtc::video_frame::{I420Buffer, VideoFrame, VideoRotation};
 use livekit::webrtc::video_source::native::NativeVideoSource;
 use tokio::sync::mpsc;
 
-use crate::video::{Slot, picture};
+use crate::video::{MAX_SIDE, Slot, picture};
 
 #[cfg_attr(target_os = "linux", path = "camera/linux.rs")]
 #[cfg_attr(target_os = "android", path = "camera/android.rs")]
@@ -41,7 +41,7 @@ impl Feed {
         }
         let frame = VideoFrame::new(rotation, buffer);
         self.sink.capture_frame(&frame);
-        self.own.put(self.token, picture(&frame.buffer, rotation));
+        self.own.put(self.token, picture(&frame.buffer, rotation, MAX_SIDE));
     }
 
     /// The device gave up by itself (or was refused).

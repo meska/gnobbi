@@ -1,16 +1,18 @@
-//! The media of one MatrixRTC call: audio and camera through a LiveKit SFU with per-participant frame
+//! The media of one MatrixRTC call: audio, camera and screen through a LiveKit SFU with per-participant frame
 //! encryption. It only obeys [`CallCommand`]; who is in the call and which keys are good is
 //! decided by the signalling.
 
 mod camera;
+pub mod share;
 mod video;
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use base64::Engine;
 use futures_util::StreamExt;
-pub use matrix_domain::call::{CallCommand, CallError, CallEvent};
+pub use matrix_domain::call::{CallCommand, CallError, CallEvent, ShareState};
 use tokio::sync::mpsc;
 use tokio::task::{AbortHandle, JoinSet};
 
@@ -29,6 +31,8 @@ use livekit::{PlatformAudio, Room, RoomEvent, RoomOptions};
 use livekit::{
     options::VideoCodec,
     track::LocalVideoTrack,
+    options::VideoEncoding,
+    webrtc::video_frame::{VideoFrame, VideoRotation},
     webrtc::video_source::{RtcVideoSource, VideoResolution, native::NativeVideoSource},
 };
 
@@ -115,7 +119,7 @@ fn keys() -> KeyProvider {
     })
 }
 
-/// What we ask the SFU for: audio, the camera when there is a `screen` for it, and in an encrypted
+/// What we ask the SFU for: audio, camera and shared screen when there is a `screen` for it, and in an encrypted
 /// call only encrypted tracks. The SFU can push a track nobody asked for, so what arrives is judged
 /// again.
 fn wanted(
@@ -127,9 +131,43 @@ fn wanted(
 ) -> bool {
     let kind = match kind {
         TrackKind::Audio => true,
-        TrackKind::Video => screen && source == TrackSource::Camera,
+        TrackKind::Video => screen && matches!(source, TrackSource::Camera | TrackSource::Screenshare),
     };
     kind && (!call_encrypted || encryption == EncryptionType::Gcm)
+}
+
+/// Whether an audio track says that its sender can be heard.
+fn voice(source: TrackSource) -> bool {
+    source != TrackSource::ScreenshareAudio
+}
+
+/// The video tracks being shown, each with the slot it fills.
+struct Shown<K>(HashMap<K, (video::Slot, u64, Option<AbortHandle>)>);
+
+impl<K> Default for Shown<K> {
+    fn default() -> Self {
+        Self(HashMap::new())
+    }
+}
+
+impl<K: std::hash::Hash + Eq> Shown<K> {
+    fn add(&mut self, key: K, slot: video::Slot, token: u64, task: Option<AbortHandle>) {
+        self.0.insert(key, (slot, token, task));
+    }
+
+    /// The sender turned it off: its last frame must not stay.
+    fn muted(&mut self, key: &K) {
+        if let Some((slot, token, _)) = self.0.get(key) {
+            slot.blank(*token);
+        }
+    }
+
+    fn remove(&mut self, key: &K) {
+        if let Some((slot, token, task)) = self.0.remove(key) {
+            task.inspect(AbortHandle::abort);
+            slot.end(token);
+        }
+    }
 }
 
 /// Whether a track that did arrive may be heard or seen. In an encrypted call it must be declared
@@ -329,18 +367,6 @@ fn decryptor(room: &Room, track: (ParticipantIdentity, TrackSid), expected: bool
     cryptor.is_some()
 }
 
-/// The video of one track, by SFU and sid, no longer shows.
-fn hide(
-    shown: &mut HashMap<(usize, TrackSid), (u64, AbortHandle)>,
-    track: &(usize, TrackSid),
-    screen: Option<&Screen>,
-) {
-    if let (Some((token, task)), Some(screen)) = (shown.remove(track), screen) {
-        task.abort();
-        screen.remote.end(token);
-    }
-}
-
 struct Sfu {
     room: Room,
     address: String,
@@ -495,6 +521,69 @@ impl Sending {
     }
 }
 
+/// Our screen: captured from the button press, published from the first picture on.
+struct Sharing {
+    capture: share::Capture,
+    /// Set once the track is published.
+    source: Arc<OnceLock<NativeVideoSource>>,
+}
+
+impl Sharing {
+    fn start() -> Self {
+        let source = Arc::new(OnceLock::<NativeVideoSource>::new());
+        let into = source.clone();
+        let capture = share::Capture::start(share::open, move |picture| {
+            if let Some(source) = into.get() {
+                source.capture_frame(&VideoFrame::new(VideoRotation::VideoRotation0, picture));
+            }
+        });
+        Self { capture, source }
+    }
+
+    async fn signal(sharing: &mut Option<Self>) -> share::Signal {
+        match sharing {
+            Some(sharing) => sharing.capture.signals.recv().await.unwrap_or(share::Signal::Over),
+            None => std::future::pending().await,
+        }
+    }
+
+    async fn publish(&self, room: &Room, width: u32, height: u32) -> bool {
+        let source = NativeVideoSource::new(VideoResolution { width, height }, true);
+        let track = LocalVideoTrack::create_video_track("screen", RtcVideoSource::Native(source.clone()));
+        let options = TrackPublishOptions {
+            source: TrackSource::Screenshare,
+            video_codec: VideoCodec::VP8,
+            simulcast: false,
+            video_encoding: Some(VideoEncoding { max_bitrate: 2_500_000, max_framerate: 15.0 }),
+            ..Default::default()
+        };
+        match room.local_participant().publish_track(LocalTrack::Video(track), options).await {
+            Ok(publication) => {
+                tracing::info!(encryption = ?publication.encryption_type(), "call screen published");
+                let _ = self.source.set(source);
+                true
+            }
+            Err(error) => {
+                tracing::warn!(%error, "call screen not published");
+                false
+            }
+        }
+    }
+}
+
+/// Take our screen out of the call: muted, the others would keep its frame on screen. Found by
+/// source, as a reconnect gives the track a new id.
+async fn unshare(room: &Room) {
+    let us = room.local_participant();
+    for publication in us.track_publications().into_values() {
+        if publication.source() == TrackSource::Screenshare
+            && let Err(error) = us.unpublish_track(&publication.sid()).await
+        {
+            tracing::warn!(%error, "call screen not unpublished");
+        }
+    }
+}
+
 async fn run(
     audio: Audio,
     screen: Option<Screen>,
@@ -524,7 +613,8 @@ async fn run(
                 CallCommand::Subscribe { .. }
                 | CallCommand::Publishers(_)
                 | CallCommand::Camera(_)
-                | CallCommand::FlipCamera,
+                | CallCommand::FlipCamera
+                | CallCommand::Share(_),
             ) => {}
             Some(CallCommand::Leave) | None => return Ok(()),
         }
@@ -641,7 +731,8 @@ async fn run(
     let mut silence = Silence::default();
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     // Video tracks being shown, by their sid.
-    let mut shown = HashMap::new();
+    let mut shown = Shown::default();
+    let mut sharing = None::<Sharing>;
     let mut sending = Sending::default();
     let (camera_failed, mut camera_failures) = mpsc::channel::<()>(1);
     let has_screen = screen.is_some();
@@ -668,6 +759,17 @@ async fn run(
                 Some(CallCommand::Mute(true)) => track.mute(),
                 Some(CallCommand::Mute(false)) => track.unmute(),
                 Some(CallCommand::Join { .. }) => {}
+                Some(CallCommand::Share(true)) => {
+                    if screen.is_some() && share::available() {
+                        sharing.get_or_insert_with(Sharing::start);
+                    } else {
+                        let _ = events.try_send(CallEvent::Share(ShareState::NotStarted));
+                    }
+                }
+                Some(CallCommand::Share(false)) => {
+                    sharing = None;
+                    unshare(room).await;
+                }
                 Some(command @ (CallCommand::Camera(_) | CallCommand::FlipCamera)) => {
                     let done = match &screen {
                         Some(screen) => {
@@ -720,7 +822,7 @@ async fn run(
                                     }
                                 }
                                 for publication in publications {
-                                    hide(&mut shown, &(index, publication.sid()), screen.as_ref());
+                                    shown.remove(&(index, publication.sid()));
                                     if let Some(track) = publication.track() {
                                         track.rtc_track().set_enabled(false);
                                     }
@@ -766,6 +868,28 @@ async fn run(
             Some(()) = camera_failures.recv() => {
                 sending.set(false, room, screen.as_ref().expect("a camera has a screen"), &camera_failed).await;
                 let _ = events.try_send(CallEvent::CameraFailed);
+            }
+            signal = Sharing::signal(&mut sharing) => {
+                let state = match (signal, &sharing) {
+                    (share::Signal::First { width, height }, Some(share)) => {
+                        if share.publish(room, width, height).await {
+                            keys.use_own(room);
+                            ShareState::Active
+                        } else {
+                            sharing = None;
+                            ShareState::NotStarted
+                        }
+                    }
+                    (share::Signal::Over, _) => {
+                        let seen = sharing.take().is_some_and(|share| share.source.get().is_some());
+                        if seen {
+                            unshare(room).await;
+                        }
+                        if seen { ShareState::Ended } else { ShareState::NotStarted }
+                    }
+                    (share::Signal::First { .. }, None) => continue,
+                };
+                let _ = events.try_send(CallEvent::Share(state));
             }
             _ = tick.tick() => {}
             // `queue` is held here, so it never closes.
@@ -840,11 +964,13 @@ async fn run(
                             continue;
                         }
                         remote.enable();
-                        silence.audio(&from.identity().to_string(), true, Instant::now());
-                        // Muted before we came: no event will say it.
-                        if publication.is_muted() {
-                            let identity = from.identity().to_string();
-                            let _ = events.try_send(CallEvent::Muted { identity, muted: true });
+                        if voice(publication.source()) {
+                            silence.audio(&from.identity().to_string(), true, Instant::now());
+                            // Muted before we came: no event will say it.
+                            if publication.is_muted() {
+                                let identity = from.identity().to_string();
+                                let _ = events.try_send(CallEvent::Muted { identity, muted: true });
+                            }
                         }
                         tracing::info!(identity = %from.identity(), "call audio subscribed");
                         // With devices WebRTC plays it by itself.
@@ -873,24 +999,27 @@ async fn run(
                         };
                         remote.enable();
                         tracing::info!(identity = %from.identity(), "call video subscribed");
-                        let slot = screen.remote.clone();
+                        let source = publication.source();
+                        let slot = screen.slot(source).clone();
+                        let most = if source == TrackSource::Screenshare { video::SHARE_SIDE } else { video::MAX_SIDE };
                         let token = slot.begin();
                         let sid = publication.sid();
+                        let into = slot.clone();
                         let task = tasks.spawn(async move {
                             tokio::time::sleep(VIDEO_SETTLE).await;
                             // Holds only the newest frame: a late one is dropped.
                             let mut stream = NativeVideoStream::new(remote.rtc_track());
                             while let Some(frame) = stream.next().await {
                                 if !publication.is_muted() {
-                                    slot.put(token, video::picture(frame.buffer.as_ref(), frame.rotation));
+                                    into.put(token, video::picture(frame.buffer.as_ref(), frame.rotation, most));
                                 }
                             }
                         });
-                        shown.insert((index, sid), (token, task));
+                        shown.add((index, sid), slot, token, Some(task));
                     }
                     Some(RoomEvent::TrackUnsubscribed { track: RemoteTrack::Video(remote), publication, .. }) => {
                         remote.disable();
-                        hide(&mut shown, &(index, publication.sid()), screen.as_ref());
+                        shown.remove(&(index, publication.sid()));
                     }
                     Some(RoomEvent::ActiveSpeakersChanged { speakers }) => {
                         let speakers = speakers.iter().map(|p| p.identity().to_string());
@@ -904,24 +1033,22 @@ async fn run(
                     }
                     Some(RoomEvent::TrackUnmuted { participant: from, publication }) => {
                         let identity = from.identity().to_string();
-                        if publication.kind() == TrackKind::Audio && known(&identity) {
+                        if voice(publication.source()) && publication.kind() == TrackKind::Audio && known(&identity) {
                             let _ = events.try_send(CallEvent::Muted { identity, muted: false });
                         }
                     }
                     Some(RoomEvent::TrackMuted { participant: from, publication }) => {
                         let identity = from.identity().to_string();
-                        if publication.kind() == TrackKind::Audio && known(&identity) {
+                        if voice(publication.source()) && publication.kind() == TrackKind::Audio && known(&identity) {
                             let _ = events.try_send(CallEvent::Muted { identity, muted: true });
                         }
                         // The other one turned the camera off: its last frame must not stay.
-                        if let Some(screen) = screen.as_ref().filter(|_| shown.contains_key(&(index, publication.sid()))) {
-                            screen.remote.blank();
-                        }
+                        shown.muted(&(index, publication.sid()));
                     }
                     // Its decryptor goes with it: whatever its receiver gets next is checked again.
-                    Some(RoomEvent::TrackUnsubscribed { track: RemoteTrack::Audio(remote), participant: from, .. }) => {
+                    Some(RoomEvent::TrackUnsubscribed { track: RemoteTrack::Audio(remote), publication, participant: from }) => {
                         remote.disable();
-                        if known(from.identity().as_str()) {
+                        if known(from.identity().as_str()) && voice(publication.source()) {
                             silence.audio(&from.identity().to_string(), false, Instant::now());
                         }
                     }
@@ -949,11 +1076,9 @@ async fn run(
         }
     };
     drop(sending);
-    if let Some(screen) = &screen {
-        for (token, task) in shown.into_values() {
-            task.abort();
-            screen.remote.end(token);
-        }
+    drop(sharing);
+    for key in shown.0.keys().cloned().collect::<Vec<_>>() {
+        shown.remove(&key);
     }
     for sfu in sfus {
         if let Err(error) = sfu.room.close().await {
@@ -980,7 +1105,34 @@ mod tests {
         }
         // No screen, no video; only the camera is shown.
         assert!(!wanted(Video, Camera, EncryptionType::Gcm, true, false));
-        assert!(!wanted(Video, Screenshare, EncryptionType::Gcm, true, true));
+        assert!(wanted(Video, Screenshare, EncryptionType::Gcm, true, true));
+        assert!(!wanted(Video, Screenshare, EncryptionType::None, true, true));
+        assert!(!wanted(Video, Screenshare, EncryptionType::Gcm, true, false));
+    }
+
+    #[test]
+    fn the_sound_of_a_screen_is_not_the_voice_of_its_sender() {
+        assert!(voice(TrackSource::Microphone));
+        assert!(!voice(TrackSource::ScreenshareAudio));
+    }
+
+    #[test]
+    fn a_camera_off_leaves_the_screen_and_a_share_over_leaves_the_camera() {
+        let screen = Screen::new(|| {});
+        let one = || Picture { width: 1, height: 1, rgba: vec![9; 4] };
+        let shows = |slot: &video::Slot| slot.take().map(|p| p.is_some());
+        let mut shown = Shown::default();
+        for (key, source) in [("camera", TrackSource::Camera), ("share", TrackSource::Screenshare)] {
+            let slot = screen.slot(source).clone();
+            let token = slot.begin();
+            slot.put(token, one());
+            shown.add(key, slot, token, None);
+        }
+        assert_eq!((shows(&screen.remote), shows(&screen.share)), (Some(true), Some(true)));
+        shown.muted(&"camera");
+        assert_eq!((shows(&screen.remote), shows(&screen.share)), (Some(false), None));
+        shown.remove(&"share");
+        assert_eq!((shows(&screen.remote), shows(&screen.share)), (None, Some(false)));
     }
 
     #[test]

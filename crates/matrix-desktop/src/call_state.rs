@@ -4,12 +4,14 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-pub use matrix_domain::call::{CallError, CallEvent, Participant};
+pub use matrix_domain::call::{CallError, CallEvent, Participant, ShareState};
 use matrix_domain::notifications::PreviewContent;
 pub use matrix_engine::push::CallFilter;
 
 /// A call nobody else has entered by then ends: the ring lasts 30 s.
 const UNANSWERED: Duration = Duration::from_secs(40);
+/// How long a share that is over or never started is said.
+const SHARE_SAID: Duration = Duration::from_secs(4);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
@@ -36,6 +38,20 @@ pub enum Camera {
     Failed,
 }
 
+/// Our screen in the running call.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Share {
+    #[default]
+    Off,
+    /// The system is asking what to share.
+    Picking,
+    On,
+    /// Cancelled or refused: said for a moment.
+    NotStarted,
+    /// What was shared is gone: said for a moment.
+    Ended,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Press {
     /// The microphone state wanted.
@@ -44,6 +60,8 @@ pub enum Press {
     Camera(bool),
     /// The other camera of a phone.
     Flip,
+    /// Start or stop sharing the screen.
+    Share(bool),
     End,
     /// After a failure: call again, or put the bar away.
     Retry,
@@ -69,6 +87,10 @@ pub enum Cmd {
     },
     Flip {
         id: u64,
+    },
+    Share {
+        id: u64,
+        on: bool,
     },
     Leave {
         id: u64,
@@ -149,6 +171,9 @@ pub struct Active {
     since: Option<Instant>,
     muted: bool,
     camera: Camera,
+    share: Share,
+    /// Until when an ended or missing share is said.
+    share_said: Option<Instant>,
     unreachable: bool,
     failed: Option<CallError>,
     group: bool,
@@ -205,6 +230,10 @@ impl Model {
         self.call.as_ref().map_or_else(Camera::default, |c| c.camera)
     }
 
+    pub fn share(&self) -> Share {
+        self.call.as_ref().map_or_else(Share::default, |c| c.share)
+    }
+
     pub fn phase(&self, now: Instant) -> Option<Phase> {
         let c = self.call.as_ref()?;
         Some(if let Some(error) = c.failed {
@@ -239,6 +268,8 @@ impl Model {
             since: None,
             muted: false,
             camera: Camera::Off,
+            share: Share::Off,
+            share_said: None,
             unreachable: false,
             failed: None,
             group: false,
@@ -331,6 +362,13 @@ impl Model {
                 let c = self.call.as_ref().filter(|c| c.camera == Camera::On)?;
                 Some(Cmd::Flip { id: c.id })
             }
+            Press::Share(on) => {
+                // Only somebody there can see it; stopping is always allowed.
+                let c = self.call.as_mut().filter(|c| c.failed.is_none() && (!on || c.since.is_some()))?;
+                c.share = if on { Share::Picking } else { Share::Off };
+                c.share_said = None;
+                Some(Cmd::Share { id: c.id, on })
+            }
             Press::Retry => {
                 let room = self.call.take_if(|c| c.failed.is_some())?.room;
                 self.start(room, now)
@@ -419,8 +457,21 @@ impl Model {
             }
             CallEvent::Unreachable(unreachable) => c.unreachable = unreachable,
             CallEvent::CameraFailed => c.camera = Camera::Failed,
+            // Late news of a share already stopped changes nothing.
+            CallEvent::Share(state) if matches!(c.share, Share::Picking | Share::On) => {
+                c.share = match state {
+                    ShareState::Active => Share::On,
+                    ShareState::NotStarted => Share::NotStarted,
+                    ShareState::Ended => Share::Ended,
+                };
+                c.share_said = (state != ShareState::Active).then(|| now + SHARE_SAID);
+            }
+            CallEvent::Share(_) => {}
             CallEvent::Ended(None) => self.call = None,
-            CallEvent::Ended(Some(error)) => c.failed = Some(error),
+            CallEvent::Ended(Some(error)) => {
+                c.failed = Some(error);
+                (c.share, c.share_said) = (Share::Off, None);
+            }
         }
         if let Some(c) = &mut self.call
             && c.connected
@@ -434,6 +485,11 @@ impl Model {
     /// Time passing: an old ring goes away, a call nobody entered ends.
     pub fn tick(&mut self, now: Instant) -> Option<Cmd> {
         self.ring.take_if(|r| now >= r.until);
+        if let Some(c) = &mut self.call
+            && c.share_said.is_some_and(|until| now >= until)
+        {
+            (c.share, c.share_said) = (Share::Off, None);
+        }
         let lonely = self
             .call
             .as_ref()
@@ -453,6 +509,7 @@ impl Model {
             .map(|r| r.until)
             .into_iter()
             .chain(call)
+            .chain(self.call.as_ref().and_then(|c| c.share_said))
             .min()
     }
 }
@@ -577,6 +634,55 @@ mod tests {
         assert_eq!(m.press(Press::Camera(false), now), Some(Cmd::Camera { id: 1, on: false }));
         assert_eq!(m.press(Press::Flip, now), None, "camera off, nothing to switch");
         assert_eq!(m.camera(), Camera::Off);
+    }
+
+    #[test]
+    fn the_screen_is_shared_only_while_talking() {
+        let (mut m, t) = model();
+        assert_eq!(m.press(Press::Share(true), t), None, "no call");
+        m.start("!r".into(), t);
+        assert_eq!(m.press(Press::Share(true), t), None, "nobody there yet");
+        media(&mut m, 1, CallEvent::Connected, t);
+        media(&mut m, 1, other(true), t);
+        m.press(Press::Camera(true), t);
+        assert_eq!(m.press(Press::Share(true), t), Some(Cmd::Share { id: 1, on: true }));
+        assert_eq!((m.share(), m.camera()), (Share::Picking, Camera::On));
+        media(&mut m, 1, CallEvent::Share(ShareState::Active), t);
+        assert_eq!(m.share(), Share::On);
+        assert_eq!(m.press(Press::Share(false), t), Some(Cmd::Share { id: 1, on: false }));
+        assert_eq!((m.share(), m.camera()), (Share::Off, Camera::On));
+        media(&mut m, 1, CallEvent::Share(ShareState::Active), t);
+        assert_eq!(m.share(), Share::Off, "late news of a share already stopped");
+    }
+
+    #[test]
+    fn a_share_that_never_started_or_ended_is_said_and_then_forgotten() {
+        for (state, shown) in [(ShareState::NotStarted, Share::NotStarted), (ShareState::Ended, Share::Ended)] {
+            let (mut m, t) = model();
+            m.start("!r".into(), t);
+            media(&mut m, 1, CallEvent::Connected, t);
+            media(&mut m, 1, other(true), t);
+            m.press(Press::Share(true), t);
+            media(&mut m, 1, CallEvent::Share(state), t);
+            assert_eq!(m.share(), shown);
+            assert_eq!(m.deadline(), Some(t + SHARE_SAID));
+            m.tick(t + SHARE_SAID);
+            assert_eq!((m.share(), m.deadline()), (Share::Off, None));
+        }
+    }
+
+    #[test]
+    fn the_end_of_the_call_ends_the_share() {
+        let (mut m, t) = model();
+        m.start("!r".into(), t);
+        media(&mut m, 1, CallEvent::Connected, t);
+        media(&mut m, 1, other(true), t);
+        m.press(Press::Share(true), t);
+        media(&mut m, 1, CallEvent::Ended(Some(CallError::Media)), t);
+        assert_eq!(m.share(), Share::Off, "failed");
+        m.press(Press::Retry, t);
+        assert_eq!(m.share(), Share::Off);
+        assert_eq!(m.press(Press::Share(true), t), None);
     }
 
     #[test]

@@ -43,6 +43,8 @@ pub enum CallCommand {
     Camera(bool),
     /// The other camera of a phone.
     FlipCamera,
+    /// Share a screen or a window (the system asks which one), or stop.
+    Share(bool),
     /// Disconnect. Always the last command.
     Leave,
 }
@@ -65,6 +67,8 @@ pub enum CallEvent {
     Unreachable(bool),
     /// Our camera could not be used: it is off.
     CameraFailed,
+    /// What became of the screen we were asked to share.
+    Share(ShareState),
     /// Always the last event; `None` after a `Leave`.
     Ended(Option<CallError>),
 }
@@ -83,9 +87,20 @@ impl std::fmt::Debug for CallCommand {
             Self::Mute(muted) => write!(f, "Mute({muted})"),
             Self::Camera(on) => write!(f, "Camera({on})"),
             Self::FlipCamera => f.write_str("FlipCamera"),
+            Self::Share(on) => write!(f, "Share({on})"),
             Self::Leave => f.write_str("Leave"),
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShareState {
+    /// The others see it.
+    Active,
+    /// It was seen and is over: the window closed, or the system stopped it.
+    Ended,
+    /// Nothing was ever shared: cancelled, refused or failed (the system does not say which).
+    NotStarted,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
