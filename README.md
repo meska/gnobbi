@@ -45,6 +45,10 @@ The [nightly release](https://github.com/meska/gnobbi/releases/tag/nightly) has 
 
 The interface can be translated with plain text files: see [TRANSLATING.md](TRANSLATING.md).
 
+## Translation models
+
+Messages and transcripts are translated on the device. To use your own translation model files, or to contribute one to the catalogue, see [TRANSLATION_MODELS.md](TRANSLATION_MODELS.md).
+
 ## Structure
 
 - `crates/matrix-domain`: models and design tokens, no SDK and no UI toolkit;
