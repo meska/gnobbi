@@ -32,7 +32,7 @@ ANNOTATIONS = {
         "(MIT), see \"Native code\" below.",
     ("ct2rs-sys", "0.12.0"):
         "https://github.com/jkawamoto/ctranslate2-rs — bundles CTranslate2 "
-        "(MIT), see \"Native code\" below.",
+        "(MIT), see \"Native code\" below. Modified, see `vendor/ct2rs-sys-0.12.0/GNOBBI-PATCH.md`.",
     ("sentencepiece-sys", "0.14.0"):
         "https://github.com/danieldk/sentencepiece — bundles SentencePiece "
         "(Apache-2.0), see \"Native code\" below.",
@@ -160,7 +160,7 @@ The speech-to-text feature (cargo feature `stt-whisper`) builds whisper.cpp and 
 
 ## Native code: CTranslate2 and SentencePiece (translation)
 
-The translation feature (cargo feature `mt-local`) builds CTranslate2 from the sources bundled in the `ct2rs-sys` 0.12.0 crate and links SentencePiece through `sentencepiece-sys` 0.14.0 (built from the sources in the crate when the system has none). Intel MKL, CUDA, oneDNN and OpenBLAS are off.
+The translation feature (cargo feature `mt-local`) builds CTranslate2 from the sources bundled in the `ct2rs-sys` 0.12.0 crate (vendored, with one change to ruy) and links SentencePiece through `sentencepiece-sys` 0.14.0 (built from the sources in the crate when the system has none). Intel MKL, CUDA, oneDNN and OpenBLAS are off.
 
 - CTranslate2: MIT License, Copyright (c) 2018- SYSTRAN. Full text: `CTranslate2/LICENSE` in the crate source.
 - Compiled with it: ruy and cpu_features (Google, Apache License 2.0), spdlog (MIT, Copyright (c) 2016 Gabi Melman), BS::thread_pool (MIT, Barak Shoshany), the SSE/AVX/NEON math headers (zlib, Julien Pommier and others).
