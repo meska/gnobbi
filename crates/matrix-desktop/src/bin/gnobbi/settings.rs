@@ -409,6 +409,7 @@ pub fn persist(dirs: Option<&AppDirs>, p: &Preferences) {
             saved.update_check_enabled = new.update_check_enabled;
             saved.language = new.language;
             saved.translate_to = new.translate_to;
+            saved.translate_skip = new.translate_skip;
             saved.text_size = new.text_size;
             saved.density = new.density;
             saved.auto_download = new.auto_download;

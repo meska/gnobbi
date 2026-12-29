@@ -1029,6 +1029,7 @@ tab	Join	Intra
 	Show original	Exemplar ostende
 	Translate to {language}	Verte {language}
 	Don't translate {language}	Noli vertere {language}
+	Don't translate	Noli vertere
 	Show translation bar	Regulam versionis ostende
 	Show translation	Versionem ostende
 	Nothing to translate	Nihil vertendum

@@ -31,7 +31,7 @@ fn window_with(edit: impl FnOnce(&mut DemoEvent)) -> (Session, egui::Context) {
 /// The centre of the widget the screen reader calls `label` (or starting with it).
 fn widget(ctx: &egui::Context, s: &mut Session, label: &str) -> egui::Pos2 {
     let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800., 600.))), ..Default::default() };
-    let mut out = ctx.run_ui(input, |ui| { crate::chat_window::show(ui.ctx(), s, std::path::Path::new("root"), &matrix_desktop::Preferences::default(), &matrix_desktop::DARK); });
+    let mut out = ctx.run_ui(input, |ui| { crate::chat_window::show(ui.ctx(), s, std::path::Path::new("root"), &matrix_desktop::Preferences::default(), None, &matrix_desktop::DARK); });
     out.textures_delta.clear();
     let nodes: Vec<_> = out.platform_output.accesskit_update.into_iter().flat_map(|u| u.nodes).filter_map(|(_, n)| Some((n.label().or(n.value())?.to_string(), n.bounds()?))).collect();
     let (_, r) = nodes.iter().find(|(l, _)| l.starts_with(label)).unwrap_or_else(|| panic!("{label:?} not drawn: {:?}", nodes.iter().map(|(l, _)| l).collect::<Vec<_>>()));
@@ -46,7 +46,7 @@ fn click(ctx: &egui::Context, s: &mut Session, label: &str) -> Shown {
 /// The centre of what is painted with `texture`.
 fn painted(ctx: &egui::Context, s: &mut Session, texture: egui::TextureId) -> egui::Pos2 {
     let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800., 600.))), ..Default::default() };
-    let mut out = ctx.run_ui(input, |ui| { crate::chat_window::show(ui.ctx(), s, std::path::Path::new("root"), &matrix_desktop::Preferences::default(), &matrix_desktop::DARK); });
+    let mut out = ctx.run_ui(input, |ui| { crate::chat_window::show(ui.ctx(), s, std::path::Path::new("root"), &matrix_desktop::Preferences::default(), None, &matrix_desktop::DARK); });
     out.textures_delta.clear();
     out.shapes.iter().find(|c| c.shape.texture_id() == texture).map(|c| c.shape.visual_bounding_rect().center()).expect("the picture is not drawn")
 }

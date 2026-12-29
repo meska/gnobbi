@@ -1,7 +1,6 @@
 //! The translation bar under the room header, only the look: `show` draws a `TopBar` and returns what was pressed,
 //! for the caller to hand to `Run::press`. `chat_entry` is the chat menu entry that brings a hidden bar back.
 //! Nothing here translates, downloads or saves.
-#![cfg_attr(not(any(debug_assertions, test)), expect(dead_code))] // until the bar is wired: only the demo draws it
 
 use super::top_bar::{Action, Phase, TopBar, targets};
 use crate::icons::Icon;

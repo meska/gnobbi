@@ -208,6 +208,8 @@ pub enum RoomAction {
     OpenWindow,
     /// «Media, files and links» of the room, straight from the menu.
     Media,
+    /// Bring back the translation bar the user put away.
+    ShowTranslationBar,
 }
 
 /// Where a composer's files and voice note go: the open room's, the thread drawer's, or a secondary window's own room.
@@ -2142,7 +2144,7 @@ impl Session {
     }
 
     /// Opens the selected room's history, applies the pages that came back and asks for older ones near the top.
-    fn drive_history(&mut self) -> bool {
+    pub(crate) fn drive_history(&mut self) -> bool {
         let mut changed = false;
         let scope = self.sidebar.selected().map(|r| r.scope.clone());
         // A jump to a message the day's chat does not hold is the live chat's to make.
@@ -3817,6 +3819,14 @@ impl Session {
         self.op_queue.push(OperationCommand::PlaceInSpace { scope, from, to, before });
     }
 
+    /// Whether the chat menu of `room` offers to bring its translation bar back.
+    pub fn translation_hidden(&self, _room: &str) -> bool {
+        #[cfg(feature = "mt-local")]
+        return self.translate.is_hidden(_room);
+        #[cfg(not(feature = "mt-local"))]
+        false
+    }
+
     pub fn room_action(&mut self, scope: matrix_domain::RoomScope, action: RoomAction) {
         self.room_error = None;
         let command = match action {
@@ -3829,6 +3839,11 @@ impl Session {
             RoomAction::RemoveFrom(space) => Some(OperationCommand::RemoveFromSpace { scope, space }),
             RoomAction::OpenWindow => { self.open_window(scope); None }
             RoomAction::Media => { self.open_room_media(scope); None }
+            RoomAction::ShowTranslationBar => {
+                #[cfg(feature = "mt-local")]
+                self.translate.ask_show_again(scope);
+                None
+            }
         };
         if let Some(command) = command { self.op_queue.push(command); }
     }
@@ -7708,7 +7723,7 @@ mod leave_tests {
         s.open_window(bots());
         let mut frame = |s: &mut Session| {
             let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800., 600.))), ..Default::default() };
-            let mut out = ctx.run_ui(input, |ui| { crate::chat_window::show(ui.ctx(), s, std::path::Path::new("root"), &matrix_desktop::Preferences::default(), &matrix_desktop::DARK); });
+            let mut out = ctx.run_ui(input, |ui| { crate::chat_window::show(ui.ctx(), s, std::path::Path::new("root"), &matrix_desktop::Preferences::default(), None, &matrix_desktop::DARK); });
             out.textures_delta.clear();
         };
         frame(&mut s);
@@ -7734,7 +7749,7 @@ mod leave_tests {
             }
         }
         input.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800., 600.)));
-        let mut out = ctx.run_ui(input, |ui| { crate::chat_window::show(ui.ctx(), s, std::path::Path::new("root"), &matrix_desktop::Preferences::default(), &matrix_desktop::DARK); });
+        let mut out = ctx.run_ui(input, |ui| { crate::chat_window::show(ui.ctx(), s, std::path::Path::new("root"), &matrix_desktop::Preferences::default(), None, &matrix_desktop::DARK); });
         out.textures_delta.clear();
         let mut found = Vec::new();
         out.shapes.iter().for_each(|c| texts(&c.shape, &mut found));

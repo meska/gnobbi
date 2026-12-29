@@ -1027,6 +1027,7 @@ tab	Join	yI'el
 	Show original	mughpu'be'bogh yI'ang
 	Translate to {language}	{language}Daq yImugh
 	Don't translate {language}	{language} yImughQo'
+	Don't translate	yImughQo'
 	Show translation bar	mugh tlhegh yI'ang
 	Show translation	mughghach yI'ang
 	Nothing to translate	mughmeH pagh

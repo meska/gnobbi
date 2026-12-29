@@ -1014,6 +1014,8 @@ impl eframe::App for App {
         {
             let to = self.prefs.translate_to.as_deref().and_then(msg_translate::served).or_else(|| msg_translate::served(i18n::current()));
             session.translate.configure(&self.prefs, to);
+            // Their separate windows follow the same choices.
+            for p in &mut self.parked { p.session.translate.configure(&self.prefs, to); }
         }
         session.presence_event = presence;
         session.watching = watching;
@@ -1310,6 +1312,8 @@ impl eframe::App for App {
             self.shell(ui, &t);
             #[cfg(not(any(target_os = "ios", target_os = "android")))]
             self.chat_windows(ui.ctx(), &t);
+            #[cfg(feature = "mt-local")]
+            self.translation_choices();
             if self.nav.wants_repaint(self.list_open) {
                 ctx.request_repaint();
             }
@@ -2110,12 +2114,33 @@ impl App {
         self.member_panel(ui, t, single, side);
         self.search_panel(ui, t, single, side);
         self.thread_panel(ui, t, single, side);
+        // After the side panels, so it takes the chat's column only; before the composer, which must not repeat what it offers.
+        #[cfg(feature = "mt-local")]
+        if !covered { self.translation_bar(ui, t); }
         self.composer_bar(ui, t, covered);
         self.overlays(ui, t);
         self.timeline_panel(ui, t, covered);
         // On the way the pages take no taps or scrolls: a shield on top of both swallows them (the finger that drags is already down).
         if both && !self.nav.dragging {
             ui.interact(ui.ctx().viewport_rect(), egui::Id::new("nav-shield"), egui::Sense::click_and_drag());
+        }
+    }
+
+    /// The translation bar over the messages of the open room.
+    #[cfg(feature = "mt-local")]
+    fn translation_bar(&mut self, ui: &mut egui::Ui, t: &DesignTokens) {
+        let (Some(s), Some(dirs)) = (&mut self.session, &self.dirs) else { return };
+        let Some(messages) = &s.messages else { return };
+        if s.sidebar.selected_invite().is_some() || s.sidebar.selected().is_none_or(|r| r.scope != *messages.scope()) { return; }
+        s.translate.top_bar_ui(ui, &self.prefs, dirs, messages.scope(), messages.events().iter(), t);
+    }
+
+    /// What was picked on the translation bars and chat menus of every account, main window and separate ones.
+    #[cfg(feature = "mt-local")]
+    fn translation_choices(&mut self) {
+        let Some(dirs) = &self.dirs else { return };
+        for s in self.session.iter_mut().chain(self.parked.iter_mut().map(|p| &mut p.session)) {
+            s.translate.apply(&mut self.prefs, dirs);
         }
     }
 
@@ -2645,9 +2670,9 @@ impl App {
     fn chat_windows(&mut self, ctx: &egui::Context, t: &DesignTokens) {
         if mobile::touch() { return; }
         let mut link = None;
-        if let Some(s) = &mut self.session { link = chat_window::show(ctx, s, &self.root, &self.prefs, t); }
+        if let Some(s) = &mut self.session { link = chat_window::show(ctx, s, &self.root, &self.prefs, self.dirs.as_ref(), t); }
         for p in &mut self.parked {
-            link = chat_window::show(ctx, &mut p.session, &p.root, &self.prefs, t).or(link);
+            link = chat_window::show(ctx, &mut p.session, &p.root, &self.prefs, self.dirs.as_ref(), t).or(link);
         }
         if link.is_some() { self.pending_web = link; }
     }

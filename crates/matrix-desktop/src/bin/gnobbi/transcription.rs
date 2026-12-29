@@ -390,6 +390,26 @@ fn page_body(ui: &mut egui::Ui, rect: egui::Rect, add: impl FnOnce(&mut egui::Ui
     });
 }
 
+/// The languages never to translate («Don't translate <language>» on the bar), each with its X.
+pub fn skip_rows(ui: &mut Ui, skip: &mut std::collections::BTreeSet<String>) {
+    if skip.is_empty() { return; }
+    ui.add_space(crate::metrics::get().gap);
+    ui.label(RichText::new(i18n::t("Don't translate")).strong());
+    let mut taken = None;
+    for code in skip.iter() {
+        let name = language_name(code);
+        ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), crate::metrics::button()), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let (rect, resp) = ui.allocate_exact_size(egui::Vec2::splat(crate::metrics::button()), egui::Sense::hover());
+            let label = format!("{}: {name}", i18n::t("Remove"));
+            if crate::icons::button_at(ui, rect, resp.id.with("skip"), crate::icons::Icon::X, false, crate::metrics::get().icon, &label, None, true, 1.).clicked() {
+                taken = Some(code.clone());
+            }
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| ui.label(name));
+        });
+    }
+    if let Some(code) = taken { skip.remove(&code); }
+}
+
 /// «Trascrizione» and «Traduzione», each a page over the settings; «‹» returns there. New preferences as in `settings::show`.
 pub fn pages(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &matrix_desktop::Preferences, dirs: Option<&matrix_desktop::AppDirs>, t: &DesignTokens) -> Option<matrix_desktop::Preferences> {
     let mut p = prefs.clone();
@@ -411,6 +431,7 @@ pub fn pages(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &matrix_
                 for &code in LANGS { ui.selectable_value(&mut chosen, Some(code.to_owned()), language_name(code)); }
             });
             p.translate_to = chosen;
+            skip_rows(ui, &mut p.translate_skip);
         });
     });
     if speech_back || translation_back {
@@ -419,7 +440,7 @@ pub fn pages(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &matrix_
         rail.speech_page &= !speech_closed;
         rail.translation_page &= !translation_closed;
     }
-    if p.translate_to == prefs.translate_to {
+    if p.translate_to == prefs.translate_to && p.translate_skip == prefs.translate_skip {
         return None;
     }
     crate::settings::persist(dirs, &p);

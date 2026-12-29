@@ -1,16 +1,16 @@
 //! The translation bar at the top of a chat: what it offers, what a tap does, what is remembered.
 //! No drawing here; the text of the messages is read to tell the language and never kept.
-#![cfg_attr(not(test), expect(dead_code))] // until the bar is drawn
 
 use super::{Run, Status, translatable};
 use crate::speech_job::missing_models;
-use matrix_desktop::{AppDirs, DemoEvent, Preferences, models::Model};
+use eframe::egui;
+use matrix_desktop::{AppDirs, DemoEvent, DesignTokens, Preferences, models::Model};
 use matrix_domain::RoomScope;
 use matrix_engine::{transcribe::{LANGUAGES, translation_route}, translate};
 use std::{collections::BTreeSet, sync::atomic::Ordering};
 
 /// What the bar shows.
-#[derive(PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Phase {
     /// «Translate into <to>».
     Offer,
@@ -25,7 +25,7 @@ pub enum Phase {
     Failed,
 }
 
-#[derive(PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub struct TopBar {
     pub from: &'static str,
     pub to: &'static str,
@@ -147,9 +147,39 @@ impl Run {
         save(prefs, dirs);
     }
 
-    /// The chat menu entry that brings a hidden bar back; offer it when `translate_hidden` has the room.
-    pub fn show_again(&mut self, prefs: &mut Preferences, dirs: &AppDirs, room: &RoomScope) {
+    /// Draws the bar of `room` on top of `ui`, a view of its chat, and keeps what is pressed for `apply`.
+    pub fn top_bar_ui<'a>(&mut self, ui: &mut egui::Ui, prefs: &Preferences, dirs: &AppDirs, room: &RoomScope, recent: impl DoubleEndedIterator<Item = &'a DemoEvent>, t: &DesignTokens) {
+        let bar = self.top_bar(prefs, dirs, room, recent);
+        if let Some(bar) = &bar
+            && let Some(action) = super::bar::show(ui, bar, t)
+        {
+            self.chosen.push((room.clone(), Some((bar.clone(), action))));
+            ui.ctx().request_repaint();
+        }
+        self.shown = bar.map(|bar| (room.clone(), bar));
+        if !self.orders.is_empty() { ui.ctx().request_repaint(); }
+    }
+
+    /// Whether the bar of `room` was put away with «Hide».
+    pub fn is_hidden(&self, room: &str) -> bool { self.frame.hidden.contains(room) }
+
+    /// «Show translation bar» of a chat menu.
+    pub fn ask_show_again(&mut self, room: RoomScope) { self.chosen.push((room, None)); }
+
+    /// What was picked since the last call, on the preferences that hold it.
+    pub fn apply(&mut self, prefs: &mut Preferences, dirs: &AppDirs) {
+        for (room, choice) in std::mem::take(&mut self.chosen) {
+            match choice {
+                Some((bar, action)) => self.press(prefs, dirs, &room, &bar, action),
+                None => self.show_again(prefs, dirs, &room),
+            }
+        }
+    }
+
+    /// Brings a hidden bar back.
+    fn show_again(&mut self, prefs: &mut Preferences, dirs: &AppDirs, room: &RoomScope) {
         prefs.translate_hidden.remove(room.room_id.as_str());
+        self.configure(prefs, self.frame.to);
         save(prefs, dirs);
     }
 }

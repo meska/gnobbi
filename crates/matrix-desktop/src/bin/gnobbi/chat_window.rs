@@ -177,7 +177,7 @@ fn member_card(ui: &mut egui::Ui, s: &mut crate::session::Session, w: &mut ChatW
 
 /// Draws the open windows of one account. Returns a link the user clicked (the app confirms it).
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
-pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::path::Path, prefs: &matrix_desktop::Preferences, t: &DesignTokens) -> Option<matrix_desktop::SafeWebUrl> {
+pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::path::Path, prefs: &matrix_desktop::Preferences, #[cfg_attr(not(feature = "mt-local"), allow(unused_variables))] dirs: Option<&matrix_desktop::AppDirs>, t: &DesignTokens) -> Option<matrix_desktop::SafeWebUrl> {
     if let Some(scope) = s.windows.take_raise() {
         ctx.send_viewport_cmd_to(viewport_id(root, &scope), egui::ViewportCommand::Focus);
     }
@@ -336,12 +336,17 @@ pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::pa
                     }
                 })); });
             }
+            // After the side panels: the bar takes the chat's column only.
+            #[cfg(feature = "mt-local")]
+            if let (Some(dirs), Some(messages)) = (dirs, &w.messages) {
+                s.translate.top_bar_ui(ui, prefs, dirs, scope, messages.events().iter(), t);
+            }
             egui::CentralPanel::default().frame(egui::Frame::NONE.fill(crate::chat_background(t))).show(ui, |ui| crate::dir::scope(ui, |ui| {
                 wallpaper::paint(ui, ui.max_rect(), t, prefs.wallpaper);
                 let Some(messages) = &w.messages else { return };
                 w.heights.fetch = w.fetch();
                 w.heights.request = w.history.requests();
-                let mut acts = timeline::Acts { #[cfg(feature = "stt-whisper")] speech: s.speech.frame(), now_playing: s.audio_now(), wishes: s.ops.wishes().to_vec(), transfer: s.transfer(), saved: s.saved_ids(), auto: Some(s.auto_view()), previews: s.previews_view(), origin_labels: s.origin_labels, ..Default::default() };
+                let mut acts = timeline::Acts { #[cfg(feature = "stt-whisper")] speech: s.speech.frame(), #[cfg(feature = "mt-local")] translate: s.translate.frame(), now_playing: s.audio_now(), wishes: s.ops.wishes().to_vec(), transfer: s.transfer(), saved: s.saved_ids(), auto: Some(s.auto_view()), previews: s.previews_view(), origin_labels: s.origin_labels, ..Default::default() };
                 let (first, near_top, _, save, _) = ui.push_id(scope.room_id.as_str(), |ui| timeline::show(ui, unread, messages.events(), messages, &mut w.heights, &s.pictures, &s.avatars, &mut acts, members, &readers, t, None, None)).inner;
                 (w.first_visible, w.near_top) = (first, near_top);
                 w.threads.seen = std::mem::take(&mut acts.thread_seen);
@@ -349,6 +354,8 @@ pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::pa
                 if std::mem::take(&mut w.heights.retry) && w.pending.is_none() {
                     w.pending = w.history.load_older();
                 }
+                #[cfg(feature = "mt-local")]
+                s.translate.take(std::mem::take(&mut acts.translate));
                 link = link.take().or(acts.open_link.take());
                 // The same actions as in the main window, for this window's room.
                 if acts.profile.is_some() { w.confirm = None; }

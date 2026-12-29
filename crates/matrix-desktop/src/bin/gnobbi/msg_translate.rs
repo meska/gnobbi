@@ -10,6 +10,8 @@ use zeroize::Zeroizing;
 
 pub mod bar;
 mod top_bar;
+#[cfg(test)]
+mod wiring_tests;
 
 /// Set on the job ids of messages: the voice notes count up from zero on the same worker.
 pub const JOBS: u64 = 1 << 63;
@@ -105,6 +107,8 @@ pub struct Frame {
     /// «Translate into» by room, over `to`.
     into: Arc<BTreeMap<String, String>>,
     skip: Arc<BTreeSet<String>>,
+    /// Rooms whose top bar the user put away.
+    hidden: Arc<BTreeSet<String>>,
     pub wanted: Vec<Wanted>,
     pub click: Option<(DemoEvent, Click)>,
 }
@@ -112,7 +116,7 @@ pub struct Frame {
 impl Frame {
     /// The same translations for another drawing of a row: nothing is asked or clicked through it.
     pub fn frame(&self) -> Frame {
-        Frame { rows: self.rows.clone(), auto: self.auto.clone(), to: self.to, into: self.into.clone(), skip: self.skip.clone(), wanted: Vec::new(), click: None }
+        Frame { rows: self.rows.clone(), auto: self.auto.clone(), to: self.to, into: self.into.clone(), skip: self.skip.clone(), hidden: self.hidden.clone(), wanted: Vec::new(), click: None }
     }
 
     fn to_for(&self, room: &str) -> Option<&'static str> {
@@ -251,6 +255,10 @@ pub struct Run {
     /// The room whose bar is proposing a download.
     proposing: Option<RoomScope>,
     writing: Option<Writing>,
+    /// The top bar drawn last, and its room.
+    shown: Option<(RoomScope, top_bar::TopBar)>,
+    /// What was picked on a bar or in a chat menu, `None` = show the bar again: waits for who owns the preferences.
+    chosen: Vec<(RoomScope, Option<(top_bar::TopBar, top_bar::Action)>)>,
     pub draft_done: Option<(RoomScope, Draft)>,
     next: u64,
 }
@@ -259,11 +267,12 @@ impl Run {
     /// Set by the app each frame: the rooms that translate and the language read.
     pub fn configure(&mut self, prefs: &matrix_desktop::Preferences, to: Option<&'static str>) {
         let changed = self.frame.to != to || *self.frame.auto != prefs.translate_rooms
-            || *self.frame.into != prefs.translate_into || *self.frame.skip != prefs.translate_skip;
+            || *self.frame.into != prefs.translate_into || *self.frame.skip != prefs.translate_skip || *self.frame.hidden != prefs.translate_hidden;
         if !changed { return; }
         self.frame.auto = Arc::new(prefs.translate_rooms.clone());
         self.frame.into = Arc::new(prefs.translate_into.clone());
         self.frame.skip = Arc::new(prefs.translate_skip.clone());
+        self.frame.hidden = Arc::new(prefs.translate_hidden.clone());
         self.frame.to = to;
         self.drop_unwanted();
     }
@@ -458,10 +467,18 @@ impl Run {
 
     pub fn bar(&mut self, dirs: &AppDirs, room: &RoomScope) -> Option<Bar> {
         if self.parked.iter().any(|w| w.scope == *room) {
-            if let Some(f) = &self.fetch { return Some(Bar::Download(f.percent)); }
-            let models = self.missing(dirs, room);
-            if !models.is_empty() { return Some(Bar::Missing(models)); }
-            self.resume();
+            // What the top bar already offers or shows is not said twice.
+            let top = self.shown.as_ref().filter(|(at, _)| at == room).map(|(_, bar)| &bar.phase);
+            if let Some(f) = &self.fetch {
+                if !matches!(top, Some(top_bar::Phase::Downloading(_))) { return Some(Bar::Download(f.percent)); }
+            } else {
+                let models = self.missing(dirs, room);
+                if models.is_empty() {
+                    self.resume();
+                } else if !matches!(top, Some(top_bar::Phase::Missing(offered)) if models.iter().all(|m| offered.iter().any(|o| o.id == m.id))) {
+                    return Some(Bar::Missing(models));
+                }
+            }
         }
         match &self.writing.as_ref().filter(|w| w.scope == *room)?.status {
             Status::Waiting => Some(Bar::Waiting),
