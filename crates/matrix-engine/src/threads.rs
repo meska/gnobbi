@@ -307,19 +307,21 @@ pub(crate) async fn annotate_unread(timelines: &Timelines, room: &matrix_sdk::Ro
     let Some(me) = room.client().user_id().map(ToOwned::to_owned) else {
         return;
     };
-    for row in rows.iter_mut().filter(|r| r.thread.is_some()) {
+    // All roots at once: each waits for its own pages, one after the other they held the whole view.
+    let me = &me;
+    futures_util::future::join_all(rows.iter_mut().filter(|r| r.thread.is_some()).map(|row| async move {
         let Ok(root) = matrix_sdk::ruma::EventId::parse(row.event_id.as_str()) else {
-            continue;
+            return;
         };
         let Ok(thread) = timelines.thread(room, &root).await else {
-            continue;
+            return;
         };
-        let Some(info) = row.thread.as_mut() else { continue };
+        let Some(info) = row.thread.as_mut() else { return };
         // Our markers that cover this thread: its own, and the unthreaded ones (they cover every thread).
         let mut markers = Vec::new();
         for kind in [ReceiptType::Read, ReceiptType::ReadPrivate] {
             for scope in [ReceiptThread::Thread(root.clone()), ReceiptThread::Unthreaded] {
-                if let Ok(Some((id, _))) = room.load_user_receipt(kind.clone(), &scope, &me).await {
+                if let Ok(Some((id, _))) = room.load_user_receipt(kind.clone(), &scope, me).await {
                     markers.push(id);
                 }
             }
@@ -350,7 +352,8 @@ pub(crate) async fn annotate_unread(timelines: &Timelines, room: &matrix_sdk::Ro
         for r in now.rows.iter().skip(from).filter(|r| r.event_id != row.event_id) {
             (info.unread, info.mentions) = if r.outgoing { (0, 0) } else { (info.unread + 1, info.mentions + u32::from(r.highlighted)) };
         }
-    }
+    }))
+    .await;
 }
 
 /// Receipt for the thread's newest event, with the thread's root as `thread_id`: the SDK picks

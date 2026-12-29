@@ -388,9 +388,8 @@ diff -ruN a/src/event_cache/caches/thread/mod.rs b/src/event_cache/caches/thread
      }
 
      /// Return a [`ThreadPagination`] useful for running back-pagination queries
-diff -ruN a/src/event_cache/caches/thread/pagination.rs b/src/event_cache/caches/thread/pagination.rs
---- a/src/event_cache/caches/thread/pagination.rs	2026-12-28 09:40:34
-+++ b/src/event_cache/caches/thread/pagination.rs	2026-12-28 09:40:34
+--- a/src/event_cache/caches/thread/pagination.rs	2026-12-29 08:32:47.566345209 +0100
++++ b/src/event_cache/caches/thread/pagination.rs	2026-12-29 08:32:47.566992792 +0100
 @@ -101,9 +101,14 @@
      async fn load_more_events_backwards(&self) -> Result<LoadMoreEventsBackwardsOutcome> {
          let mut state = self.cache.state.write().await?;
@@ -407,7 +406,7 @@ diff -ruN a/src/event_cache/caches/thread/pagination.rs b/src/event_cache/caches
              trace!(%prev_token, "thread chunk has at least a gap");
 
              return Ok(LoadMoreEventsBackwardsOutcome::Gap {
-@@ -112,141 +117,125 @@
+@@ -112,141 +117,129 @@
              });
          }
 
@@ -450,12 +449,32 @@ diff -ruN a/src/event_cache/caches/thread/pagination.rs b/src/event_cache/caches
 +                .await
 +            {
 +                Ok(Some(new_first_chunk)) => new_first_chunk,
-
--                    return Ok(LoadMoreEventsBackwardsOutcome::StartOfTimeline);
++
 +                Ok(None) if !collected.is_empty() => {
 +                    // Read through (Gnobbi): the oldest saved chunk is done.
 +                    reached_start = false;
 +                    break;
++                }
+
+-                    return Ok(LoadMoreEventsBackwardsOutcome::StartOfTimeline);
++                Ok(None) => {
++                    if let Some((_pos, first_event)) = state.thread_linked_chunk().events().next()
++                        && self.cache.thread_id
++                            == first_event.event_id().expect("Stored events all have an ID")
++                    {
++                        trace!("thread chunk is fully loaded and non-empty: reached_start=true");
++
++                        return Ok(LoadMoreEventsBackwardsOutcome::StartOfTimeline);
++                    }
++
++                    // Gnobbi: an empty thread cache has no token coming from sync to wait for
++                    // (an old thread), `/relations` without one starts at the newest reply.
++                    let empty = state.thread_linked_chunk().events().next().is_none();
++                    return Ok(LoadMoreEventsBackwardsOutcome::Gap {
++                        prev_token: None,
++                        waited_for_initial_prev_token: empty
++                            || state.waited_for_initial_prev_token(),
++                    });
                  }
 
 -                // Otherwise, start back-pagination from the end of the thread.
@@ -464,25 +483,6 @@ diff -ruN a/src/event_cache/caches/thread/pagination.rs b/src/event_cache/caches
 -                    waited_for_initial_prev_token: state.waited_for_initial_prev_token(),
 -                });
 -            }
-+                Ok(None) => {
-+                    if let Some((_pos, first_event)) = state.thread_linked_chunk().events().next()
-+                        && self.cache.thread_id
-+                            == first_event.event_id().expect("Stored events all have an ID")
-+                    {
-+                        trace!("thread chunk is fully loaded and non-empty: reached_start=true");
-
--            Err(err) => {
--                error!("error when loading the previous chunk of a linked chunk: {err}");
-+                        return Ok(LoadMoreEventsBackwardsOutcome::StartOfTimeline);
-+                    }
-
--                // Clear storage for this room.
-+                    return Ok(LoadMoreEventsBackwardsOutcome::Gap {
-+                        prev_token: None,
-+                        waited_for_initial_prev_token: state.waited_for_initial_prev_token(),
-+                    });
-+                }
-+
 +                Err(err) => {
 +                    error!("error when loading the previous chunk of a linked chunk: {err}");
 +
@@ -490,7 +490,9 @@ diff -ruN a/src/event_cache/caches/thread/pagination.rs b/src/event_cache/caches
 +                        .store
 +                        .handle_linked_chunk_updates(linked_chunk_id, vec![Update::Clear])
 +                        .await?;
-+
+
+-            Err(err) => {
+-                error!("error when loading the previous chunk of a linked chunk: {err}");
 +                    return Err(err.into());
 +                }
 +            };
@@ -502,7 +504,8 @@ diff -ruN a/src/event_cache/caches/thread/pagination.rs b/src/event_cache/caches
 +                state.thread_linked_chunk_mut().insert_new_chunk_as_first(new_first_chunk)
 +            {
 +                error!("error when inserting the previous chunk into its linked chunk: {err}");
-+
+
+-                // Clear storage for this room.
                  state
                      .store
 -                    .handle_linked_chunk_updates(linked_chunk_id, vec![Update::Clear])
@@ -516,11 +519,8 @@ diff -ruN a/src/event_cache/caches/thread/pagination.rs b/src/event_cache/caches
                  return Err(err.into());
              }
 -        };
-
+-
 -        let chunk_content = new_first_chunk.content.clone();
-+            // ⚠️ Let's not propagate the updates to the store! We already have
-+            // these data in the store! Let's drain them.
-+            let _ = state.thread_linked_chunk_mut().store_updates().take();
 
 -        // We've reached the start on disk, if and only if, there was no chunk
 -        // prior to the one we just loaded.
@@ -528,17 +528,24 @@ diff -ruN a/src/event_cache/caches/thread/pagination.rs b/src/event_cache/caches
 -        // This value is correct, if and only if, it is used for a chunk content
 -        // of kind `Items`.
 -        let reached_start = new_first_chunk.previous.is_none();
++            // ⚠️ Let's not propagate the updates to the store! We already have
++            // these data in the store! Let's drain them.
++            let _ = state.thread_linked_chunk_mut().store_updates().take();
++
 +            // However, we want to get updates as `VectorDiff`s.
 +            timeline_event_diffs.extend(state.thread_linked_chunk_mut().updates_as_vector_diffs());
-
--        if let Err(err) = state.thread_linked_chunk_mut().insert_new_chunk_as_first(new_first_chunk)
--        {
--            error!("error when inserting the previous chunk into its linked chunk: {err}");
++
 +            match chunk_content {
 +                ChunkContent::Gap(_) if read_through => {
 +                    // Gnobbi: offline, the gap cannot be resolved: read the chunk before it.
 +                    trace!("reloaded chunk from disk (gap), reading through");
 +                }
+
+-        if let Err(err) = state.thread_linked_chunk_mut().insert_new_chunk_as_first(new_first_chunk)
+-        {
+-            error!("error when inserting the previous chunk into its linked chunk: {err}");
++                ChunkContent::Gap(gap) => {
++                    trace!("reloaded chunk from disk (gap)");
 
 -            // Clear storage for this thread.
 -            state
@@ -548,9 +555,7 @@ diff -ruN a/src/event_cache/caches/thread/pagination.rs b/src/event_cache/caches
 -                    vec![Update::Clear],
 -                )
 -                .await?;
-+                ChunkContent::Gap(gap) => {
-+                    trace!("reloaded chunk from disk (gap)");
-
+-
 -            // Return the error.
 -            return Err(err.into());
 -        }
@@ -612,16 +617,7 @@ diff -ruN a/src/event_cache/caches/thread/pagination.rs b/src/event_cache/caches
 -                        None,
 -                    )
 -                    .await?;
-+        if !timeline_event_diffs.is_empty() {
-+            state.update_sender.send(
-+                ThreadEventCacheUpdate::UpdateTimelineEvents(TimelineVectorDiffs {
-+                    diffs: timeline_event_diffs,
-+                    origin: EventsOrigin::Cache,
-+                }),
-+                Some(RoomEventCacheGenericUpdate { room_id: self.cache.room_id.clone() }),
-+            );
-+        }
-
+-
 -                // Send the diffs while the state lock is still held: the
 -                // indices they carry are only valid if no other change to the
 -                // linked chunk is sent before them.
@@ -634,7 +630,16 @@ diff -ruN a/src/event_cache/caches/thread/pagination.rs b/src/event_cache/caches
 -                        Some(RoomEventCacheGenericUpdate { room_id: self.cache.room_id.clone() }),
 -                    );
 -                }
--
++        if !timeline_event_diffs.is_empty() {
++            state.update_sender.send(
++                ThreadEventCacheUpdate::UpdateTimelineEvents(TimelineVectorDiffs {
++                    diffs: timeline_event_diffs,
++                    origin: EventsOrigin::Cache,
++                }),
++                Some(RoomEventCacheGenericUpdate { room_id: self.cache.room_id.clone() }),
++            );
++        }
+
 -                LoadMoreEventsBackwardsOutcome::Events { events, reached_start }
 -            }
 -        })
@@ -642,12 +647,10 @@ diff -ruN a/src/event_cache/caches/thread/pagination.rs b/src/event_cache/caches
      }
 
      async fn mark_has_waited_for_initial_prev_token(&self) -> Result<()> {
-@@ -425,6 +414,22 @@
-                 }),
-                 Some(RoomEventCacheGenericUpdate { room_id: state.room_id.clone() }),
+@@ -427,6 +420,22 @@
              );
-+        }
-+
+         }
+
 +        // Gnobbi: upstream refreshes the thread summary only on sync, so a thread
 +        // filled by back-pagination kept the count of its first sync batch (1 of
 +        // 50). Recompute it and tell the thread and the room (root item) caches.
@@ -662,9 +665,11 @@ diff -ruN a/src/event_cache/caches/thread/pagination.rs b/src/event_cache/caches
 +            && let Ok((room_cache, _drop_handles)) = event_cache.room(room.room_id()).await
 +        {
 +            let _ = room_cache.update_thread_summary(&self.cache.thread_id, summary);
-         }
-
++        }
++
          Ok(Some(BackPaginationOutcome { reached_start, events, from_network: true }))
+     }
+ }
 diff -ruN a/src/event_cache/tasks.rs b/src/event_cache/tasks.rs
 --- a/src/event_cache/tasks.rs	2026-12-28 09:40:34
 +++ b/src/event_cache/tasks.rs	2026-12-28 09:40:34

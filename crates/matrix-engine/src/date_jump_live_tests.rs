@@ -429,3 +429,35 @@ fn disposable_date_jump_waits_for_a_missing_key_only_on_opening() {
         assert!(older < wait && newer < wait, "a page does not wait again: {older:?} {newer:?}");
     });
 }
+
+/// Thread roots next to the target whose replies are not on this device: the view does not wait the SDK's 3 s for a
+/// pagination token that never comes, root after root, and still counts their replies.
+#[test]
+#[ignore = "requires disposable homeserver; needs the external test harness (not in this repo)"]
+fn disposable_date_jump_next_to_thread_roots_does_not_wait() {
+    runtime().block_on(async {
+        let f = DateFixture::new(720, serde_json::json!([])).await;
+        let target = f.text("target").await;
+        let mut roots = Vec::new();
+        for r in 0..3 {
+            let root = f.text(&format!("root{r}")).await;
+            for i in 0..2 {
+                f.put("m.room.message", serde_json::json!({"msgtype":"m.text","body":format!("reply {r}.{i}"),"m.relates_to":{"rel_type":"m.thread","event_id":root.0}})).await;
+            }
+            roots.push(root.0);
+        }
+        for i in 0..80 {
+            f.text(&format!("after{i}")).await;
+        }
+        f.client.sync_once(matrix_sdk::config::SyncSettings::default()).await.unwrap();
+        let asked = std::time::Instant::now();
+        let view = f.open_event(&target.0).await.expect("open");
+        let opened = asked.elapsed();
+        println!("THREAD_ROOTS open={opened:?}");
+        for root in &roots {
+            let row = view.events.iter().find(|e| e.event_id.as_str() == root).expect("the root is a row");
+            assert_eq!(row.thread.as_ref().expect("a thread").num_replies, Some(2), "{opened:?}");
+        }
+        assert!(opened < std::time::Duration::from_millis(2500), "the view waited: {opened:?}");
+    });
+}

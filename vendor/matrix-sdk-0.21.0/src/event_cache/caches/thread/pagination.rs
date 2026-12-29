@@ -149,9 +149,13 @@ impl PaginatedCache for ThreadEventCacheWrapper {
                         return Ok(LoadMoreEventsBackwardsOutcome::StartOfTimeline);
                     }
 
+                    // Gnobbi: an empty thread cache has no token coming from sync to wait for
+                    // (an old thread), `/relations` without one starts at the newest reply.
+                    let empty = state.thread_linked_chunk().events().next().is_none();
                     return Ok(LoadMoreEventsBackwardsOutcome::Gap {
                         prev_token: None,
-                        waited_for_initial_prev_token: state.waited_for_initial_prev_token(),
+                        waited_for_initial_prev_token: empty
+                            || state.waited_for_initial_prev_token(),
                     });
                 }
 
