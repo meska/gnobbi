@@ -894,3 +894,5 @@ emoji	Pin	图钉
 	Transcription	转写
 	Only {from} → {to}	仅 {from} → {to}
 	Status phrase	状态消息
+	Audio unavailable	音频不可用
+	Call server unreachable	无法连接通话服务器

@@ -52,6 +52,8 @@ fn clock(secs: u64) -> String {
 fn error_line(e: CallError) -> &'static str {
     match e {
         CallError::NoTransport | CallError::ServerUnsupported => i18n::t("Calls are not available on this server"),
+        CallError::Audio => i18n::t("Audio unavailable"),
+        CallError::Unreachable => i18n::t("Call server unreachable"),
         CallError::Token | CallError::Keys | CallError::Media => i18n::t("Call failed"),
     }
 }
@@ -498,6 +500,8 @@ mod tests {
             (Talking { secs: 312, muted: true, unreachable: true }, format!("{} · {}", i18n::t("Microphone off"), i18n::t("Someone can't be reached"))),
             (Talking { secs: 3912, muted: true, unreachable: false }, format!("{} · 1:05:12", i18n::t("Microphone off"))),
             (Failed(CallError::Keys), i18n::t("Call failed").to_owned()),
+            (Failed(CallError::Audio), i18n::t("Audio unavailable").to_owned()),
+            (Failed(CallError::Unreachable), i18n::t("Call server unreachable").to_owned()),
             (Failed(CallError::ServerUnsupported), i18n::t("Calls are not available on this server").to_owned()),
         ] {
             let seen = texts(vec2(436., 500.), |ui| {

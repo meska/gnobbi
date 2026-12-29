@@ -298,6 +298,15 @@ fn sfu_address(url: &str) -> String {
     format!("{scheme}://{}{port}{path}", host.to_ascii_lowercase())
 }
 
+/// An SFU error for the log: addresses (and the token in their query) left out.
+fn scrub(error: &str) -> String {
+    let words = error.split(' ').map(|word| match word.contains("://") {
+        true => "<url>",
+        false => word,
+    });
+    words.collect::<Vec<_>>().join(" ")
+}
+
 /// A LiveKit room on one SFU.
 type Place = (String, String);
 
@@ -628,7 +637,7 @@ async fn run(
         Audio::Devices => {
             let platform = PlatformAudio::new().map_err(|error| {
                 tracing::warn!(%error, "call audio devices not available");
-                CallError::Media
+                CallError::Audio
             })?;
             let source = platform.rtc_source();
             devices = Some(platform);
@@ -662,8 +671,8 @@ async fn run(
     let (room, events_of_room) = connect(url.clone(), jwt.clone(), encryption.clone())
         .await
         .map_err(|error| {
-            tracing::warn!(%error, "call SFU not reached");
-            CallError::Media
+            tracing::warn!(error = scrub(&error.to_string()), "call SFU not reached");
+            CallError::Unreachable
         })?;
 
     let track = LocalAudioTrack::create_audio_track("microphone", source);
@@ -847,7 +856,7 @@ async fn run(
                 }
                 Ok((place, failed)) => {
                     let error = match failed {
-                        Ok(Err(error)) => error.to_string(),
+                        Ok(Err(error)) => scrub(&error.to_string()),
                         _ => "no answer in time".to_owned(),
                     };
                     tracing::warn!(error, "SFU of a call member not reached");
@@ -1279,7 +1288,25 @@ mod tests {
         commands.send(join).await.unwrap();
         assert_eq!(
             events.recv().await,
-            Some(CallEvent::Ended(Some(CallError::Media)))
+            Some(CallEvent::Ended(Some(CallError::Unreachable)))
+        );
+    }
+
+    /// On a phone no file holds root certificates: without bundled ones no `wss` SFU is reached.
+    #[test]
+    fn phones_bring_their_own_root_certificates() {
+        let manifest = include_str!("../Cargo.toml");
+        let phones = manifest
+            .split("\n[")
+            .find(|t| t.starts_with("target.'cfg(any(target_os = \"ios\", target_os = \"android\"))'.dependencies]"));
+        assert!(phones.is_some_and(|t| t.contains("\"rustls-tls-webpki-roots\"")));
+    }
+
+    #[test]
+    fn a_logged_error_names_no_server_and_no_token() {
+        assert_eq!(
+            scrub("sending request for url (https://sfu.example/rtc?access_token=abc): timed out"),
+            "sending request for url <url> timed out"
         );
     }
 }

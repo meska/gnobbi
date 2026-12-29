@@ -95,6 +95,10 @@ pub enum CallError {
     ServerUnsupported,
     Token,
     Keys,
+    /// The microphone and speakers could not be opened.
+    Audio,
+    /// Our SFU did not answer.
+    Unreachable,
     Media,
 }
 

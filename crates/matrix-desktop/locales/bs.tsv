@@ -743,3 +743,5 @@ tab	Join	Pridruži
 	Transcription	Transkripcija
 	Only {from} → {to}	Samo {from} → {to}
 	Status phrase	Statusna poruka
+	Audio unavailable	Zvuk nije dostupan
+	Call server unreachable	Server za pozive nije dostupan

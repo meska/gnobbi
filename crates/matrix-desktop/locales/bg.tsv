@@ -894,3 +894,5 @@ emoji	Pin	Кабърче
 	Transcription	Транскрипция
 	Only {from} → {to}	Само {from} → {to}
 	Status phrase	Фраза за състоянието
+	Audio unavailable	Звукът не е достъпен
+	Call server unreachable	Сървърът за разговори е недостъпен

@@ -1022,6 +1022,8 @@ tab	Join	Intra
 	Shared screen	Scrinium communicatum
 	End call	Vocationem fini
 	Call failed	Vocatio defecit
+	Audio unavailable	Sonus praesto non est
+	Call server unreachable	Servitor vocationum attingi non potest
 	Someone can't be reached	Aliquis attingi non potest
 	Calls are not available on this server	Vocationes in hoc servitore praesto non sunt
 	Translate automatically	Sua sponte vertere

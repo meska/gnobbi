@@ -828,3 +828,5 @@ tab	Join	შესვლა
 	Transcription	ტრანსკრიფცია
 	Only {from} → {to}	მხოლოდ {from} → {to}
 	Status phrase	სტატუსის ტექსტი
+	Audio unavailable	ხმა მიუწვდომელია
+	Call server unreachable	ზარების სერვერი მიუწვდომელია

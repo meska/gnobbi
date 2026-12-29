@@ -808,3 +808,5 @@ emoji	Pin	ピン
 	Transcription	文字起こし
 	Only {from} → {to}	{from} → {to} のみ
 	Status phrase	ステータスメッセージ
+	Audio unavailable	音声を使用できません
+	Call server unreachable	通話サーバーに接続できません

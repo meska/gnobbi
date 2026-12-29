@@ -894,3 +894,5 @@ emoji	Pin	Häftstift
 	Transcription	Transkribering
 	Only {from} → {to}	Endast {from} → {to}
 	Status phrase	Statusmeddelande
+	Audio unavailable	Ljudet är inte tillgängligt
+	Call server unreachable	Samtalsservern kan inte nås

@@ -809,3 +809,5 @@ emoji	Pin	دَبُّوس
 	Transcription	النسخ النصي
 	Only {from} → {to}	{from} ← {to} فقط
 	Status phrase	عبارة الحالة
+	Audio unavailable	الصوت غير متاح
+	Call server unreachable	تعذّر الوصول إلى خادم المكالمات

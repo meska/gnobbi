@@ -1184,6 +1184,8 @@ emoji	Pin	Puntina
 	Shared screen	Schermo condiviso
 	End call	Chiudi chiamata
 	Call failed	Chiamata non riuscita
+	Audio unavailable	Audio non disponibile
+	Call server unreachable	Server chiamate non raggiungibile
 	Someone can't be reached	Qualcuno non è raggiungibile
 	Calls are not available on this server	Chiamate non disponibili su questo server
 	Translate automatically	Traduci automaticamente

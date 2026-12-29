@@ -1177,6 +1177,8 @@ emoji	Pin	Булавка
 	Shared screen	Общий экран
 	End call	Завершить звонок
 	Call failed	Не удалось позвонить
+	Audio unavailable	Звук недоступен
+	Call server unreachable	Сервер звонков недоступен
 	Someone can't be reached	Кто-то недоступен
 	Calls are not available on this server	Звонки недоступны на этом сервере
 	Translate automatically	Переводить автоматически

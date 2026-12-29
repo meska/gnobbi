@@ -894,3 +894,5 @@ emoji	Pin	Кнопка
 	Transcription	Транскрипція
 	Only {from} → {to}	Лише {from} → {to}
 	Status phrase	Текст статусу
+	Audio unavailable	Звук недоступний
+	Call server unreachable	Сервер викликів недоступний

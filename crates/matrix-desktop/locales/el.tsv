@@ -894,3 +894,5 @@ emoji	Pin	Πινέζα
 	Transcription	Μεταγραφή
 	Only {from} → {to}	Μόνο {from} → {to}
 	Status phrase	Μήνυμα κατάστασης
+	Audio unavailable	Ο ήχος δεν είναι διαθέσιμος
+	Call server unreachable	Ο διακομιστής κλήσεων δεν είναι προσβάσιμος

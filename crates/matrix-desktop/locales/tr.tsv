@@ -743,3 +743,5 @@ tab	Join	Katıl
 	Transcription	Yazıya dökme
 	Only {from} → {to}	Yalnızca {from} → {to}
 	Status phrase	Durum mesajı
+	Audio unavailable	Ses kullanılamıyor
+	Call server unreachable	Arama sunucusuna ulaşılamıyor

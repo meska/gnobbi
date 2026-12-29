@@ -895,3 +895,5 @@ emoji	Pin	Ghim
 	Transcription	Phiên âm
 	Only {from} → {to}	Chỉ {from} → {to}
 	Status phrase	Dòng trạng thái
+	Audio unavailable	Âm thanh không khả dụng
+	Call server unreachable	Không kết nối được máy chủ cuộc gọi

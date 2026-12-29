@@ -1022,6 +1022,8 @@ tab	Join	Vien drento
 	Shared screen	Schermo condivizo
 	End call	Sara su la ciamada
 	Call failed	Ciamada no riussìa
+	Audio unavailable	Audio no disponibile
+	Call server unreachable	No se riva al server de le ciamade
 	Someone can't be reached	Calchedun no se pol rivar
 	Calls are not available on this server	Ciamade no disponibili su sto server
 	Translate automatically	Tradusi da solo

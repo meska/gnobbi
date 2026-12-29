@@ -863,6 +863,8 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - web-time 1.1.0 — MIT OR Apache-2.0 — https://github.com/daxpedda/web-time
 - web_atoms 0.2.6 — MIT OR Apache-2.0 — https://github.com/servo/html5ever
 - webpki-root-certs 1.0.12 — CDLA-Permissive-2.0 — https://github.com/rustls/webpki-roots
+- webpki-roots 0.26.11 — CDLA-Permissive-2.0 — https://github.com/rustls/webpki-roots
+- webpki-roots 1.0.12 — CDLA-Permissive-2.0 — https://github.com/rustls/webpki-roots
 - webrtc-sys 0.4.2 — Apache-2.0 — https://github.com/livekit/rust-sdks — vendored with local modifications (remote audio is played only after the application accepts it); provenance, modified files and license in vendor/webrtc-sys-0.4.2/GNOBBI-PATCH.md and vendor/webrtc-sys-0.4.2.patch.
 - webrtc-sys-build 0.3.22 — Apache-2.0 — https://github.com/livekit/rust-sdks
 - weezl 0.1.12 — MIT OR Apache-2.0 — https://github.com/image-rs/weezl

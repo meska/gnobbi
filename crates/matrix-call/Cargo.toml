@@ -20,6 +20,11 @@ futures-util = { version = "=0.3.34", default-features = false }
 tokio = { version = "=1.55.1", default-features = false, features = ["rt", "sync", "macros"] }
 tracing = { version = "=0.1.45", default-features = false, features = ["std"] }
 
+# Phones: rustls-native-certs finds no root certificates there (it looks for files), so every `wss`
+# connection to the SFU failed; Mozilla's roots come with the app.
+[target.'cfg(any(target_os = "ios", target_os = "android"))'.dependencies]
+livekit = { version = "=0.15.0", default-features = false, features = ["rustls-tls-webpki-roots"] }
+
 # The camera (AVFoundation).
 [target.'cfg(any(target_os = "ios", target_os = "macos"))'.dependencies]
 block2 = "=0.6.2"

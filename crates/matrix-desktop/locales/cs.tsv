@@ -808,3 +808,5 @@ emoji	Pin	Špendlík
 	Transcription	Přepis
 	Only {from} → {to}	Pouze {from} → {to}
 	Status phrase	Stavová zpráva
+	Audio unavailable	Zvuk není dostupný
+	Call server unreachable	Server pro hovory je nedostupný
