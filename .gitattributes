@@ -11,3 +11,6 @@ vendor/webrtc-sys-0.4.2/libwebrtc/patches/*.patch text eol=lf
 vendor/webrtc-sys-0.4.2/libwebrtc/build_windows.cmd text eol=crlf
 # Patches of the vendored forks: applied byte for byte.
 vendor/*.patches/*.patch -text
+# Vendored as published: keep the archive's bytes.
+vendor/ct2rs-sys-0.12.0/** -text
+vendor/ct2rs-sys-0.12.0.patch -text

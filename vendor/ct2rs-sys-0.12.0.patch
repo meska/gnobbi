@@ -1,0 +1,15 @@
+--- a/CTranslate2/third_party/ruy/ruy/cpuinfo.cc
++++ b/CTranslate2/third_party/ruy/ruy/cpuinfo.cc
+@@ -73,6 +73,12 @@
+     if (!local_cache_size) {
+       local_cache_size = last_level_cache_size;
+     }
++    // Modified by Gnobbi: some virtual machines report no cache at all, which
++    // aborted on the check below. SIMD detection does not depend on the sizes.
++    if (!local_cache_size) {
++      MakeDummyCacheParams(cache_params);
++      return;
++    }
+     RUY_DCHECK_GT(local_cache_size, 0);
+     RUY_DCHECK_GT(last_level_cache_size, 0);
+     RUY_DCHECK_GE(last_level_cache_size, local_cache_size);
