@@ -800,6 +800,7 @@ mod tests {
         assert_eq!(translation_route("nl", "ar"), None);
         assert_eq!(route_identity("it", "nl"), "it-en,one");
         assert_eq!(route_identity("en", "it"), "three", "in place of the catalogued one");
+        #[cfg(feature = "mt-local")]
         assert_eq!(crate::translate::language("we zien elkaar morgen om acht uur bij het station", &[], false), Some("nl"));
         own(&[]);
         assert_eq!(route_identity("en", "it"), "en-it", "deleted: the catalogued one again");

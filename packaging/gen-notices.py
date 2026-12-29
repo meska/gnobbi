@@ -158,6 +158,11 @@ The speech-to-text feature (cargo feature `stt-whisper`) builds whisper.cpp and 
 - SHA-256: `29940d98d42b91fbd05ce489f3ecf7c72f0a42f027e4875919a28fb4c04ea2cf`.
 - Original model: Silero VAD (https://github.com/snakers4/silero-vad), MIT License, Copyright (c) 2020-present Silero Team.
 
+## Speech models: Whisper small and large-v3-turbo, ggml
+
+- Files `ggml-small-q5_1.bin` (SHA-256 `ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb`) and `ggml-large-v3-turbo-q5_0.bin` (SHA-256 `394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2`). Not in the app packages: downloaded only when the user chooses one and asks for it, from the same repository and commit as the base model.
+- Same licences as the base model: conversion MIT (`ggerganov/whisper.cpp`), original weights Whisper by OpenAI, MIT License, Copyright (c) 2022 OpenAI.
+
 ## Native code: CTranslate2 and SentencePiece (translation)
 
 The translation feature (cargo feature `mt-local`) builds CTranslate2 from the sources bundled in the `ct2rs-sys` 0.12.0 crate (vendored, with one change to ruy) and links SentencePiece through `sentencepiece-sys` 0.14.0 (built from the sources in the crate when the system has none). Intel MKL, CUDA, oneDNN and OpenBLAS are off.
