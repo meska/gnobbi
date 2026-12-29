@@ -161,13 +161,19 @@ async fn incoming(event: AnySyncMessageLikeEvent, room: Room) -> Option<Incoming
     if event.sender == own || event.content.notification_type != NotificationType::Ring {
         return None;
     }
+    // Why a ring of somebody else does not ring: no ids, no content. A warning, so it reaches the error log;
+    // not named `reason`, which that log redacts.
+    let dropped = |why: &str| {
+        tracing::warn!(why, "call ring dropped");
+        None
+    };
     if !event
         .content
         .mentions
         .as_ref()
         .is_some_and(|m| m.room || m.user_ids.contains(own))
     {
-        return None;
+        return dropped("we are not mentioned");
     }
     // History replayed by the sync is past its time.
     let until = event.content.expiration_ts(event.origin_server_ts, None).0;
@@ -175,8 +181,11 @@ async fn incoming(event: AnySyncMessageLikeEvent, room: Room) -> Option<Incoming
         u64::from(until).saturating_sub(u64::from(MilliSecondsSinceUnixEpoch::now().0)),
     )
     .min(RING);
-    if left.is_zero() || !room.is_direct().await.unwrap_or(false) {
-        return None;
+    if left.is_zero() {
+        return dropped("expired");
+    }
+    if !room.is_direct().await.unwrap_or(false) {
+        return dropped("the room is not a direct chat");
     }
     Some(Incoming {
         event_id: event.event_id,
@@ -215,12 +224,14 @@ pub async fn over(ring: &Incoming) {
         let caller = joined(room, |sender, _| sender == ring.caller);
         seen |= caller;
         if !caller && (seen || start.elapsed() >= MEMBERSHIP_GRACE) {
+            tracing::info!(seen, "call ring over: the caller is not in the call");
             return;
         }
         // shortcut: in a clear room the answering device is unknown and any membership of ours counts.
         if joined(room, |sender, from| {
             sender == own && from != device.as_deref().map(|d| d.as_str())
         }) {
+            tracing::info!("call ring over: answered on another device");
             return;
         }
         tokio::select! {

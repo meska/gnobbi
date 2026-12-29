@@ -317,7 +317,7 @@ pub fn ring(ctx: &egui::Context, r: &Ring, t: &DesignTokens) -> Drawn {
     let frame = egui::Frame::popup(&ctx.global_style()).inner_margin(CARD_PAD);
     let inner = (safe.width() - 2. * edge).min(CARD) - frame.total_margin().sum().x;
     let mut drawn = Drawn { answer: None, buttons: [Rect::NOTHING; 2], card: Rect::NOTHING };
-    let area = egui::Area::new(egui::Id::new("call-ring")).order(egui::Order::Foreground).pivot(egui::Align2::CENTER_TOP).fixed_pos(pos2(safe.center().x, safe.top() + edge)).show(ctx, |ui| {
+    let area = egui::Area::new(egui::Id::new("call-ring")).order(egui::Order::Tooltip).pivot(egui::Align2::CENTER_TOP).fixed_pos(pos2(safe.center().x, safe.top() + edge)).show(ctx, |ui| {
         frame.show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.;
             let (row, _) = ui.allocate_exact_size(vec2(inner, PICTURE), Sense::hover());
@@ -347,6 +347,8 @@ pub fn ring(ctx: &egui::Context, r: &Ring, t: &DesignTokens) -> Drawn {
             }
         });
     });
+    // Over every dialog: a call is answered from any screen.
+    ctx.move_to_top(area.response.layer_id);
     drawn.card = area.response.rect;
     drawn
 }
@@ -623,6 +625,35 @@ mod tests {
             assert!(screen.shrink(7.5).contains_rect(d.card) && d.card.width() <= CARD, "{width}: {:?}", d.card);
             assert!((d.card.center().x - screen.center().x).abs() <= 1. && d.card.top() <= 16., "{width}: {:?}", d.card);
             assert!(d.card.shrink(CARD_PAD).contains_rect(no.union(yes)), "{width}: {:?} in {:?}", no.union(yes), d.card);
+        }
+        crate::mobile::FORCE_TOUCH.set(false);
+    }
+
+    /// The recovery-key offer and the like are modals above the windows: a call must still be answerable.
+    #[test]
+    fn a_call_rings_above_an_open_dialog() {
+        for (touch, width) in [(false, 1280.), (true, 436.)] {
+            crate::mobile::FORCE_TOUCH.set(touch);
+            let ctx = context();
+            let who = Ring { name: "Anna", picture: &Avatar::Missing, initials: "AN", color: 0 };
+            let mut last = Drawn { answer: None, buttons: [Rect::NOTHING; 2], card: Rect::NOTHING };
+            let mut answer = None;
+            let mut draw = |events| {
+                frame(&ctx, vec2(width, 800.), events, |ui| {
+                    crate::dialog::show(ui.ctx(), "offer", "Recovery key", egui::Order::Tooltip, true, |_| {});
+                    last = ring(ui.ctx(), &who, &matrix_desktop::DARK);
+                    answer = answer.or(last.answer);
+                });
+                last.buttons[1].center()
+            };
+            let mut yes = draw(vec![]);
+            for _ in 0..2 {
+                yes = draw(vec![]);
+            }
+            for events in click(yes) {
+                draw(events);
+            }
+            assert_eq!(answer, Some(Answer::Accept), "{width}");
         }
         crate::mobile::FORCE_TOUCH.set(false);
     }

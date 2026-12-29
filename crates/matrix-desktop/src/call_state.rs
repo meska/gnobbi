@@ -292,7 +292,10 @@ impl Model {
             Update::Capable(capable) => self.capable = capable,
             Update::Ring { room, event, left } => {
                 // Busy, or we are calling each other: the running call stays.
-                if self.capable && !self.busy() {
+                // Not `capable`: the ring may beat the server probe, and is itself proof the server calls.
+                if self.busy() {
+                    tracing::info!("call ring dropped: a call is running");
+                } else {
                     self.ring = Some(Incoming {
                         room,
                         event,
@@ -433,6 +436,21 @@ mod tests {
             },
             now,
         );
+    }
+
+    /// Opened from the notification: the sync brings the ring before the server probe answers, or the
+    /// probe answered from a stale cache. The ring is the proof that the server calls.
+    #[test]
+    fn a_ring_rings_whatever_the_server_probe_said() {
+        for probe in [None, Some(false)] {
+            let now = Instant::now();
+            let mut m = Model::default();
+            if let Some(capable) = probe {
+                m.update(Update::Capable(capable), now);
+            }
+            ring(&mut m, now);
+            assert!(m.ring.is_some(), "{probe:?}");
+        }
     }
 
     #[test]
@@ -678,8 +696,6 @@ mod tests {
         assert_eq!(m.start("!q".into(), t), None);
         let mut none = Model::default();
         assert_eq!(none.start("!r".into(), t), None);
-        ring(&mut none, t);
-        assert!(none.ring.is_none());
     }
 
     #[test]
