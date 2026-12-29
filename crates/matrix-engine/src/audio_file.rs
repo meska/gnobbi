@@ -15,6 +15,11 @@ pub const DECODE_RATE: u32 = 48_000;
 /// Waveform points the bubble draws (MSC1767 allows up to 120; `voice.rs` sends 100).
 pub const WAVEFORM_POINTS: usize = 100;
 
+/// Sample rates sound really has; Vorbis takes its rate from the file.
+const VORBIS_RATES: std::ops::RangeInclusive<u32> = 8_000..=192_000;
+/// As much PCM as a video's decoded sound may take (`video_webm`), in mono `f32` samples.
+const MAX_VORBIS_SAMPLES: usize = crate::media::MAX_SAVE_BYTES / 4;
+
 /// Mono samples at [`DECODE_RATE`]. Stereo and multichannel sources are mixed down.
 pub struct DecodedAudio {
     pub samples: Vec<f32>,
@@ -54,20 +59,45 @@ fn decode_audio_inner(bytes: &[u8], max_secs: Option<u32>) -> Result<DecodedAudi
     }
 }
 
-/// Ogg/Vorbis at the file's own sample rate.
+/// Ogg/Vorbis at the file's own sample rate. The comment header is skipped unread: its lengths come from the file.
+// shortcut: only the first logical stream is played; read the next one's headers if chained files show up.
 fn decode_ogg_vorbis(bytes: &[u8], max_secs: Option<u32>) -> Result<DecodedAudio, LimitedDecodeError> {
-    let mut reader = lewton::inside_ogg::OggStreamReader::new(std::io::Cursor::new(bytes)).map_err(|_| MediaError::UnsupportedType)?;
-    let (channels, rate) = (usize::from(reader.ident_hdr.audio_channels), reader.ident_hdr.audio_sample_rate);
-    if channels == 0 || rate == 0 {
-        return Err(MediaError::UnsupportedType.into());
+    use lewton::{audio, header};
+    const BAD: MediaError = MediaError::UnsupportedType;
+    let mut reader = ogg::PacketReader::new(std::io::Cursor::new(bytes));
+    let first = reader.read_packet_expected().map_err(|_| BAD)?;
+    let serial = first.stream_serial();
+    let mut next = || loop {
+        match reader.read_packet() {
+            Ok(Some(packet)) if packet.stream_serial() != serial => continue,
+            other => break other,
+        }
+    };
+    let ident = header::read_header_ident(&first.data).map_err(|_| BAD)?;
+    let (channels, rate) = (ident.audio_channels, ident.audio_sample_rate);
+    // The rate turns `max_secs` into samples, so a made-up one would lift that limit.
+    if !(1..=8).contains(&channels) || !VORBIS_RATES.contains(&rate) {
+        return Err(BAD.into());
     }
+    next().ok().flatten().ok_or(BAD)?;
+    let setup = next().ok().flatten().ok_or(BAD)?;
+    let setup = header::read_header_setup(&setup.data, channels, (ident.blocksize_0, ident.blocksize_1)).map_err(|_| BAD)?;
+    let mut window = audio::PreviousWindowRight::new();
     let mut samples = Zeroizing::new(Vec::<f32>::new());
-    while let Some(block) = reader.read_dec_packet_itl().map_err(|_| MediaError::Failed)? {
-        let block = Zeroizing::new(block);
-        if max_secs.is_some_and(|s| (samples.len() + block.len() / channels) as u64 > u64::from(rate) * u64::from(s)) {
+    while let Some(packet) = next().map_err(|_| MediaError::Failed)? {
+        let block = audio::read_audio_packet(&ident, &setup, &packet.data, &mut window).map_err(|_| MediaError::Failed)?;
+        let block: Vec<Zeroizing<Vec<i16>>> = block.into_iter().map(Zeroizing::new).collect();
+        let length = block.first().map_or(0, |channel| channel.len());
+        let total = samples.len() + length;
+        // Silence costs a few bytes a second: the samples are bounded whatever the file's size.
+        if total > MAX_VORBIS_SAMPLES || max_secs.is_some_and(|s| total as u64 > u64::from(rate) * u64::from(s)) {
             return Err(LimitedDecodeError::TooLong);
         }
-        samples.extend(block.chunks_exact(channels).map(|frame| frame.iter().map(|&s| f32::from(s) / 32768.0).sum::<f32>() / channels as f32));
+        samples.extend((0..length).map(|i| block.iter().map(|channel| f32::from(channel[i]) / 32768.0).sum::<f32>() / f32::from(channels)));
+        // The last page says where the sound ends inside its last block.
+        if packet.last_in_stream() {
+            samples.truncate(usize::try_from(packet.absgp_page()).unwrap_or(usize::MAX));
+        }
     }
     if samples.is_empty() {
         return Err(MediaError::Failed.into());
@@ -215,12 +245,12 @@ mod tests {
         assert!(matches!(super::decode_audio_limited(ogg, 0), Err(super::LimitedDecodeError::TooLong)));
         // Cut anywhere or damaged: an error or less sound, never a panic.
         for end in (0..ogg.len()).step_by(97) {
-            let _ = decode_audio(&ogg[..end]);
+            let _ = super::decode_ogg_vorbis(&ogg[..end], None);
         }
         let mut bytes = ogg.to_vec();
         for i in (0..bytes.len()).step_by(13) {
             bytes[i] ^= 0x5a;
-            let _ = decode_audio(&bytes);
+            let _ = super::decode_ogg_vorbis(&bytes, None);
             bytes[i] ^= 0x5a;
         }
     }

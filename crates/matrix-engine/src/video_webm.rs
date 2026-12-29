@@ -32,14 +32,21 @@ struct Sample {
 /// The same pictures and sound as an MP4. `decodes` says whether the system has a decoder for a video codec; the error is
 /// a short reason with nothing from the file in it.
 pub fn to_mp4(webm: &[u8], decodes: impl Fn(&[u8; 4]) -> bool) -> Result<Vec<u8>, &'static str> {
-    to_mp4_until(webm, decodes, &std::sync::atomic::AtomicBool::new(false)).map(|(mp4, _)| mp4)
+    to_mp4_until(webm, decodes, &std::sync::atomic::AtomicBool::new(false), true).map(|(mp4, _)| mp4)
 }
 
-/// `to_mp4` that gives up when `stop` is set: a VP8 clip is decoded and encoded again, which takes a while. The flag
-/// says that the file's sound was left out.
-fn to_mp4_until(webm: &[u8], decodes: impl Fn(&[u8; 4]) -> bool, stop: &std::sync::atomic::AtomicBool) -> Result<(Vec<u8>, bool), &'static str> {
+/// `to_mp4` that gives up when `stop` is set: decoding a VP8 clip or a Vorbis track takes a while. Without
+/// `with_sound` (a poster) the sound is not even looked at. The flag says that the file's sound could not be taken.
+fn to_mp4_until(webm: &[u8], decodes: impl Fn(&[u8; 4]) -> bool, stop: &std::sync::atomic::AtomicBool, with_sound: bool) -> Result<(Vec<u8>, bool), &'static str> {
     // The demuxer is not ours and the input is hostile: a panic in it (an overflow in a debug build) is a bad file.
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| convert(demux(webm)?, decodes, stop))).unwrap_or(Err("damaged file"))
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut tracks = demux(webm)?;
+        if !with_sound {
+            (tracks.audio, tracks.sounds) = (None, Vec::new());
+        }
+        convert(tracks, decodes, stop)
+    }))
+    .unwrap_or(Err("damaged file"))
 }
 
 struct Tracks {
@@ -136,11 +143,12 @@ fn convert(tracks: Tracks, decodes: impl Fn(&[u8; 4]) -> bool, stop: &std::sync:
         // What the pictures leave of the size limit is for the decoded sound.
         let budget = MAX_BYTES.saturating_sub(pictures.iter().map(|s| s.data.len()).sum());
         // A panic in the sound decoder must not cost the pictures.
-        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| sound(audio, &mut sounds, start, budget))).unwrap_or(Err("damaged sound")) {
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| sound(audio, &mut sounds, start, budget, stop))).unwrap_or(Err("damaged sound")) {
             Ok(track) => tracks.push(track),
             Err(reason) => {
                 report(reason);
                 silent = true;
+                sounds.clear();
             }
         }
     }
@@ -148,7 +156,7 @@ fn convert(tracks: Tracks, decodes: impl Fn(&[u8; 4]) -> bool, stop: &std::sync:
 }
 
 /// The sound track of the MP4, or why the pictures go without it. For Vorbis `sounds` becomes one block of PCM.
-fn sound(audio: &TrackEntry, sounds: &mut Vec<Sample>, start: u64, budget: usize) -> Result<Trak, &'static str> {
+fn sound(audio: &TrackEntry, sounds: &mut Vec<Sample>, start: u64, budget: usize, stop: &std::sync::atomic::AtomicBool) -> Result<Trak, &'static str> {
     if audio.content_encodings().is_some() {
         return Err("compressed or encrypted sound");
     }
@@ -160,7 +168,7 @@ fn sound(audio: &TrackEntry, sounds: &mut Vec<Sample>, start: u64, budget: usize
             Ok(track(2, *b"soun", AUDIO_SCALE, codec, sounds, &durations, delay, skip, None))
         }
         "A_VORBIS" => {
-            let (rate, channels, data) = vorbis(audio.codec_private().ok_or("damaged sound")?, sounds, budget)?;
+            let (rate, channels, data) = vorbis(audio.codec_private().ok_or("damaged sound")?, sounds, budget, stop)?;
             let size = 2 * u32::from(channels);
             let count = clamp(data.len() as u64 / u64::from(size));
             let audio = Audio { data_reference_index: 1, channel_count: channels.into(), sample_size: 16, sample_rate: rate.into() };
@@ -180,7 +188,7 @@ fn sound(audio: &TrackEntry, sounds: &mut Vec<Sample>, start: u64, budget: usize
 
 /// Vorbis packets to interleaved 16-bit little-endian PCM: (sample rate, channels, bytes), at most `budget` bytes.
 /// `private` holds the three Vorbis headers, Xiph-laced.
-fn vorbis(private: &[u8], packets: &[Sample], budget: usize) -> Result<(u16, u8, Vec<u8>), &'static str> {
+fn vorbis(private: &[u8], packets: &[Sample], budget: usize, stop: &std::sync::atomic::AtomicBool) -> Result<(u16, u8, Vec<u8>), &'static str> {
     const BAD: &str = "damaged sound";
     let (&2, mut rest) = private.split_first().ok_or(BAD)? else { return Err(BAD) };
     let mut lengths = [0usize; 2];
@@ -205,6 +213,9 @@ fn vorbis(private: &[u8], packets: &[Sample], budget: usize) -> Result<(u16, u8,
     let mut pcm = Vec::new();
     let first = packets.first().map_or(0, |p| p.at);
     for packet in packets {
+        if stop.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err("stopped");
+        }
         // A damaged packet is a short hole, not the end of the sound.
         let Ok(block) = lewton::audio::read_audio_packet(&ident, &setup, &packet.data, &mut window) else { continue };
         let length = block.first().map_or(0, Vec::len);
@@ -443,13 +454,14 @@ pub(crate) fn vp8_pictures(bytes: &[u8], times: &[u64]) -> Vec<crate::video_play
 
 /// `bytes` as the Apple player can open them: a WebM is repacked, anything else passes. `None` when it cannot be played.
 /// The flag says that the sound was left out. Call it off the main thread when `is_slow`; `stop` gives up.
+/// A poster passes `with_sound` false.
 #[cfg(any(target_os = "ios", target_os = "macos"))]
-pub(crate) fn playable(bytes: std::sync::Arc<[u8]>, stop: &std::sync::atomic::AtomicBool) -> Option<(std::sync::Arc<[u8]>, bool)> {
+pub(crate) fn playable(bytes: std::sync::Arc<[u8]>, stop: &std::sync::atomic::AtomicBool, with_sound: bool) -> Option<(std::sync::Arc<[u8]>, bool)> {
     if !is_webm(&bytes) {
         return Some((bytes, false));
     }
     // shortcut: VP9/AV1 are repacked on the caller's (main) thread, a copy of the file; move it off if long clips stutter the UI.
-    match to_mp4_until(&bytes, system::decodes, stop) {
+    match to_mp4_until(&bytes, system::decodes, stop, with_sound) {
         Ok((mp4, silent)) => Some((mp4.into(), silent)),
         Err(reason) => {
             report(reason);
@@ -613,12 +625,31 @@ mod tests {
 
     #[test]
     fn hostile_vorbis_never_refuses_the_pictures_by_panicking() {
+        // Only the bytes of the sound track are damaged (codec private data and packets): the pictures must stay.
+        let tracks = demux(VP9_VORBIS).unwrap();
+        let private = tracks.audio.as_ref().unwrap().codec_private().unwrap();
         let mut bytes = VP9_VORBIS.to_vec();
-        for i in (0..bytes.len()).step_by(13) {
-            bytes[i] ^= 0x5a;
-            let _ = to_mp4(&bytes, |_| true);
-            bytes[i] ^= 0x5a;
+        for part in std::iter::once(private).chain(tracks.sounds.iter().map(|s| &s.data[..])) {
+            let from = VP9_VORBIS.windows(part.len()).position(|w| w == part).unwrap();
+            for i in (from..from + part.len()).step_by(5) {
+                bytes[i] ^= 0x5a;
+                let mp4 = to_mp4(&bytes, |_| true).unwrap_or_else(|reason| panic!("byte {i}: {reason}"));
+                assert!(!moov(&mp4).trak.is_empty());
+                bytes[i] ^= 0x5a;
+            }
         }
+    }
+
+    #[test]
+    fn a_poster_or_a_closed_viewer_does_not_decode_the_sound() {
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let (pictures_only, silent) = to_mp4_until(VP9_VORBIS, |_| true, &stop, false).unwrap();
+        assert_eq!((moov(&pictures_only).trak.len(), silent), (1, false));
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        let (stopped, silent) = to_mp4_until(VP9_VORBIS, |_| true, &stop, true).unwrap();
+        // The dropped sound is not left in the file either (the pictures only gain the delay they had behind it).
+        assert_eq!((moov(&stopped).trak.len(), silent), (1, true));
+        assert!(stopped.len() < pictures_only.len() + 64, "{} {}", stopped.len(), pictures_only.len());
     }
 
     #[test]

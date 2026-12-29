@@ -39,6 +39,8 @@ matrix-sdk-base = { version = "=0.21.0", optional = true, default-features = fal
 opus-pure = "=0.2.7"
 # Vorbis, which opus-pure does not decode and no system decoder takes (src/audio_file.rs, src/video_webm.rs). MIT OR Apache-2.0.
 lewton = "=0.10.2"
+# The packets of an Ogg/Vorbis file, so that lewton never reads its comment header. The version lewton uses.
+ogg = "=0.8.0"
 # Tracks of a WebM/Matroska video (src/media_format.rs) and, on Apple, its repacking (src/video_webm.rs).
 matroska-demuxer = "=0.8.3"
 whichlang = { version = "0.1.1", optional = true }

@@ -1,0 +1,43 @@
+--- a/src/header.rs
++++ b/src/header.rs
+@@ -663,8 +663,14 @@
+ 	assert_eq!(lookup1_values(400, 0), std::u32::MAX);
+ }
+ 
++// Gnobbi: ceilings for all the codebooks of one setup header, checked before anything is allocated for them.
++// libvorbis at its heaviest (q-1 to q10, 8 to 48 kHz) stays under 20 000 entries and 88 000 values.
++const MAX_CODEBOOK_ENTRIES :u64 = 1 << 17;
++const MAX_CODEBOOK_VALUES :u64 = 1 << 20;
++
+ /// Reads a codebook which is part of the setup header packet.
+-fn read_codebook(rdr :&mut BitpackCursor) -> Result<Codebook, HeaderReadError> {
++/// `used` counts the (entries, values) of the codebooks read so far.
++fn read_codebook(rdr :&mut BitpackCursor, used :&mut (u64, u64)) -> Result<Codebook, HeaderReadError> {
+ 
+ 	// 1. Read the sync pattern
+ 	let sync_pattern = try!(rdr.read_u24());
+@@ -676,6 +682,13 @@
+ 	let codebook_dimensions = try!(rdr.read_u16());
+ 	let codebook_entries = try!(rdr.read_u24());
+ 	let ordered = try!(rdr.read_bit_flag());
++
++	// Gnobbi: see MAX_CODEBOOK_ENTRIES. No dimensions would ask for u32::MAX lookup values.
++	used.0 += codebook_entries as u64;
++	used.1 += codebook_entries as u64 * codebook_dimensions as u64;
++	if codebook_dimensions == 0 || used.0 > MAX_CODEBOOK_ENTRIES || used.1 > MAX_CODEBOOK_VALUES {
++		try!(Err(HeaderReadError::HeaderBadFormat));
++	}
+ 
+ 	// 3. Read the codeword lengths
+ 	let mut codebook_codeword_lengths = Vec::with_capacity(
+@@ -1093,8 +1106,9 @@
+ 	// 1. Read the codebooks
+ 	let vorbis_codebook_count :u16 = try!(rdr.read_u8()) as u16 + 1;
+ 	let mut codebooks = Vec::with_capacity(vorbis_codebook_count as usize);
++	let mut used = (0, 0);
+ 	for _ in 0 .. vorbis_codebook_count {
+-		codebooks.push(try!(read_codebook(&mut rdr)));
++		codebooks.push(try!(read_codebook(&mut rdr, &mut used)));
+ 	}
+ 
+ 	// 2. Read the time domain transforms

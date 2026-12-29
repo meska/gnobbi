@@ -212,12 +212,12 @@ mod av {
             let (ext, how, media): (_, _, Media) = if slow {
                 let (stop, silent) = (stop.clone(), silent.clone());
                 ("mp4", Orientation::default(), LazyLock::new(Box::new(move || {
-                    let (bytes, mute) = crate::video_webm::playable(bytes, &stop)?;
+                    let (bytes, mute) = crate::video_webm::playable(bytes, &stop, true)?;
                     silent.store(mute, Ordering::Relaxed);
                     Some(bytes)
                 })))
             } else {
-                let (bytes, mute) = crate::video_webm::playable(bytes, &stop)?;
+                let (bytes, mute) = crate::video_webm::playable(bytes, &stop, true)?;
                 silent.store(mute, Ordering::Relaxed);
                 (container(&bytes).0, orientation(&bytes), LazyLock::new(Box::new(move || Some(bytes))))
             };

@@ -384,7 +384,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - lazy_static 1.5.1 — MIT OR Apache-2.0 — https://github.com/rust-lang-nursery/lazy-static.rs
 - leb128 0.2.7 — MIT OR Apache-2.0 — https://github.com/gimli-rs/leb128
 - levenshtein_automata 0.2.1 — MIT — https://github.com/tantivy-search/levenshtein-automata
-- lewton 0.10.2 — MIT OR Apache-2.0 — https://github.com/RustAudio/lewton
+- lewton 0.10.2 — MIT OR Apache-2.0 — https://github.com/RustAudio/lewton — vendored with a local patch (the codebooks of a setup header are bounded before anything is allocated); provenance, modified file and license in vendor/lewton-0.10.2/GNOBBI-PATCH.md, LICENSE and vendor/lewton-0.10.2.patch.
 - libc 0.2.192 — MIT OR Apache-2.0 — https://github.com/rust-lang/libc
 - libloading 0.8.9 — ISC — https://github.com/nagisa/rust_libloading/
 - libm 0.2.16 — MIT — https://github.com/rust-lang/compiler-builtins

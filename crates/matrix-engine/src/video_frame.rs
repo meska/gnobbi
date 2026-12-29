@@ -141,7 +141,7 @@ pub(crate) fn first_frame(file: &[u8], dir: &std::path::Path) -> Option<Vec<u8>>
         return poster(crate::video_webm::vp8_pictures(file, &[0, 1_000_000_000, 2_000_000_000, 4_000_000_000]).into_iter().map(fit));
     }
     // A WebM is repacked as MP4 first (`video_webm`); what cannot be has no poster.
-    let (file, _) = crate::video_webm::playable(file.into(), &Default::default())?;
+    let (file, _) = crate::video_webm::playable(file.into(), &Default::default(), false)?;
     // QuickTime brand «qt  » at byte 8, anything else MP4 (AVFoundation picks the container by the extension).
     let ext = if file.get(8..12) == Some(b"qt  ") { "mov" } else { "mp4" };
     let path = dir.join(format!("poster-{}-{}.{ext}", std::process::id(), NAMES.fetch_add(1, Ordering::Relaxed)));

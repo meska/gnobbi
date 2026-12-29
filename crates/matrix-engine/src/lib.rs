@@ -320,6 +320,8 @@ pub enum RoomSyncStatus {
 pub mod discovery;
 mod generation;
 pub mod audio_file;
+#[cfg(test)]
+mod vorbis_limits_tests;
 pub mod transcribe;
 #[cfg(feature = "mt-local")]
 pub mod translate;
