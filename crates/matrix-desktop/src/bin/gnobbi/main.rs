@@ -4415,6 +4415,17 @@ fn room_head(ui: &mut egui::Ui, t: &DesignTokens, mut s: Option<&mut session::Se
             && s.sidebar.rooms().iter().any(|r| r.scope == *scope && r.info.dm_user_id.is_some() && r.info.joined_members == 2);
         #[cfg(not(feature = "calls"))]
         let call = false;
+        // Why a chat that looks like a chat of two has no «Call» (the server's side is logged by the call service).
+        #[cfg(feature = "calls")]
+        if menu && !window && let Some(r) = s.sidebar.rooms().iter().find(|r| r.scope == *scope) {
+            static NOT_DIRECT: std::sync::Once = std::sync::Once::new();
+            static NOT_TWO: std::sync::Once = std::sync::Once::new();
+            match (r.info.dm_user_id.is_some(), r.info.joined_members) {
+                (false, 2) => NOT_DIRECT.call_once(|| tracing::warn!("call button hidden, chat of two not marked direct")),
+                (true, n) if n != 2 => NOT_TWO.call_once(|| tracing::warn!("call button hidden, direct chat with {n} joined members")),
+                _ => {}
+            }
+        }
         // Buttons that would leave the title a few letters: «Search» and «Info» move into «⋮».
         let buttons = if call { 4. } else { 3. };
         let narrow = menu && ui.available_width() - buttons * (metrics::button() + ui.spacing().item_spacing.x) < TITLE_MIN;

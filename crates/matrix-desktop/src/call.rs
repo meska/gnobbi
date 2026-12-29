@@ -249,12 +249,24 @@ async fn serve(
     let mut tasks = JoinSet::new();
     let (probe, out) = (client.clone(), updates.clone());
     tasks.spawn(async move {
+        let mut said = None;
         loop {
-            match ringing::can_call(&probe).await {
-                Ok(capable) => return out.send(Update::Capable(capable)),
-                Err(error) => tracing::warn!(%error, "call support of the server not known"),
-            }
-            tokio::time::sleep(Duration::from_secs(30)).await;
+            let wait = match ringing::call_blocker(&probe).await {
+                Ok(None) => return out.send(Update::Capable(true)),
+                Ok(Some(why)) => {
+                    // Once per cause, in the error log the user can send.
+                    if said.replace(why) != Some(why) {
+                        tracing::warn!("call button hidden, {why}");
+                    }
+                    // The server may be upgraded while the app runs.
+                    60
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "call support of the server not known");
+                    30
+                }
+            };
+            tokio::time::sleep(Duration::from_secs(wait)).await;
         }
     });
     let mut rings = ringing::watch(&client);

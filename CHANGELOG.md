@@ -1,6 +1,7 @@
 # Changelog
 
 ## Non ancora rilasciato
+- Chiamate: il tasto «Chiama» compare anche dopo un aggiornamento del server, senza rifare l'accesso; l'app rilegge le capacità del server invece di fidarsi di quelle salvate.
 - Schermo stretto (telefono): toccare un membro nelle info di una chat apre la sua scheda; prima l'app si chiudeva.
 
 - Galleria, schede media, file e link: un tasto calendario porta a un giorno scelto senza scaricare la cronologia in mezzo; da lì si scorre sia verso il passato sia verso oggi.

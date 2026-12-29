@@ -1,6 +1,7 @@
 //! Ringing of a 1:1 call: can the server call at all, the MSC4075 notification both ways and the
 //! MSC4310 decline.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use matrix_sdk::ruma::api::FeatureFlag;
@@ -24,22 +25,38 @@ pub const RING: Duration = Duration::from_secs(30);
 const MEMBERSHIP_GRACE: Duration = Duration::from_secs(5);
 const POLL: Duration = Duration::from_secs(1);
 
-/// Whether the server can carry a call: a LiveKit transport, sticky events and delayed events.
-/// `Err`: not known (the server did not answer), ask again.
-pub async fn can_call(client: &Client) -> Result<bool, matrix_sdk::HttpError> {
-    let features = client.unstable_features().await?;
+/// What keeps the server from carrying a call, which needs a LiveKit transport, sticky events and
+/// delayed events. `Ok(None)`: it can. `Err`: not known (the server did not answer), ask again.
+pub async fn call_blocker(client: &Client) -> Result<Option<&'static str>, matrix_sdk::HttpError> {
+    let cached = client.unstable_features().await?;
+    let blocker = blocker_with(client, &cached).await?;
+    if blocker.is_none() {
+        return Ok(None);
+    }
+    // The SDK's cache (a day, served even when older) may predate a server upgrade: ask the server.
+    let fresh = client.fetch_server_versions(None).await?.as_supported_versions().features;
+    if fresh == cached {
+        return Ok(blocker);
+    }
+    // Everything else of the SDK reads the cache too.
+    if let Err(error) = client.reset_supported_versions().await {
+        tracing::warn!(%error, "stale server versions not removed");
+    }
+    blocker_with(client, &fresh).await
+}
+
+async fn blocker_with(client: &Client, features: &BTreeSet<FeatureFlag>) -> Result<Option<&'static str>, matrix_sdk::HttpError> {
     let has = |name| features.contains(&FeatureFlag::from(name));
-    if !has("org.matrix.msc4354") || !has("org.matrix.msc4140") {
-        return Ok(false);
+    if !has("org.matrix.msc4354") {
+        return Ok(Some("the server lacks sticky events (msc4354)"));
     }
-    match client.fetch_rtc_transports().await {
-        // `None`: the server has no transport discovery.
-        Ok(transports) => Ok(transports
-            .into_iter()
-            .flatten()
-            .any(|t| matches!(t, RtcTransport::LiveKit(_)))),
-        Err(error) => Err(error),
+    if !has("org.matrix.msc4140") {
+        return Ok(Some("the server lacks delayed events (msc4140)"));
     }
+    // `None`: the server has no transport discovery.
+    let transports = client.fetch_rtc_transports().await?;
+    let livekit = transports.into_iter().flatten().any(|t| matches!(t, RtcTransport::LiveKit(_)));
+    Ok((!livekit).then_some("the server offers no LiveKit transport"))
 }
 
 /// Somebody else of the room has joined its call.
