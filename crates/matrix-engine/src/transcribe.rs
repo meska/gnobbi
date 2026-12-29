@@ -781,8 +781,15 @@ mod tests {
 
     #[test]
     fn an_own_model_adds_its_pair_and_changes_the_identity_of_the_route() {
+        // The registry is one for the process: this runs in its own, so no other test sees it change.
+        const ALONE: &str = "transcribe::tests::an_own_model_adds_its_pair_and_changes_the_identity_of_the_route";
+        if std::env::var_os("GNOBBI_ALONE").is_none() {
+            let done = std::process::Command::new(std::env::current_exe().unwrap()).args([ALONE, "--exact"]).env("GNOBBI_ALONE", ALONE).output().unwrap();
+            let out = String::from_utf8_lossy(&done.stdout);
+            assert!(done.status.success() && out.contains("1 passed"), "{out}");
+            return;
+        }
         let own = |pairs: &[(&str, &str)]| set_own_models(pairs.iter().map(|(p, id)| (p.to_string(), id.to_string())).collect());
-        // Pairs no other test of this crate routes through.
         own(&[]);
         assert_eq!((translation_route("en", "nl"), served("nl")), (None, None));
         let before = own_models_revision();

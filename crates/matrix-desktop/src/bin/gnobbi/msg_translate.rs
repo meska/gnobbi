@@ -636,8 +636,8 @@ mod tests {
 
     #[test]
     fn loading_or_deleting_a_model_drops_what_the_previous_one_translated() {
-        use crate::speech_job::tests::{OWN_MODELS, own_dutch};
-        let _lock = OWN_MODELS.lock().unwrap_or_else(|e| e.into_inner());
+        use crate::speech_job::tests::{alone, own_dutch};
+        if !alone("msg_translate::tests::loading_or_deleting_a_model_drops_what_the_previous_one_translated") { return; }
         own_dutch(Some("first"));
         let mut run = Run::default();
         let prefs = matrix_desktop::Preferences::default();

@@ -159,10 +159,38 @@ fn delete_removes_only_that_pair_and_the_catalogued_pack_stays() {
 fn a_damaged_model_does_not_open_and_a_partial_copy_is_cleaned_up() {
     let rig = with_model();
     std::fs::write(open(&rig.dirs, "en-nl").unwrap().join("config.json"), b"changed").unwrap();
-    assert!(open(&rig.dirs, "en-nl").is_err());
+    assert!(open(&rig.dirs, "en-nl").is_err() && list(&rig.dirs).is_empty(), "removed: back to the catalogued one");
     let partial = folder(&rig.dirs).unwrap().join("custom-en-de.tmp");
     std::fs::create_dir(&partial).unwrap();
     assert!(!list(&rig.dirs).contains_key("en-de"));
     cleanup(&rig.dirs);
-    assert!(!partial.exists() && left(&rig).len() == 1);
+    assert!(!partial.exists() && left(&rig).is_empty());
+}
+
+/// The index of an archive is all read in memory before its entries can be counted.
+#[test]
+fn an_archive_with_a_huge_index_is_refused_before_it_is_read() {
+    let names: Vec<_> = (0..8000).map(|i| format!("{i:08}")).collect();
+    let entries: Vec<_> = names.iter().map(|n| (n.as_str(), Some(Vec::new()))).collect();
+    let rig = with_model();
+    let zip = pack(&rig, "x", &entries);
+    assert!(models::open_zip(&zip).is_err());
+    assert_eq!(import(&rig.dirs, "en", "nl", &zip, u64::MAX, |_| Ok(())), Err(Refused::Invalid));
+    assert!(models::open_zip(&pack(&rig, "x", &[])).is_ok());
+}
+
+/// The one that failed may already have been replaced: a model just loaded stays.
+#[test]
+fn a_damaged_model_is_removed_and_not_the_one_loaded_meanwhile() {
+    let rig = with_model();
+    let old = list(&rig.dirs)["en-nl"].clone();
+    let dir = folder(&rig.dirs).unwrap();
+    std::fs::rename(dir.join(&old), rig.tmp.path().join("aside")).unwrap();
+    load(&rig, &pack(&rig, "second", &[])).unwrap();
+    std::fs::rename(rig.tmp.path().join("aside"), dir.join(&old)).unwrap();
+    std::fs::write(dir.join(&old).join("config.json"), b"changed").unwrap();
+    let new = left(&rig).into_iter().find(|n| *n != old).unwrap();
+    assert!(open_named(&rig.dirs, &old).is_err());
+    assert_eq!(left(&rig), [new]);
+    open(&rig.dirs, "en-nl").unwrap();
 }

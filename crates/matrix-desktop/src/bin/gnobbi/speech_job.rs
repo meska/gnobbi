@@ -628,7 +628,7 @@ impl Back {
             let open = Arc::new(move |pair: &str| {
                 if transcribe::own_model(pair).is_some() {
                     // Damaged: removed, and the pair goes back to the catalogued model.
-                    return translation_models::open(&dirs, pair).map_err(|_| { let _ = translation_models::delete(&dirs, pair); translation_models::refresh(&dirs); SttError::ModelInvalid });
+                    return translation_models::open(&dirs, pair).map_err(|_| { translation_models::refresh(&dirs); SttError::ModelInvalid });
                 }
                 let model = pair_model(pair).ok_or(SttError::Unsupported)?;
                 // A damaged model is removed, so that «Retry» asks to download it again.
@@ -703,7 +703,7 @@ impl Back {
     pub fn poll(&mut self) -> Vec<Update> {
         let mut out: Vec<Update> = self.pending.drain(..).map(Update::Event).collect();
         if let Some(Ok(installed)) = self.check.as_ref().map(|r| r.try_recv()) { self.check = None; out.push(Update::Checked(installed)); }
-        if let Some(Ok(outcome)) = self.import.as_ref().map(|r| r.try_recv()) { self.import = None; out.push(Update::Imported(outcome)); }
+        if let Some(outcome) = imported(&mut self.import) { out.push(Update::Imported(outcome)); }
         if let Some((_, receiver)) = &self.worker { out.extend(receiver.try_iter().map(Update::Event)); }
         if let Some((_, percent, rx)) = &self.download {
             match rx.try_recv() {
@@ -749,6 +749,17 @@ fn import_on_thread<T: Send + 'static>(ctx: Option<eframe::egui::Context>, sourc
         if let Some(ctx) = ctx { ctx.request_repaint(); }
     });
     rx
+}
+
+/// The answer of a running import, once. A thread that died leaves no model: nothing stays «in progress».
+fn imported<T>(import: &mut Option<mpsc::Receiver<Result<T, speech_models::Refused>>>) -> Option<Result<T, speech_models::Refused>> {
+    let answer = match import.as_ref()?.try_recv() {
+        Ok(answer) => answer,
+        Err(mpsc::TryRecvError::Empty) => return None,
+        Err(mpsc::TryRecvError::Disconnected) => Err(speech_models::Refused::Invalid),
+    };
+    *import = None;
+    Some(answer)
 }
 
 fn refused(e: speech_models::Refused) -> Error {
@@ -811,14 +822,21 @@ pub struct Translation {
     picking: Option<(&'static str, &'static str)>,
     import: Option<mpsc::Receiver<Result<(), speech_models::Refused>>>,
     error: Option<Error>,
+    /// `own()` as last read, and the registry's revision then.
+    own: Option<(u64, Vec<(String, u64)>)>,
 }
 
 impl Translation {
-    pub fn new(dirs: AppDirs) -> Self { Self { dirs, downloads: Vec::new(), picking: None, import: None, error: None } }
+    pub fn new(dirs: AppDirs) -> Self { Self { dirs, downloads: Vec::new(), picking: None, import: None, error: None, own: None } }
 
     /// The own models on this device: pair and bytes.
-    pub fn own(&self) -> Vec<(String, u64)> {
-        translation_models::list(&self.dirs).into_keys().map(|pair| { let size = translation_models::size(&self.dirs, &pair); (pair, size) }).collect()
+    pub fn own(&mut self) -> Vec<(String, u64)> {
+        let revision = transcribe::own_models_revision();
+        if self.own.as_ref().is_none_or(|(at, _)| *at != revision) {
+            let own = translation_models::list(&self.dirs).into_keys().map(|pair| { let size = translation_models::size(&self.dirs, &pair); (pair, size) }).collect();
+            self.own = Some((revision, own));
+        }
+        self.own.as_ref().map(|(_, own)| own.clone()).unwrap_or_default()
     }
 
     pub fn importing(&self) -> bool { self.import.is_some() }
@@ -847,8 +865,7 @@ impl Translation {
             self.picking = None;
             self.load(from, to, path, ctx);
         }
-        if let Some(Ok(outcome)) = self.import.as_ref().map(|r| r.try_recv()) {
-            self.import = None;
+        if let Some(outcome) = imported(&mut self.import) {
             self.error = outcome.err().map(refused);
         }
     }
@@ -1089,15 +1106,22 @@ pub(crate) mod tests {
         assert_eq!(shown(&mut row), [absent("it"), ("fr", Model::Installed, vec!["fr-en", "en-fr"]), absent("de"), absent("es")]);
     }
 
-    /// The own-model registry is one for the process: the tests that write it take turns, and use only Dutch.
-    pub(crate) static OWN_MODELS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    /// The own-model registry is one for the process: a test that writes it runs in a process of its own,
+    /// so no other test ever sees it change. `true` there, with `test` as its full name.
+    pub(crate) fn alone(test: &str) -> bool {
+        if std::env::var_os("GNOBBI_ALONE").is_some_and(|v| v == test) { return true; }
+        let done = std::process::Command::new(std::env::current_exe().unwrap()).args([test, "--exact"]).env("GNOBBI_ALONE", test).output().unwrap();
+        let out = String::from_utf8_lossy(&done.stdout);
+        assert!(done.status.success() && out.contains("1 passed"), "{out}");
+        false
+    }
     pub(crate) fn own_dutch(id: Option<&str>) {
         transcribe::set_own_models(id.map(|id| ("nl-en".to_owned(), id.to_owned())).into_iter().collect());
     }
 
     #[test]
     fn a_cached_translation_belongs_to_the_model_that_made_it() {
-        let _lock = OWN_MODELS.lock().unwrap_or_else(|e| e.into_inner());
+        if !alone("speech_job::tests::a_cached_translation_belongs_to_the_model_that_made_it") { return; }
         own_dutch(Some("first"));
         let (mut run, mut view, mut cache) = rig(true);
         let note = id("$a");
@@ -1573,5 +1597,35 @@ pub(crate) mod tests {
         assert!(matches!(download_error("Hash"), Some(Error::Invalid)) && matches!(download_error("wrong content length"), Some(Error::Invalid)));
         assert!(matches!(download_error("Io(Os { kind: StorageFull })"), Some(Error::Storage)));
         assert!(matches!(download_error("error sending request"), Some(Error::Network)));
+    }
+
+    fn dead<T>() -> mpsc::Receiver<T> { mpsc::channel().1 }
+
+    #[test]
+    fn an_import_whose_thread_died_is_an_error_not_in_progress_for_ever() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dirs = AppDirs { config: tmp.path().join("c"), data: tmp.path().join("d"), cache: tmp.path().join("k") };
+        let mut row = Translation::new(dirs.clone());
+        row.import = Some(dead());
+        row.poll(&eframe::egui::Context::default());
+        assert!(!row.importing() && matches!(row.error(), Some(Error::InvalidModel)));
+        let mut back = Back::new(dirs);
+        back.import = Some(dead());
+        assert!(matches!(back.poll().as_slice(), [Update::Imported(Err(speech_models::Refused::Invalid))]));
+        assert!(back.import.is_none());
+    }
+
+    #[test]
+    fn the_own_models_are_read_from_disk_only_after_a_change() {
+        if !alone("speech_job::tests::the_own_models_are_read_from_disk_only_after_a_change") { return; }
+        let tmp = tempfile::tempdir().unwrap();
+        let dirs = AppDirs { config: tmp.path().join("c"), data: tmp.path().join("d"), cache: tmp.path().join("k") };
+        let mut row = Translation::new(dirs.clone());
+        assert!(row.own().is_empty());
+        let models = dirs.models().unwrap().with_file_name("translation");
+        std::fs::create_dir_all(models.join(format!("custom-en-nl-{}", "a".repeat(64)))).unwrap();
+        assert!(row.own().is_empty(), "not looked at again each frame");
+        translation_models::refresh(&dirs);
+        assert_eq!(row.own(), [("en-nl".to_owned(), 0)]);
     }
 }

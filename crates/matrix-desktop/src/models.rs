@@ -145,10 +145,36 @@ pub fn delete(dirs: &crate::AppDirs, model: &Model) -> std::io::Result<()> {
 /// The files that are not the model itself are small: a larger one is not a model.
 const SIDE_LIMIT: u64 = 32 << 20;
 
+/// `ZipArchive::new` holds the whole index in memory before anyone can count its entries, so it gets
+/// this many bytes of reading: far more than seven entries take.
+const INDEX_BUDGET: u64 = 256 << 10;
+
+pub(crate) struct Budget { file: std::fs::File, left: std::rc::Rc<std::cell::Cell<u64>> }
+
+impl Read for Budget {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.file.read(buf)?;
+        self.left.set(self.left.get().checked_sub(n as u64).ok_or(std::io::ErrorKind::InvalidData)?);
+        Ok(n)
+    }
+}
+
+impl Seek for Budget {
+    fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> { self.file.seek(to) }
+}
+
+pub(crate) fn open_zip(path: &Path) -> Result<zip::ZipArchive<Budget>, Refused> {
+    let left = std::rc::Rc::new(std::cell::Cell::new(INDEX_BUDGET));
+    let zip = zip::ZipArchive::new(Budget { file: std::fs::File::open(path)?, left: left.clone() }).map_err(|_| Refused::Invalid)?;
+    // The index is in: the entries are bounded by `unpack`.
+    left.set(u64::MAX);
+    Ok(zip)
+}
+
 /// Only the catalogued names are read from the archive, so no entry can write outside `into`, and only plain files.
 /// `limit` counts the bytes actually written, whatever the archive declares.
 pub(crate) fn unpack(archive: &Path, into: &Path, limit: u64) -> Result<(), Refused> {
-    let mut zip = zip::ZipArchive::new(std::fs::File::open(archive)?).map_err(|_| Refused::Invalid)?;
+    let mut zip = open_zip(archive)?;
     crate::create_private_dir(into)?;
     let mut left = limit;
     for name in PACK_FILES {

@@ -50,9 +50,16 @@ pub fn probe(dir: &Path) -> Result<(), Refused> {
 
 /// The model of `pair`, checked before use. Reads it all: never on the UI thread.
 pub fn open(dirs: &AppDirs, pair: &str) -> Result<PathBuf, String> {
-    let name = list(dirs).remove(pair).ok_or("invalid model")?;
-    let dir = folder(dirs).map_err(|e| e.to_string())?.join(&name);
-    if parse(&name).map(|(_, hash)| hash) != models::tree_sha256(&dir).ok().as_deref() { return Err("invalid model".into()); }
+    open_named(dirs, &list(dirs).remove(pair).ok_or("invalid model")?)
+}
+
+/// A damaged folder is removed, it alone: an import of the pair may have just finished.
+fn open_named(dirs: &AppDirs, name: &str) -> Result<PathBuf, String> {
+    let dir = folder(dirs).map_err(|e| e.to_string())?.join(name);
+    if parse(name).map(|(_, hash)| hash) != models::tree_sha256(&dir).ok().as_deref() {
+        let _ = std::fs::remove_dir_all(&dir);
+        return Err("invalid model".into());
+    }
     Ok(dir)
 }
 
@@ -87,7 +94,7 @@ pub fn import(dirs: &AppDirs, from: &str, to: &str, source: &Path, limit: u64, p
         if !meta.is_file() { return Err(Refused::Invalid); }
         if meta.len() > limit { return Err(Refused::TooLarge); }
         // Exactly the seven files: nothing else comes along.
-        let entries = zip::ZipArchive::new(std::fs::File::open(source)?).map_err(|_| Refused::Invalid)?.len();
+        let entries = models::open_zip(source)?.len();
         if entries != models::PACK_FILES.len() { return Err(Refused::Invalid); }
         models::unpack(source, &tmp, limit)?;
         probe(&tmp)?;

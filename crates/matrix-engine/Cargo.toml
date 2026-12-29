@@ -127,6 +127,8 @@ name = "call_live"
 required-features = ["sdk"]
 
 [dev-dependencies]
+# The packs of src/translate_check_tests.rs.
+tempfile = "3"
 # src/video_webm.rs is tested on every platform.
 mp4-atom = "=0.18.0"
 # The version matrix-sdk-ui uses: src/stable_waker.rs is tested on the real cell.

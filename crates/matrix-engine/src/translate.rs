@@ -20,6 +20,9 @@ const LOADED: usize = 2;
 #[allow(non_upper_case_globals)]
 static cpuinfo_isa: [u8; 64] = [0; 64];
 
+#[path = "translate_check.rs"]
+mod check;
+
 /// Folder of the verified model of a pair («it-en»).
 pub type OpenPair = dyn Fn(&str) -> Result<PathBuf, SttError> + Send + Sync;
 
@@ -52,6 +55,7 @@ type Engines = HashMap<String, Engine>;
 
 fn load(dir: PathBuf) -> Result<Engine, SttError> {
     use ct2rs::{Config, Translator, tokenizers::sentencepiece::Tokenizer};
+    check::pack(&dir).ok_or(SttError::ModelInvalid)?;
     let tokenizer = Tokenizer::new(&dir).map_err(|_| SttError::ModelInvalid)?;
     Translator::with_tokenizer(&dir, tokenizer, &Config::default()).map_err(|_| SttError::ModelInvalid)
 }
