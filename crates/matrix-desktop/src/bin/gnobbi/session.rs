@@ -271,7 +271,7 @@ struct Ringing {
 /// A direct chat of two: its call rings, is answered and ends as a whole.
 #[cfg(feature = "calls")]
 pub fn direct_call(info: &matrix_engine::RoomInfo) -> bool {
-    info.dm_user_id.is_some() && info.joined_members == 2
+    matrix_engine::call::ringing::two_of_us(info.dm_user_id.is_some(), info.joined_members)
 }
 
 /// Any other room with somebody to call: people come and go from its call.
@@ -1104,7 +1104,18 @@ impl Session {
         Ok(())
     }
 
-    /// Drains what the backend sent since the last frame. True when something changed.
+    /// Whether an alert of `scope` is kept back: the chat is being read, or it is of a call the settings do not let ring.
+    fn holds_alert(&self, scope: &matrix_domain::RoomScope, message: Option<&matrix_domain::notifications::MessagePreview>) -> bool {
+        #[cfg(feature = "calls")]
+        if message.is_some_and(|m| self.calls.model.silences(&m.content)) {
+            return true;
+        }
+        #[cfg(not(feature = "calls"))]
+        let _ = message;
+        matrix_desktop::notifications::reading(self.reading.0, self.sidebar.selected().map(|r| &r.scope), scope)
+            || self.windows.iter().any(|(s, w)| s == scope && w.reading.0)
+    }
+
     /// The OS notification of something in `scope`, if the account's settings let it through.
     fn raise_alert(&mut self, scope: &matrix_domain::RoomScope, message: Option<matrix_domain::notifications::MessagePreview>) {
         if let (Some(alert), Some(handle), Some(_)) = (self.notifications.alert(scope, message), &self.notify, self.account) {
@@ -1218,6 +1229,7 @@ impl Session {
         changed
     }
 
+    /// Drains what the backend sent since the last frame. True when something changed.
     pub fn poll(&mut self, ctx: &egui::Context, notifications: bool, preview: bool) -> bool {
         let mut changed = false;
         #[cfg(feature = "calls")]
@@ -1316,11 +1328,7 @@ impl Session {
                 RoomListEvent::Alert(scope, message) => {
                     self.notifications.set_enabled(notifications);
                     self.notifications.set_message_preview(preview);
-                    let reading = matrix_desktop::notifications::reading(self.reading.0, self.sidebar.selected().map(|r| &r.scope), &scope)
-                        || self.windows.iter().any(|(s, w)| *s == scope && w.reading.0);
-                    #[cfg(feature = "calls")]
-                    let reading = reading || message.as_ref().is_some_and(|m| self.calls.model.silences(&m.content));
-                    if !reading {
+                    if !self.holds_alert(&scope, message.as_ref()) {
                         self.raise_alert(&scope, message);
                     }
                 }
@@ -7079,6 +7087,27 @@ mod leave_tests {
         read(&mut s, Ok(Vec::new()));
         read(&mut s, Err(matrix_engine::operations::OperationError::Transport));
         assert_eq!(s.stickers.packs, Some(Ok(Vec::new())));
+    }
+
+    #[cfg(feature = "calls")]
+    #[test]
+    fn only_a_direct_chat_of_two_has_the_call_of_two() {
+        let info = |dm: bool, joined_members| RoomInfo { dm_user_id: dm.then(|| "@a:t.invalid".into()), joined_members, ..Default::default() };
+        for (dm, joined, direct, group) in [(true, 2, true, false), (false, 2, false, true), (true, 3, false, true), (false, 5, false, true), (true, 1, false, false)] {
+            assert_eq!((direct_call(&info(dm, joined)), group_call(&info(dm, joined))), (direct, group), "{dm} {joined}");
+        }
+    }
+
+    #[cfg(feature = "calls")]
+    #[test]
+    fn the_alert_of_a_call_that_may_not_ring_is_held() {
+        use matrix_domain::notifications::{MessagePreview, PreviewContent};
+        let mut s = session();
+        let call = MessagePreview { content: PreviewContent::Call { contact: false }, sender: None, direct: true, sender_avatar: None, event_id: None };
+        assert!(!s.holds_alert(&bots(), Some(&call)));
+        s.calls.model.filter.contacts_only = true;
+        assert!(s.holds_alert(&bots(), Some(&call)));
+        assert!(!s.holds_alert(&bots(), None));
     }
 
     /// A real session (its worker idles on the sign-in) with two rooms, «Bots» and «Other».

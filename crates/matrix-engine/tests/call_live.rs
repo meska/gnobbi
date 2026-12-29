@@ -167,6 +167,12 @@ async fn group_live() {
         .expect("bob rings")
         .unwrap();
     assert_eq!(incoming.event_id, ring);
+    // Past the grace of a membership: it rings on, the caller being in the call.
+    let over = matrix_engine::call::ringing::over(&incoming);
+    assert!(tokio::time::timeout(Duration::from_secs(8), over).await.is_err(), "over too soon");
+    // One ring per call in a group.
+    matrix_engine::call::ringing::ring(&second).await.expect("ring sent");
+    assert!(tokio::time::timeout(Duration::from_secs(5), rings.recv()).await.is_err(), "rang twice");
     let (other, _) = enter(second.clone()).await;
     let (third, _) = enter(bob.clone()).await;
     count(3).await;

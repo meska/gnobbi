@@ -309,8 +309,8 @@ async fn serve(
                         keep
                     });
                     for id in rooms {
-                        if !watches.contains_key(&id) && let Some(room) = room_of(&id) {
-                            watches.insert(id, tasks.spawn(watch_room(room, updates.clone())));
+                        if !watches.contains_key(&id) {
+                            watches.insert(id.clone(), tasks.spawn(watch_room(client.clone(), id, updates.clone())));
                         }
                     }
                 }
@@ -474,7 +474,17 @@ mod android {
 }
 
 /// Tells who is in the call of `room` until aborted.
-async fn watch_room(room: Room, updates: Outbox) {
+async fn watch_room(client: Client, room: String, updates: Outbox) {
+    let Ok(id) = RoomId::parse(&room) else {
+        return;
+    };
+    // The window may ask before the sync has brought the room.
+    let room = loop {
+        if let Some(room) = client.get_room(&id) {
+            break room;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    };
     let mut people = matrix_engine::call::watch_participants(room.clone());
     let mut told = None;
     loop {

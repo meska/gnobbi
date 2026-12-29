@@ -1,18 +1,23 @@
 //! Ringing of a call: can the server call at all, the MSC4075 notification both ways and the
 //! MSC4310 decline.
 
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use matrix_sdk::notification_settings::RoomNotificationMode;
 use matrix_sdk::ruma::api::FeatureFlag;
 use matrix_sdk::ruma::api::client::rtc::RtcTransport;
 use matrix_sdk::ruma::events::rtc::notification::NotificationType;
 use matrix_sdk::ruma::events::{AnySyncMessageLikeEvent, SyncMessageLikeEvent};
-use matrix_sdk::ruma::{EventId, MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedUserId, UserId};
+use matrix_sdk::ruma::{
+    EventId, MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedRoomId, OwnedUserId,
+};
 use matrix_sdk::{Client, Room, RoomMemberships};
 use tokio::sync::mpsc;
 use tokio::time::{Instant, sleep};
 
-use super::wire;
+use super::{encrypted, may_join, memberships};
 
 /// The unstable name, the one Element Call sends and reads.
 const RING_TYPE: &str = "org.matrix.msc4075.rtc.notification";
@@ -45,21 +50,6 @@ pub async fn can_call(client: &Client) -> Result<bool, matrix_sdk::HttpError> {
     }
 }
 
-/// Somebody else of the room has joined its call.
-fn joined(room: &Room, who: impl Fn(&UserId, Option<&str>) -> bool) -> bool {
-    room.sticky_events().live().iter().any(|event| {
-        event.key.event_type.to_string() == wire::MEMBER_TYPE
-            && who(
-                &event.key.sender,
-                event
-                    .encryption_info()
-                    .and_then(|i| i.sender_device.as_deref())
-                    .map(|d| d.as_str()),
-            )
-            && matches!(event.raw().get_field::<serde_json::Value>("content"), Ok(Some(c)) if wire::is_join(&c))
-    })
-}
-
 /// The MSC4075 notification: a ring naming the others in a small room, else a silent one.
 fn ring_content(members: u64, others: &[OwnedUserId]) -> serde_json::Value {
     let ring = members <= RING_MAX_MEMBERS;
@@ -79,7 +69,8 @@ fn ring_content(members: u64, others: &[OwnedUserId]) -> serde_json::Value {
 /// Ring the others of the room, unless one of them is already in the call. `None`: nothing rings.
 pub async fn ring(room: &Room) -> Option<OwnedEventId> {
     let own = room.own_user_id();
-    if joined(room, |sender, _| sender != own) {
+    let running = memberships(room, encrypted(room).await).await;
+    if running.values().any(|m| m.user_id != own.as_str()) {
         return None;
     }
     let members = room.joined_members_count();
@@ -129,9 +120,17 @@ pub async fn decline(room: &Room, ring: &EventId) -> bool {
     sent.is_ok()
 }
 
-/// More than the two of us: one person's answer or absence does not speak for the others.
+/// A direct chat of two: its call rings, is answered and ends as a whole. The one rule, window included.
+pub fn two_of_us(direct: bool, joined: u64) -> bool {
+    direct && joined == 2
+}
+
+/// Any other room: one person's answer or absence does not speak for the others.
 pub fn group(room: &Room) -> bool {
-    room.active_members_count() > 2
+    !two_of_us(
+        !room.direct_targets().is_empty(),
+        room.joined_members_count(),
+    )
 }
 
 /// Resolves when the other one of a two-person call declines our `ring`; never if nobody does,
@@ -187,8 +186,18 @@ async fn incoming(event: AnySyncMessageLikeEvent, room: Room) -> Option<Incoming
         u64::from(until).saturating_sub(u64::from(MilliSecondsSinceUnixEpoch::now().0)),
     )
     .min(RING);
-    // Whatever the sender asked, a large room does not ring.
-    if left.is_zero() || room.joined_members_count() > RING_MAX_MEMBERS {
+    // Whatever the sender asked, a large room does not ring; one of unknown size counts as large.
+    let members = room.joined_members_count();
+    if left.is_zero() || members == 0 || members > RING_MAX_MEMBERS {
+        return None;
+    }
+    // A muted room does not ring: its call is still shown, to be joined.
+    if room.user_defined_notification_mode().await == Some(RoomNotificationMode::Mute) {
+        return None;
+    }
+    // Who may not take part may not make us ring.
+    let levels = room.power_levels_or_default().await;
+    if !may_join(&levels, &event.sender, encrypted(&room).await) {
         return None;
     }
     Some(Incoming {
@@ -200,13 +209,44 @@ async fn incoming(event: AnySyncMessageLikeEvent, room: Room) -> Option<Incoming
     })
 }
 
-/// Every ring for this account while the receiver lives. Needs a running sync.
+/// The groups whose running call has rung here already.
+type Rung = Arc<Mutex<HashSet<OwnedRoomId>>>;
+
+/// Lets `room` ring again once its call is empty (or never came).
+async fn forget_when_over(room: Room, rung: Rung, rings: mpsc::Sender<Incoming>) {
+    let encrypted = encrypted(&room).await;
+    let start = Instant::now();
+    let mut seen = false;
+    while !rings.is_closed() {
+        let running = !memberships(&room, encrypted).await.is_empty();
+        seen |= running;
+        if !running && (seen || start.elapsed() >= MEMBERSHIP_GRACE) {
+            break;
+        }
+        sleep(POLL).await;
+    }
+    if let Ok(mut rung) = rung.lock() {
+        rung.remove(room.room_id());
+    }
+}
+
+/// Every ring for this account while the receiver lives. A group rings once per call: after a
+/// refusal or the end of the ring, not again until the call is empty. Needs a running sync.
 pub fn watch(client: &Client) -> mpsc::Receiver<Incoming> {
     let (rings, out) = mpsc::channel(8);
+    let rung = Rung::default();
     let handle = client.add_event_handler(move |event: AnySyncMessageLikeEvent, room: Room| {
         let rings = rings.clone();
+        let rung = rung.clone();
         async move {
             if let Some(ring) = incoming(event, room).await {
+                if group(&ring.room) {
+                    let room_id = ring.room.room_id().to_owned();
+                    if !rung.lock().is_ok_and(|mut r| r.insert(room_id)) {
+                        return;
+                    }
+                    tokio::spawn(forget_when_over(ring.room.clone(), rung, rings.clone()));
+                }
                 let _ = rings.try_send(ring);
             }
         }
@@ -216,8 +256,9 @@ pub fn watch(client: &Client) -> mpsc::Receiver<Incoming> {
     out
 }
 
-/// Resolves when `ring` stops ringing on this device: out of time, the caller gone (in a group:
-/// nobody left in the call), or answered or declined on another device of ours.
+/// Resolves when `ring` stops ringing on this device: out of time, the caller not in the call or
+/// gone from it (in a group: once they were in it, nobody left), or answered or declined on another
+/// device of ours.
 pub async fn over(ring: &Incoming) {
     let room = &ring.room;
     let own = room.own_user_id().to_owned();
@@ -226,21 +267,24 @@ pub async fn over(ring: &Incoming) {
     let start = Instant::now();
     let mut seen = false;
     let group = group(room);
+    let encrypted = encrypted(room).await;
     while start.elapsed() < ring.left {
-        let caller = joined(room, |sender, _| {
-            if group {
-                sender != own
-            } else {
-                sender == ring.caller
-            }
-        });
+        let members = memberships(room, encrypted).await;
+        let caller = members.values().any(|m| m.user_id == ring.caller.as_str());
+        // Who rings must be in the call themselves; a group's call then goes on without them.
+        let running = if group {
+            members.values().any(|m| m.user_id != own.as_str())
+        } else {
+            caller
+        };
         seen |= caller;
-        if !caller && (seen || start.elapsed() >= MEMBERSHIP_GRACE) {
+        if (seen && !running) || (!seen && start.elapsed() >= MEMBERSHIP_GRACE) {
             return;
         }
-        // shortcut: in a clear room the answering device is unknown and any membership of ours counts.
-        if joined(room, |sender, from| {
-            sender == own && from != device.as_deref().map(|d| d.as_str())
+        // shortcut: in a clear room the answering device is only claimed.
+        if members.values().any(|m| {
+            m.user_id == own.as_str()
+                && Some(m.device_id.as_str()) != device.as_deref().map(|d| d.as_str())
         }) {
             return;
         }

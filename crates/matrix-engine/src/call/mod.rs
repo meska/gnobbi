@@ -161,9 +161,11 @@ async fn in_room(room: &Room, user_id: &UserId) -> bool {
     matches!(room.get_member(user_id).await, Ok(Some(m)) if *m.membership() == MembershipState::Join)
 }
 
-/// The joined members: live sticky events of senders who are still in the room.
+/// The joined members: live sticky events of senders who are still in the room and may take part.
+/// In an encrypted room the server cannot enforce the latter: the power levels are ours to apply.
 async fn memberships(room: &Room, encrypted: bool) -> HashMap<(String, String), Member> {
     let mut members = HashMap::new();
+    let levels = room.power_levels_or_default().await;
     for event in room.sticky_events().live() {
         if event.key.event_type.to_string() != wire::MEMBER_TYPE {
             continue;
@@ -179,7 +181,7 @@ async fn memberships(room: &Room, encrypted: bool) -> HashMap<(String, String), 
         let Some(member) = wire::parse_member(sender.as_str(), content, device, encrypted) else {
             continue;
         };
-        if in_room(room, sender).await {
+        if may_join(&levels, sender, encrypted) && in_room(room, sender).await {
             members.insert((member.user_id.clone(), member.member_id.clone()), member);
         }
     }

@@ -266,7 +266,11 @@ async fn direct_chats(client: &Client) -> Option<DirectEventContent> {
 
 /// A contact: somebody we have a direct chat with (`m.direct`).
 pub async fn is_contact(client: &Client, user: &str) -> bool {
-    direct_chats(client).await.is_some_and(|d| d.iter().any(|(id, rooms)| id.as_str() == user && !rooms.is_empty()))
+    listed(direct_chats(client).await.as_ref(), user)
+}
+
+fn listed(direct: Option<&DirectEventContent>, user: &str) -> bool {
+    direct.is_some_and(|d| d.iter().any(|(id, rooms)| id.as_str() == user && !rooms.is_empty()))
 }
 
 /// Body for display: trimmed, and every run of line breaks (blank lines, spaces between them) collapsed into one `\n`.
@@ -829,12 +833,22 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_contact_is_somebody_listed_with_a_direct_chat() {
+        let direct: DirectEventContent = serde_json::from_value(json!({"@a:h": ["!r:h"], "@b:h": []})).unwrap();
+        assert!(listed(Some(&direct), "@a:h"));
+        assert!(!listed(Some(&direct), "@b:h"), "no chat left");
+        assert!(!listed(Some(&direct), "@c:h"), "absent");
+        assert!(!listed(None, "@a:h"), "no m.direct");
+    }
+
     /// A ring rings in any room small enough, direct or not; over `RING_MAX_MEMBERS` it is an ordinary event.
     #[tokio::test]
     async fn a_group_ring_rings_only_in_small_rooms() {
         use matrix_sdk_store_encryption::StoreCipher;
         use std::io::{Read, Write};
-        for (members, rings) in [(RING_MAX_MEMBERS, true), (RING_MAX_MEMBERS + 1, false)] {
+        // `None`: the server does not say how many, so nothing rings.
+        for (members, rings) in [(Some(RING_MAX_MEMBERS), true), (Some(RING_MAX_MEMBERS + 1), false), (None, false)] {
             let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             let hs = format!("http://{}", listener.local_addr().unwrap());
             let now = u64::from(MilliSecondsSinceUnixEpoch::now().0);
@@ -848,7 +862,7 @@ mod tests {
                     } else if path.contains("/event/") {
                         ("200 OK", json!({"type": "m.rtc.notification", "event_id": "$e", "room_id": "!r:h", "sender": "@ann:h", "origin_server_ts": now,
                             "content": {"sender_ts": now, "lifetime": 30_000, "notification_type": "ring", "m.mentions": {"user_ids": ["@me:h"]}}}))
-                    } else if path.contains("/joined_members") {
+                    } else if let (true, Some(members)) = (path.contains("/joined_members"), members) {
                         let joined: serde_json::Map<_, _> = (0..members).map(|n| (format!("@u{n}:h"), json!({}))).collect();
                         ("200 OK", json!({ "joined": joined }))
                     } else {
@@ -858,7 +872,7 @@ mod tests {
                     let _ = write!(s, "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
                 }
             });
-            let dir = std::env::temp_dir().join(format!("nse-group-ring-{}-{members}", std::process::id()));
+            let dir = std::env::temp_dir().join(format!("nse-group-ring-{}-{members:?}", std::process::id()));
             std::fs::create_dir_all(&dir).unwrap();
             let cipher = StoreCipher::new().unwrap();
             let session = json!({"user_id": "@me:h", "device_id": "DEV", "access_token": "tok"});
@@ -868,7 +882,7 @@ mod tests {
             let outcome = fetch(&dir, "pw", "!r:h", "$e", false).await;
             std::fs::remove_dir_all(&dir).unwrap();
             let outcome = outcome.unwrap().0;
-            assert_eq!(matches!(outcome, Outcome::Ring { left_ms: 1.., .. }), rings, "{members} members: {outcome:?}");
+            assert_eq!(matches!(outcome, Outcome::Ring { left_ms: 1.., .. }), rings, "{members:?} members: {outcome:?}");
         }
     }
 

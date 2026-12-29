@@ -4700,6 +4700,92 @@ mod tests {
         assert!(app.session.as_ref().unwrap().poll_votes.is_none(), "page closed");
     }
 
+    /// A session with one open group, its call service idle.
+    #[cfg(feature = "calls")]
+    fn group_session(name: &str) -> (Session, std::path::PathBuf) {
+        use matrix_domain::{AccountId, RoomId, RoomScope};
+        use matrix_engine::{RoomInfo, RoomListDiff, RoomSummary};
+        let dir = std::env::temp_dir().join(format!("gnobbi-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let dirs = matrix_desktop::AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") };
+        let mut session = Session::start(&dirs, dir.join("root"), None).expect("session");
+        session.sidebar = matrix_desktop::Sidebar::connected(AccountId::new(1));
+        let scope = RoomScope { account_id: AccountId::new(1), room_id: RoomId::new("!g:t.invalid") };
+        session.sidebar.apply_diff(RoomListDiff::Upsert(Box::new(RoomSummary { scope: scope.clone(), name: "Family".into(), unread: 0, info: RoomInfo { joined_members: 3, preview: Some("x".into()), ..Default::default() } })));
+        session.rest_in(&scope, 1);
+        session.calls.model.capable = true;
+        (session, dir)
+    }
+
+    /// «Receive calls» and «Calls from» reach the account on screen and the ones that are not.
+    #[cfg(feature = "calls")]
+    #[test]
+    fn the_call_settings_reach_every_account() {
+        use eframe::App as _;
+        let _only = crate::suspend::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (session, dir) = group_session("call-filter");
+        let (parked, other) = group_session("call-filter-parked");
+        let mut app = App::new(None, dir.join("root"), None, None, false);
+        app.session = Some(session);
+        app.parked.push(Parked { root: dir.join("other"), session: parked, recorded: true });
+        (app.prefs.receive_calls, app.prefs.calls_contacts_only) = (false, true);
+        let ctx = crate::icons::test_context();
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| { app.logic(ui.ctx(), &mut frame); app.ui(ui, &mut frame); });
+        out.textures_delta.clear();
+        let want = matrix_desktop::call_state::CallFilter { receive: false, contacts_only: true };
+        assert_eq!(app.session.as_ref().unwrap().calls.model.filter, want);
+        assert_eq!(app.parked[0].session.calls.model.filter, want);
+        drop(app);
+        for dir in [dir, other] {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    /// The open group is watched for its call, and «Join» enters it.
+    #[cfg(feature = "calls")]
+    #[test]
+    fn join_in_the_open_group_starts_the_call() {
+        use eframe::App as _;
+        use matrix_desktop::call_state::{Participant, Update};
+        fn find(shape: &egui::epaint::Shape, text: &str) -> Option<egui::Pos2> {
+            match shape {
+                egui::epaint::Shape::Text(t) => (t.galley.text() == text).then(|| t.pos + t.galley.size() / 2.),
+                egui::epaint::Shape::Vec(v) => v.iter().find_map(|s| find(s, text)),
+                _ => None,
+            }
+        }
+        let _only = crate::suspend::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (session, dir) = group_session("call-join");
+        let mut app = App::new(None, dir.join("root"), None, None, false);
+        app.session = Some(session);
+        let ctx = crate::icons::test_context();
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut pass = |app: &mut App, events| {
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280., 800.));
+            let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| { app.logic(ui.ctx(), &mut frame); app.ui(ui, &mut frame); });
+            out.textures_delta.clear();
+            out.shapes.iter().find_map(|c| find(&c.shape, i18n::t("Join call")))
+        };
+        for _ in 0..3 {
+            pass(&mut app, vec![]);
+        }
+        let them = Participant { user_id: "@a:t.invalid".into(), name: "Anna".into(), avatar: None, identity: "a".into(), own: false };
+        // Dropped unless the room was asked for.
+        let s = app.session.as_mut().unwrap();
+        s.calls.model.update(Update::Room { room: "!g:t.invalid".into(), allowed: true, people: vec![them] }, std::time::Instant::now());
+        pass(&mut app, vec![]);
+        let at = pass(&mut app, vec![]).expect("the «Join» bar");
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        for events in [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)], vec![]] {
+            pass(&mut app, events);
+        }
+        assert!(app.session.as_ref().unwrap().calls.model.call.as_ref().is_some_and(|c| c.room == "!g:t.invalid"));
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// The app at rest, as a user sees it (room list with two rooms, one open with its messages loaded, no input, nothing animated), must not keep
     /// redrawing: the repaint the app asks for is followed on a virtual clock, like the window loop does, and counted per second.
     #[test]
