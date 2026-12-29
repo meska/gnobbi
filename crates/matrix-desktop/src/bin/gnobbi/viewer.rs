@@ -593,7 +593,9 @@ impl Viewer {
                         ui.put(egui::Rect::from_center_size(media.center(), egui::Vec2::splat(24.)), egui::Spinner::new());
                     }
                 }
-                if self.opening || self.playing.as_ref().is_some_and(|(_, v)| v.state == PlayerState::Loading) {
+                // A picture behind its thumbnail with the controls away and no size to draw a line from: only the spinner can say it is coming.
+                let sizeless = self.bare && tex.is_some() && self.waits_original() && transfer.is_some_and(|(got, total)| crate::media_cards::fraction(got, total).is_none());
+                if self.opening || sizeless || self.playing.as_ref().is_some_and(|(_, v)| v.state == PlayerState::Loading) {
                     ui.put(egui::Rect::from_center_size(media.center(), egui::Vec2::splat(24.)), egui::Spinner::new());
                 }
                 // Tablet and desktop: a tap or click on the bare picture brings them back and does nothing else.

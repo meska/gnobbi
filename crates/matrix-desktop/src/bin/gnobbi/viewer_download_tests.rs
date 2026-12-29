@@ -4,12 +4,12 @@ use super::*;
 use eframe::egui::{pos2, vec2, Rect};
 
 #[derive(Clone, Copy)]
-struct Case { touch: bool, video: bool, bare: bool, opening: bool, failed: bool, transfer: Option<(u64, Option<u64>)>, thumbnail: bool, zoom: f32 }
+struct Case { touch: bool, video: bool, bare: bool, opening: bool, failed: bool, transfer: Option<(u64, Option<u64>)>, thumbnail: bool, zoom: f32, insets: (f32, f32) }
 
-const LOADING: Case = Case { touch: true, video: true, bare: true, opening: true, failed: false, transfer: Some((25, Some(100))), thumbnail: true, zoom: 1. };
+const LOADING: Case = Case { touch: true, video: true, bare: true, opening: true, failed: false, transfer: Some((25, Some(100))), thumbnail: true, zoom: 1., insets: (0., 0.) };
 
-/// The progress bars of the settled viewer in a `size` window: (rect, percent).
-fn bars(case: Case, size: (f32, f32)) -> Vec<(Rect, f64)> {
+/// The progress indicators of the settled viewer in a `size` window with `insets` (top, bottom) of safe area: (rect, percent).
+fn indicators(case: Case, size: (f32, f32)) -> Vec<(Rect, f64)> {
     crate::mobile::FORCE_TOUCH.set(case.touch);
     let ctx = crate::icons::test_context();
     ctx.enable_accesskit();
@@ -19,21 +19,27 @@ fn bars(case: Case, size: (f32, f32)) -> Vec<(Rect, f64)> {
     let thumbnail = case.thumbnail.then(|| ctx.load_texture("download-fixture", egui::ColorImage::filled([400, 300], egui::Color32::GRAY), Default::default()));
     let mut last = None;
     for k in 0..6 {
-        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(size.0, size.1))), time: Some(k as f64 * 0.5), ..Default::default() };
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(size.0, size.1))), time: Some(k as f64 * 0.5), safe_area_insets: Some(egui::SafeAreaInsets(egui::epaint::MarginF32 { top: case.insets.0, bottom: case.insets.1, ..Default::default() })), ..Default::default() };
         let mut out = ctx.run_ui(raw, |ui| { v.show(ui.ctx(), thumbnail.as_ref(), &[], case.transfer); });
         out.textures_delta.clear();
         last = Some(out);
     }
     crate::mobile::FORCE_TOUCH.set(false);
     last.unwrap().platform_output.accesskit_update.into_iter().flat_map(|u| u.nodes)
-        // The spinner is a progress indicator too, but square.
-        .filter(|(_, n)| n.role() == egui::accesskit::Role::ProgressIndicator && n.bounds().is_some_and(|b| b.width() > 2. * b.height()))
+        .filter(|(_, n)| n.role() == egui::accesskit::Role::ProgressIndicator && n.bounds().is_some())
         .map(|(_, n)| {
             let b = n.bounds().unwrap();
             (Rect::from_min_max(pos2(b.x0 as f32, b.y0 as f32), pos2(b.x1 as f32, b.y1 as f32)), n.numeric_value().unwrap_or(-1.))
         })
         .collect()
 }
+
+/// The spinner is a progress indicator too, but square.
+fn is_bar(rect: &Rect) -> bool { rect.width() > 2. * rect.height() }
+
+fn bars(case: Case, size: (f32, f32)) -> Vec<(Rect, f64)> { indicators(case, size).into_iter().filter(|(r, _)| is_bar(r)).collect() }
+
+fn spinners(case: Case, size: (f32, f32)) -> usize { indicators(case, size).iter().filter(|(r, _)| !is_bar(r)).count() }
 
 const SIZES: [(f32, f32); 2] = [(436., 800.), (1280., 800.)];
 
@@ -88,5 +94,31 @@ fn unknown_total_finished_download_and_error_leave_no_thin_bar() {
     ] {
         let found = bars(case, (436., 800.));
         assert!(found.iter().all(|(r, _)| r.height() > 4.), "{name}: {found:?}");
+    }
+}
+
+#[test]
+fn the_thin_bar_stays_inside_the_safe_area() {
+    let (rect, _) = bars(Case { zoom: 3., insets: (59., 34.), ..LOADING }, (436., 800.))[0];
+    assert!(rect.bottom() <= 800. - 34. && rect.bottom() >= 800. - 34. - 12., "above the home indicator: {rect:?}");
+}
+
+#[test]
+fn a_picture_of_unknown_size_coming_behind_its_thumbnail_has_the_spinner_when_the_controls_are_away() {
+    let unknown = Case { video: false, opening: false, transfer: Some((25, None)), ..LOADING };
+    for size in SIZES {
+        for transfer in [Some((25, None)), Some((25, Some(0)))] {
+            assert_eq!(spinners(Case { touch: size.0 < 500., transfer, ..unknown }, size), 1, "{transfer:?} at {size:?}");
+        }
+    }
+    for (name, case, wanted) in [
+        ("controls shown", Case { bare: false, ..unknown }, 0),
+        ("known total", Case { transfer: Some((25, Some(100))), ..unknown }, 0),
+        ("nothing received yet", Case { transfer: None, ..unknown }, 0),
+        ("failed", Case { failed: true, ..unknown }, 0),
+        ("no thumbnail: still the one it had", Case { thumbnail: false, ..unknown }, 1),
+        ("being shared: still only one", Case { opening: true, ..unknown }, 1),
+    ] {
+        assert_eq!(spinners(case, (436., 800.)), wanted, "{name}");
     }
 }
