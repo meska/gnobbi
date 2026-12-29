@@ -130,7 +130,7 @@ pub async fn decline(room: &Room, ring: &EventId) -> bool {
 }
 
 /// More than the two of us: one person's answer or absence does not speak for the others.
-fn group(room: &Room) -> bool {
+pub fn group(room: &Room) -> bool {
     room.active_members_count() > 2
 }
 

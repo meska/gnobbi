@@ -1,10 +1,10 @@
-//! The states of a 1:1 voice call as the window sees them: what rings, what runs, what has to be
+//! The states of a voice call, of two or of a group, as the window sees them: what rings, what runs, what has to be
 //! asked of the call service. No SDK, no media, no clock of its own.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-pub use matrix_domain::call::{CallError, CallEvent};
+pub use matrix_domain::call::{CallError, CallEvent, Participant};
 use matrix_domain::notifications::PreviewContent;
 pub use matrix_engine::push::CallFilter;
 
@@ -77,6 +77,10 @@ pub enum Cmd {
         room: String,
         event: String,
     },
+    /// Keep telling who is in the calls of these rooms, and only of these.
+    Watch {
+        rooms: Vec<String>,
+    },
 }
 
 /// What the service reports.
@@ -88,6 +92,9 @@ pub enum Update {
         event: String,
         left: Duration,
         contact: bool,
+        /// Who calls, and whether the room has more than the two of us.
+        caller: String,
+        group: bool,
     },
     RingOver {
         event: String,
@@ -100,12 +107,25 @@ pub enum Update {
     Declined {
         id: u64,
     },
+    /// The room of this call has more than the two of us.
+    Group {
+        id: u64,
+    },
+    /// Who is in the call of a watched room, and whether its power levels let us in.
+    Room {
+        room: String,
+        allowed: bool,
+        people: Vec<Participant>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Incoming {
     pub room: String,
     pub event: String,
+    /// Empty when only the push service told of it.
+    pub caller: String,
+    pub group: bool,
     until: Instant,
 }
 
@@ -131,6 +151,34 @@ pub struct Active {
     camera: Camera,
     unreachable: bool,
     failed: Option<CallError>,
+    group: bool,
+    /// LiveKit identities: who speaks now (ours included), and who of the others is muted.
+    speaking: HashSet<String>,
+    silent: HashSet<String>,
+}
+
+impl Active {
+    /// More than the two of us: it goes on whoever leaves.
+    pub fn group(&self) -> bool {
+        self.group
+    }
+}
+
+/// Who is in the call of a watched room.
+#[derive(Debug, Default)]
+pub struct RoomCall {
+    pub allowed: bool,
+    pub people: Vec<Participant>,
+}
+
+/// One person of a call, whatever the number of their devices in it.
+#[derive(Debug)]
+pub struct Seat<'a> {
+    pub user_id: &'a str,
+    pub name: &'a str,
+    pub avatar: Option<&'a str>,
+    pub speaking: bool,
+    pub muted: bool,
 }
 
 #[derive(Debug, Default)]
@@ -141,6 +189,9 @@ pub struct Model {
     pub ring: Option<Incoming>,
     /// «Receive calls» and «Calls from», as the settings have them now.
     pub filter: CallFilter,
+    /// The watched rooms that told something.
+    pub rooms: HashMap<String, RoomCall>,
+    watched: Vec<String>,
     ids: u64,
 }
 
@@ -165,7 +216,7 @@ impl Model {
                 muted: c.muted,
                 unreachable: c.unreachable,
             }
-        } else if c.answering || c.met {
+        } else if c.answering || c.met || c.group {
             Phase::Connecting
         } else {
             Phase::Calling
@@ -175,6 +226,8 @@ impl Model {
     fn begin(&mut self, room: String, answering: bool, now: Instant) -> Cmd {
         self.ids += 1;
         let id = self.ids;
+        // Entering the call is the answer to its ring.
+        self.ring.take_if(|r| r.room == room);
         self.call = Some(Active {
             id,
             room: room.clone(),
@@ -188,6 +241,9 @@ impl Model {
             camera: Camera::Off,
             unreachable: false,
             failed: None,
+            group: false,
+            speaking: HashSet::new(),
+            silent: HashSet::new(),
         });
         Cmd::Join {
             id,
@@ -200,6 +256,33 @@ impl Model {
         (self.capable && !self.busy()).then(|| self.begin(room, false, now))
     }
 
+    /// The rooms whose calls are on screen; a command only when they change.
+    pub fn watch(&mut self, rooms: Vec<String>) -> Option<Cmd> {
+        if !self.capable || rooms == self.watched {
+            return None;
+        }
+        self.rooms.retain(|room, _| rooms.contains(room));
+        self.watched.clone_from(&rooms);
+        Some(Cmd::Watch { rooms })
+    }
+
+    /// The people in the call of `room`, one each. `own_device`: with this device (the call we are in); without it for a
+    /// call we are out of, where our leave may still be on its way.
+    pub fn seats(&self, room: &str, own_device: bool) -> Vec<Seat<'_>> {
+        let call = self.call.as_ref().filter(|c| c.room == room && c.failed.is_none());
+        let mut seats: Vec<Seat> = Vec::new();
+        for p in self.rooms.get(room).into_iter().flat_map(|r| &r.people).filter(|p| own_device || !p.own) {
+            let speaking = call.is_some_and(|c| c.speaking.contains(&p.identity));
+            let muted = call.is_some_and(|c| if p.own { c.muted } else { c.silent.contains(&p.identity) });
+            match seats.iter_mut().find(|s| s.user_id == p.user_id) {
+                // Muted only when every device of theirs is.
+                Some(seat) => (seat.speaking, seat.muted) = (seat.speaking || speaking, seat.muted && muted),
+                None => seats.push(Seat { user_id: &p.user_id, name: &p.name, avatar: p.avatar.as_deref(), speaking, muted }),
+            }
+        }
+        seats
+    }
+
     /// A call notification of the sync that must not alert.
     pub fn silences(&self, content: &PreviewContent) -> bool {
         matches!(content, PreviewContent::Call { contact } if !self.filter.allows(*contact))
@@ -208,7 +291,7 @@ impl Model {
     /// A ring the push service already rang for: the sync may not have brought it (nor the server's capability) yet.
     pub fn ring_pushed(&mut self, room: String, event: String, now: Instant) {
         if !self.busy() {
-            self.ring = Some(Incoming { room, event, until: now + Duration::from_secs(30) });
+            self.ring = Some(Incoming { room, event, caller: String::new(), group: false, until: now + Duration::from_secs(30) });
         }
     }
 
@@ -262,12 +345,14 @@ impl Model {
     pub fn update(&mut self, update: Update, now: Instant) -> Option<Cmd> {
         match update {
             Update::Capable(capable) => self.capable = capable,
-            Update::Ring { room, event, left, contact } => {
+            Update::Ring { room, event, left, contact, caller, group } => {
                 // Busy, or we are calling each other: the running call stays.
                 if self.capable && !self.busy() && self.filter.allows(contact) {
                     self.ring = Some(Incoming {
                         room,
                         event,
+                        caller,
+                        group,
                         until: now + left,
                     });
                 }
@@ -279,12 +364,23 @@ impl Model {
                 if self
                     .call
                     .as_ref()
-                    .is_some_and(|c| c.id == id && c.others.is_empty())
+                    .is_some_and(|c| c.id == id && !c.group && c.others.is_empty())
                 {
                     return self.end();
                 }
             }
             Update::Media { id, event } => return self.media(id, event, now),
+            Update::Group { id } => {
+                if let Some(c) = self.call.as_mut().filter(|c| c.id == id) {
+                    c.group = true;
+                }
+            }
+            Update::Room { room, allowed, people } => {
+                // Late news of a room no longer watched is dropped.
+                if self.watched.contains(&room) {
+                    self.rooms.insert(room, RoomCall { allowed, people });
+                }
+            }
         }
         None
     }
@@ -309,11 +405,18 @@ impl Model {
             } => {
                 c.others.remove(&identity);
                 // One to one: the other one gone is the call over.
-                if c.met && c.others.is_empty() {
+                if !c.group && c.met && c.others.is_empty() {
                     return self.end();
                 }
             }
-            CallEvent::MissingKey { .. } | CallEvent::Speaking(_) | CallEvent::Muted { .. } => {}
+            CallEvent::MissingKey { .. } => {}
+            CallEvent::Speaking(who) => c.speaking = who.into_iter().collect(),
+            CallEvent::Muted { identity, muted: true } => {
+                c.silent.insert(identity);
+            }
+            CallEvent::Muted { identity, muted: false } => {
+                c.silent.remove(&identity);
+            }
             CallEvent::Unreachable(unreachable) => c.unreachable = unreachable,
             CallEvent::CameraFailed => c.camera = Camera::Failed,
             CallEvent::Ended(None) => self.call = None,
@@ -321,7 +424,7 @@ impl Model {
         }
         if let Some(c) = &mut self.call
             && c.connected
-            && !c.others.is_empty()
+            && (c.group || !c.others.is_empty())
         {
             c.since.get_or_insert(now);
         }
@@ -334,7 +437,7 @@ impl Model {
         let lonely = self
             .call
             .as_ref()
-            .is_some_and(|c| c.failed.is_none() && !c.met && !c.unreachable && now >= c.started + UNANSWERED);
+            .is_some_and(|c| c.failed.is_none() && !c.group && !c.met && !c.unreachable && now >= c.started + UNANSWERED);
         if lonely { self.end() } else { None }
     }
 
@@ -343,7 +446,7 @@ impl Model {
         let call = self
             .call
             .as_ref()
-            .filter(|c| c.failed.is_none() && !c.met && !c.unreachable)
+            .filter(|c| c.failed.is_none() && !c.group && !c.met && !c.unreachable)
             .map(|c| c.started + UNANSWERED);
         self.ring
             .as_ref()
@@ -378,7 +481,7 @@ mod tests {
 
     #[test]
     fn the_filter_decides_who_rings_and_who_alerts() {
-        let update = |contact| Update::Ring { room: "!r".into(), event: "$e".into(), left: Duration::from_secs(30), contact };
+        let update = |contact| Update::Ring { room: "!r".into(), event: "$e".into(), left: Duration::from_secs(30), contact, caller: "Anna".into(), group: false };
         for (receive, contacts_only, contact, rings) in [
             (true, false, false, true),
             (true, true, true, true),
@@ -394,6 +497,56 @@ mod tests {
         }
     }
 
+    fn who(user: &str, identity: &str, own: bool) -> Participant {
+        Participant { user_id: user.into(), name: user.into(), avatar: None, identity: identity.into(), own }
+    }
+
+    #[test]
+    fn a_group_call_goes_on_when_others_leave_or_nobody_comes() {
+        let (mut m, t) = model();
+        m.start("!g".into(), t);
+        m.update(Update::Group { id: 1 }, t);
+        assert_eq!(m.phase(t), Some(Phase::Connecting));
+        media(&mut m, 1, CallEvent::Connected, t);
+        assert!(matches!(m.phase(t), Some(Phase::Talking { .. })), "alone in a group call is in it");
+        assert_eq!(m.tick(t + UNANSWERED), None);
+        assert_eq!(m.deadline(), None);
+        media(&mut m, 1, other(true), t);
+        assert_eq!(media(&mut m, 1, other(false), t), None);
+        assert_eq!(m.update(Update::Declined { id: 1 }, t), None, "one refusal ends nothing");
+        assert_eq!(m.press(Press::End, t), Some(Cmd::Leave { id: 1 }));
+    }
+
+    #[test]
+    fn entering_the_ringing_room_stops_its_ring() {
+        let (mut m, t) = model();
+        ring(&mut m, t);
+        m.start("!r".into(), t);
+        assert!(m.ring.is_none());
+    }
+
+    #[test]
+    fn one_seat_per_person_with_who_speaks_and_who_is_muted() {
+        let (mut m, t) = model();
+        assert_eq!(m.watch(vec!["!g".into()]), Some(Cmd::Watch { rooms: vec!["!g".into()] }));
+        assert_eq!(m.watch(vec!["!g".into()]), None, "asked once");
+        let people = vec![who("@me", "me1", true), who("@a", "a1", false), who("@a", "a2", false), who("@b", "b1", false)];
+        m.update(Update::Room { room: "!g".into(), allowed: true, people }, t);
+        let seats = |m: &Model, own| m.seats("!g", own).iter().map(|s| (s.user_id.to_owned(), s.speaking, s.muted)).collect::<Vec<_>>();
+        let quiet = |u: &'static str| (u.to_owned(), false, false);
+        assert_eq!(seats(&m, false), [quiet("@a"), quiet("@b")], "out of it: without this device");
+        m.start("!g".into(), t);
+        media(&mut m, 1, CallEvent::Speaking(vec!["a2".into()]), t);
+        media(&mut m, 1, CallEvent::Muted { identity: "a1".into(), muted: true }, t);
+        media(&mut m, 1, CallEvent::Muted { identity: "b1".into(), muted: true }, t);
+        m.press(Press::Mute(true), t);
+        assert_eq!(seats(&m, true), [("@me".into(), false, true), ("@a".into(), true, false), ("@b".into(), false, true)]);
+        media(&mut m, 1, CallEvent::Muted { identity: "b1".into(), muted: false }, t);
+        assert!(!seats(&m, true)[2].2);
+        assert_eq!(m.watch(vec![]), Some(Cmd::Watch { rooms: vec![] }));
+        assert!(m.seats("!g", true).is_empty());
+    }
+
     fn ring(m: &mut Model, now: Instant) {
         let left = Duration::from_secs(30);
         m.update(
@@ -402,6 +555,8 @@ mod tests {
                 event: "$e".into(),
                 left,
                 contact: false,
+                caller: "Anna".into(),
+                group: false,
             },
             now,
         );

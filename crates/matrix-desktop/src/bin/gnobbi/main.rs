@@ -2060,7 +2060,7 @@ impl App {
         let on_list = single && self.list_open && !both;
         #[cfg(feature = "calls")]
         if on_list {
-            self.call_bar(ui, t);
+            self.call_bar(ui, t, false);
         }
         let (pick_account, list_only) = self.rail_and_list(ui, t, single, both, list_dx, show_list);
         if let Some((i, scope)) = self.merged_open.take() {
@@ -2101,7 +2101,11 @@ impl App {
         }
         #[cfg(feature = "calls")]
         if !on_list {
-            self.call_bar(ui, t);
+            self.call_bar(ui, t, !covered);
+        }
+        #[cfg(feature = "calls")]
+        if !covered {
+            self.call_join(ui, t);
         }
         if !covered && let Some(s) = &mut self.session {
             pinned::show_bar(ui, s, t);
@@ -2278,8 +2282,10 @@ impl App {
     }
 
     /// The bar of the running call, of whichever account has it: it follows the user into every room.
+    /// `people`: the chat is on screen, so the call of a group lists who is in it, in its own room.
     #[cfg(feature = "calls")]
-    fn call_bar(&mut self, ui: &mut egui::Ui, t: &DesignTokens) {
+    fn call_bar(&mut self, ui: &mut egui::Ui, t: &DesignTokens, people: bool) {
+        let shown = self.session.as_ref().is_some_and(|s| s.calls.model.call.is_some());
         let sessions = self.session.iter_mut().chain(self.parked.iter_mut().map(|p| &mut p.session));
         let Some(s) = sessions.into_iter().find(|s| s.calls.model.call.is_some()) else { return };
         let Some(phase) = s.calls.model.phase(std::time::Instant::now()) else { return };
@@ -2287,11 +2293,40 @@ impl App {
         let name = room.map_or_else(|| "Gnobbi".to_owned(), |r| r.name.clone());
         let camera = Some(s.calls.model.camera());
         let flip = cfg!(any(target_os = "ios", target_os = "android"));
-        if let Some(press) = calls::bar(ui, &calls::Bar { name: &name, phase, camera, flip }, t) {
+        let group = s.calls.model.call.as_ref().is_some_and(|c| c.group());
+        if let Some(press) = calls::bar(ui, &calls::Bar { name: &name, phase, camera, flip, group }, t) {
             s.calls.press(press);
             ui.ctx().request_repaint();
         }
+        if people
+            && shown
+            && group
+            && !matches!(phase, calls::Phase::Failed(_))
+            && let Some(open) = s.sidebar.selected().map(|r| r.scope.room_id.as_str().to_owned())
+            && s.calls.model.call.as_ref().is_some_and(|c| c.room == open)
+        {
+            call_people(ui, s, &open, true, |ui, people| group_calls::people(ui, people, t));
+        }
         s.call_video.show(ui, &s.calls.screen, &name, t);
+    }
+
+    /// «Join»: the call that runs in the open group while we are out of it.
+    #[cfg(feature = "calls")]
+    fn call_join(&mut self, ui: &mut egui::Ui, t: &DesignTokens) {
+        let Some(s) = &mut self.session else { return };
+        let Some(room) = s.sidebar.selected().filter(|r| session::group_call(&r.info)).map(|r| r.scope.room_id.as_str().to_owned()) else { return };
+        // In it, or it failed to start here: the call bar says it.
+        if s.calls.model.call.as_ref().is_some_and(|c| c.room == room) || s.calls.model.seats(&room, false).is_empty() {
+            return;
+        }
+        let allowed = !s.calls.model.busy() && s.calls.model.rooms.get(&room).is_some_and(|r| r.allowed);
+        let mut join = false;
+        call_people(ui, s, &room, false, |ui, people| join = group_calls::join_bar(ui, people, allowed, t));
+        if join {
+            // The engine rings nobody when somebody is in the call already.
+            s.call(Some(&room));
+            ui.ctx().request_repaint();
+        }
     }
 
     /// The card of a call that comes in, whatever is on screen; none while a call runs.
@@ -4403,11 +4438,19 @@ fn room_head(ui: &mut egui::Ui, t: &DesignTokens, mut s: Option<&mut session::Se
     head(ui, &heading, t, |ui| {
         ui.add_space(if single { 4. } else { 12. });
         let (Some(s), Some(scope), true) = (s.as_deref_mut(), scope, buttons) else { return };
-        // «Call»: a direct chat of two on a server that can, and no call running. The bar lives in the main window only.
+        // «Call»: a server that can, and no call running. A group also tells whether its power levels let us (not shown until
+        // known). The bar lives in the main window only.
         // shortcut: a call of another account does not hide it; one call across accounts when someone needs it.
         #[cfg(feature = "calls")]
-        let call = menu && !window && s.calls.model.capable && !s.calls.model.busy()
-            && s.sidebar.rooms().iter().any(|r| r.scope == *scope && r.info.dm_user_id.is_some() && r.info.joined_members == 2);
+        let (direct, group) = if menu && !window && s.calls.model.capable && !s.calls.model.busy() {
+            let info = s.sidebar.rooms().iter().find(|r| r.scope == *scope).map(|r| &r.info);
+            let allowed = s.calls.model.rooms.get(scope.room_id.as_str()).map(|r| r.allowed);
+            (info.is_some_and(session::direct_call), allowed.filter(|_| info.is_some_and(session::group_call)))
+        } else {
+            (false, None)
+        };
+        #[cfg(feature = "calls")]
+        let call = direct || group.is_some();
         #[cfg(not(feature = "calls"))]
         let call = false;
         // Buttons that would leave the title a few letters: «Search» and «Info» move into «⋮».
@@ -4423,11 +4466,28 @@ fn room_head(ui: &mut egui::Ui, t: &DesignTokens, mut s: Option<&mut session::Se
             }
         }
         #[cfg(feature = "calls")]
-        if call && calls::head_button(ui) {
+        if match group {
+            Some(allowed) => group_calls::head_button(ui, allowed, t),
+            None => direct && calls::head_button(ui),
+        } {
             s.call(Some(scope.room_id.as_str()));
             ui.ctx().request_repaint();
         }
     });
+}
+
+/// The people of the call of `room` as `group_calls` draws them, with their pictures asked for.
+#[cfg(feature = "calls")]
+fn call_people(ui: &mut egui::Ui, s: &session::Session, room: &str, own_device: bool, draw: impl FnOnce(&mut egui::Ui, &[group_calls::Person])) {
+    let seats = s.calls.model.seats(room, own_device);
+    members::publish_avatars(ui, seats.iter().map(|p| p.avatar.map(str::to_owned)));
+    let shown: Vec<_> = seats.iter().map(|p| (matrix_desktop::initials(p.name), avatar::lookup(&s.avatars, p.avatar))).collect();
+    let people: Vec<_> = seats
+        .iter()
+        .zip(&shown)
+        .map(|(p, (initials, picture))| group_calls::Person { name: p.name, initials, color: matrix_desktop::AVATAR_FALLBACK, picture, speaking: p.speaking, muted: p.muted })
+        .collect();
+    draw(ui, &people);
 }
 
 /// What the header shows next to the buttons: avatar, title and the optional second line.

@@ -206,7 +206,7 @@ pub fn demo(ctx: &egui::Context, t: &DesignTokens) {
             });
         }));
         if let Some(phase) = phase {
-            crate::calls::bar(&mut ui, &Bar { name: title, phase, camera: None, flip: false }, t);
+            crate::calls::bar(&mut ui, &Bar { name: title, phase, camera: None, flip: false, group: true }, t);
         }
         if inside {
             self::people(&mut ui, &people, t);

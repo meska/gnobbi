@@ -189,6 +189,11 @@ impl Account {
         self.ask(cmd);
     }
 
+    pub fn watch(&mut self, rooms: Vec<String>) {
+        let cmd = self.model.watch(rooms);
+        self.ask(cmd);
+    }
+
     pub fn press(&mut self, press: Press) {
         let cmd = self.model.press(press, Instant::now());
         self.ask(cmd);
@@ -242,16 +247,20 @@ async fn serve(
     });
     let mut rings = ringing::watch(&client);
     let mut calls = HashMap::<u64, mpsc::UnboundedSender<Cmd>>::new();
+    let mut watches = HashMap::<String, tokio::task::AbortHandle>::new();
     let room_of = |id: &str| client.get_room(&RoomId::parse(id).ok()?);
     loop {
         tokio::select! {
             Some(ring) = rings.recv() => {
                 let event = ring.event_id.to_string();
+                let caller = ring.room.get_member_no_sync(&ring.caller).await.ok().flatten();
                 updates.send(Update::Ring {
                     room: ring.room.room_id().to_string(),
                     event: event.clone(),
                     left: ring.left,
                     contact: ring.contact,
+                    caller: caller.map_or_else(|| ring.caller.localpart().to_owned(), |m| m.name().to_owned()),
+                    group: ringing::group(&ring.room),
                 });
                 let out = updates.clone();
                 tasks.spawn(async move {
@@ -272,6 +281,20 @@ async fn serve(
                 Some(command @ (Cmd::Mute { id, .. } | Cmd::Camera { id, .. } | Cmd::Flip { id } | Cmd::Leave { id })) => {
                     if let Some(call) = calls.get(&id) {
                         let _ = call.send(command);
+                    }
+                }
+                Some(Cmd::Watch { rooms }) => {
+                    watches.retain(|room, task| {
+                        let keep = rooms.contains(room);
+                        if !keep {
+                            task.abort();
+                        }
+                        keep
+                    });
+                    for id in rooms {
+                        if !watches.contains_key(&id) && let Some(room) = room_of(&id) {
+                            watches.insert(id, tasks.spawn(watch_room(room, updates.clone())));
+                        }
                     }
                 }
                 Some(Cmd::Decline { room, event }) => {
@@ -433,6 +456,25 @@ mod android {
     }
 }
 
+/// Tells who is in the call of `room` until aborted.
+async fn watch_room(room: Room, updates: Outbox) {
+    let mut people = matrix_engine::call::watch_participants(room.clone());
+    let mut told = None;
+    loop {
+        let news = (matrix_engine::call::allowed(&room).await, people.borrow_and_update().clone());
+        if told.as_ref() != Some(&news) {
+            told = Some(news.clone());
+            let (allowed, people) = news;
+            updates.send(Update::Room { room: room.room_id().to_string(), allowed, people });
+        }
+        tokio::select! {
+            changed = people.changed() => if changed.is_err() { break },
+            // The power levels change without a word from the call.
+            () = tokio::time::sleep(Duration::from_secs(4)) => {}
+        }
+    }
+}
+
 /// Resolves when the system hangs the call up (Android only).
 async fn hung_up() {
     #[cfg(target_os = "android")]
@@ -450,6 +492,9 @@ async fn one_call(
     updates: Outbox,
 ) {
     let report = |event| updates.send(Update::Media { id, event });
+    if ringing::group(&room) {
+        updates.send(Update::Group { id });
+    }
     #[cfg(target_os = "android")]
     let Some(_service) = android::Service::start(crate::i18n::t("Call")) else {
         return report(CallEvent::Ended(Some(CallError::Media)));

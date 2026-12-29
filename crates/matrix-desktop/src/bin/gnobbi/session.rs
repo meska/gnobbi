@@ -268,6 +268,18 @@ struct Ringing {
     _sound: Option<matrix_desktop::audio_player::AudioOutput>,
 }
 
+/// A direct chat of two: its call rings, is answered and ends as a whole.
+#[cfg(feature = "calls")]
+pub fn direct_call(info: &matrix_engine::RoomInfo) -> bool {
+    info.dm_user_id.is_some() && info.joined_members == 2
+}
+
+/// Any other room with somebody to call: people come and go from its call.
+#[cfg(feature = "calls")]
+pub fn group_call(info: &matrix_engine::RoomInfo) -> bool {
+    info.joined_members >= 2 && !direct_call(info)
+}
+
 pub struct Session {
     pub form: SignInForm,
     reconnecting: bool,
@@ -1134,9 +1146,25 @@ impl Session {
         }
     }
 
+    /// Who is in the call of the open group, and of the group we are in a call with.
+    #[cfg(feature = "calls")]
+    fn watch_calls(&mut self) {
+        let open = self.sidebar.selected().map(|r| r.scope.room_id.as_str());
+        let call = self.calls.model.call.as_ref().map(|c| c.room.as_str());
+        let mut rooms: Vec<String> = open
+            .into_iter()
+            .chain(call)
+            .filter(|id| self.sidebar.rooms().iter().any(|r| r.scope.room_id.as_str() == *id && group_call(&r.info)))
+            .map(str::to_owned)
+            .collect();
+        rooms.dedup();
+        self.calls.watch(rooms);
+    }
+
     #[cfg(feature = "calls")]
     fn drive_calls(&mut self, ctx: &egui::Context, notifications: bool, preview: bool) -> bool {
         let mut changed = self.calls.poll();
+        self.watch_calls();
         #[cfg(target_os = "android")]
         if let Some(account) = self.account
             && let Some((scope, event)) = matrix_desktop::call::take_pushed_answer(self.catalog_id, account)
@@ -1170,8 +1198,9 @@ impl Session {
                 self.notifications.set_message_preview(preview);
                 self.raise_alert(&scope, Some(matrix_domain::notifications::MessagePreview {
                     content: matrix_domain::notifications::PreviewContent::Call { contact: true }, // the filter let it ring
-                    sender: name,
-                    direct: true,
+                    // A group is named after its room, the caller is who rings.
+                    sender: Some(ring.caller).filter(|c| ring.group && !c.is_empty()).or(name),
+                    direct: !ring.group,
                     sender_avatar: None,
                     event_id: None,
                 }));

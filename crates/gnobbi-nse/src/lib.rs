@@ -15,6 +15,7 @@ use matrix_sdk::{
         },
         events::{
             StateEventType,
+            direct::DirectEventContent,
             room::encrypted::Relation,
             rtc::notification::{NotificationType, RtcNotificationEventContent},
         },
@@ -867,7 +868,7 @@ mod tests {
             let outcome = fetch(&dir, "pw", "!r:h", "$e", false).await;
             std::fs::remove_dir_all(&dir).unwrap();
             let outcome = outcome.unwrap().0;
-            assert_eq!(matches!(outcome, Outcome::Ring { .. }), rings, "{members} members: {outcome:?}");
+            assert_eq!(matches!(outcome, Outcome::Ring { left_ms: 1.., .. }), rings, "{members} members: {outcome:?}");
         }
     }
 
