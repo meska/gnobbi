@@ -38,6 +38,8 @@ pub(crate) const HOLDER: &str = "gnobbi-nse";
 pub const NO_PREVIEW_FILE: &str = "push_no_preview";
 /// Call texts in the app's language, `{"ring": "Call from {name}", "missed": "Missed call"}`, written by the app in the data dir.
 pub const CALL_TEXT_FILE: &str = "push_call_text";
+/// `{"receive":bool,"contacts_only":bool}`, written by the app in the data dir only when [`CallFilter`] is not the default.
+pub const CALL_FILTER_FILE: &str = "push_call_filter";
 /// The system gives the extension about 30 s; the shell falls back to the generic text earlier on its own.
 const BUDGET: Duration = Duration::from_secs(20);
 /// Rooms with more joined members never ring (the threshold of matrix-engine `call::ringing`).
@@ -98,7 +100,7 @@ pub enum Outcome {
     Suppress,
 }
 
-/// Who may ring this device: the open app, the Android push and (with CallKit) iOS follow this one rule.
+/// Who may ring this device: the open app, the Android push and the iOS extension follow this one rule.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CallFilter {
     pub receive: bool,
@@ -113,6 +115,32 @@ impl Default for CallFilter {
 }
 
 impl CallFilter {
+    /// What the app mirrored in [`CALL_FILTER_FILE`]. No file: the default. The file exists only with a restriction, so one that
+    /// cannot be read lets nobody ring.
+    pub fn read(data_dir: &Path) -> Self {
+        let closed = CallFilter { receive: false, contacts_only: true };
+        match std::fs::read(data_dir.join(CALL_FILTER_FILE)) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Self::default(),
+            Err(_) => closed,
+            Ok(bytes) => serde_json::from_slice::<Value>(&bytes)
+                .ok()
+                .and_then(|v| Some(CallFilter { receive: v["receive"].as_bool()?, contacts_only: v["contacts_only"].as_bool()? }))
+                .unwrap_or(closed),
+        }
+    }
+
+    /// The default leaves no file.
+    pub fn write(self, data_dir: &Path) -> std::io::Result<()> {
+        let path = data_dir.join(CALL_FILTER_FILE);
+        if self != Self::default() {
+            return std::fs::write(path, json!({"receive": self.receive, "contacts_only": self.contacts_only}).to_string());
+        }
+        match std::fs::remove_file(path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
+    }
+
     pub fn allows(self, contact: bool) -> bool {
         self.receive && (contact || !self.contacts_only)
     }
@@ -681,8 +709,13 @@ fn to_json(o: &Outcome) -> Value {
     }
 }
 
-/// [`to_json`] plus the text of a call notification.
+/// [`to_json`] plus the text of a call notification; a call [`CallFilter`] refuses is suppressed.
 fn push_json(o: &Outcome, data_dir: &Path) -> Value {
+    if let Outcome::Ring { contact, .. } | Outcome::MissedCall { contact, .. } = o
+        && !CallFilter::read(data_dir).allows(*contact)
+    {
+        return to_json(&Outcome::Suppress);
+    }
     let mut j = to_json(o);
     let (key, english, sender) = match o {
         Outcome::Ring { sender, left_ms: 1.., .. } => ("ring", "Call from {name}", sender),
@@ -815,7 +848,7 @@ mod tests {
     }
 
     /// Homeserver stand-in routed by path; paths containing `redirect_on` get a 307 to `target`.
-    fn homeserver(redirect_on: &'static str, target: String) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    fn homeserver(redirect_on: &'static str, target: String, direct: Option<&'static str>) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
         use std::{io::{Read, Write}, sync::{Arc, atomic::{AtomicUsize, Ordering}}};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -829,6 +862,8 @@ mod tests {
                 let path = String::from_utf8_lossy(&buf[..got]).split(' ').nth(1).unwrap_or("").to_owned();
                 let (status, extra, body) = if path.contains(redirect_on) {
                     ("307 Temporary Redirect", format!("location: {target}/x\r\n"), String::new())
+                } else if let (true, Some(direct)) = (path.contains("m.direct"), direct) {
+                    ("200 OK", String::new(), direct.into())
                 } else if path.contains("/versions") {
                     ("200 OK", String::new(), r#"{"versions":["v1.11"]}"#.into())
                 } else if path.contains("/event/") {
@@ -851,7 +886,7 @@ mod tests {
         use matrix_sdk_store_encryption::StoreCipher;
         for redirect_on in ["/event/", "/media/"] {
             let (target, target_hits) = serve("HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".into());
-            let (hs, hs_hits) = homeserver(redirect_on, target);
+            let (hs, hs_hits) = homeserver(redirect_on, target, None);
             let dir = std::env::temp_dir().join(format!("nse-redirect-{}-{}", std::process::id(), redirect_on.trim_matches('/')));
             std::fs::create_dir_all(&dir).unwrap();
             let cipher = StoreCipher::new().unwrap();
@@ -1098,6 +1133,58 @@ mod tests {
         // anything else is untouched
         assert_eq!(push_json(&Outcome::Encrypted, &dir), json!({"kind": "encrypted"}));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_call_filter_silences_ring_and_missed() {
+        let dir = std::env::temp_dir().join(format!("gnobbi-nse-filter-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let call = |contact, left_ms| Outcome::Ring { sender: "Ann".into(), sender_id: "@a:t".into(), room: None, left_ms, contact };
+        let missed = |contact| Outcome::MissedCall { sender: "Ann".into(), sender_id: "@a:t".into(), room: None, contact };
+        let kinds = |contact| [call(contact, 20_000), call(contact, 0), missed(contact)].map(|o| push_json(&o, &dir)["kind"].as_str().unwrap().to_owned());
+        let shown = ["ring", "other", "missed"];
+        let hidden = ["suppress"; 3];
+        assert_eq!(kinds(false), shown, "no file: everybody");
+        for (file, contact, stranger) in [
+            (r#"{"receive":false,"contacts_only":false}"#, hidden, hidden),
+            (r#"{"receive":true,"contacts_only":true}"#, shown, hidden),
+            (r#"{"receive":true,"contacts_only":false}"#, shown, shown),
+            ("not json", hidden, hidden),
+            (r#"{"receive":true}"#, hidden, hidden),
+        ] {
+            std::fs::write(dir.join(CALL_FILTER_FILE), file).unwrap();
+            assert_eq!(kinds(true), contact, "contact, {file}");
+            assert_eq!(kinds(false), stranger, "stranger, {file}");
+        }
+        // Nothing but the calls is filtered.
+        assert_eq!(push_json(&Outcome::Encrypted, &dir), json!({"kind": "encrypted"}));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_contact_is_who_we_have_a_direct_chat_with() {
+        use matrix_sdk_store_encryption::StoreCipher;
+        for (n, (direct, contact)) in [
+            (None, false),
+            (Some(r#"["not a map"]"#), false),
+            (Some(r#"{"@a:h":["!r:h"]}"#), true),
+            (Some(r#"{"@a:h":[]}"#), false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (hs, _) = homeserver("/nothing/", String::new(), direct);
+            let dir = std::env::temp_dir().join(format!("nse-contact-{}-{n}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let cipher = StoreCipher::new().unwrap();
+            let session = json!({"user_id": "@me:h", "device_id": "DEV", "access_token": "tok"});
+            let payload = cipher.encrypt_value(&json!({"account": 1, "value": {"homeserver": hs, "session": session}})).unwrap();
+            let record = json!({"version": 1, "cipher": cipher.export("pw").unwrap(), "payload": payload});
+            std::fs::write(dir.join("session.sealed"), serde_json::to_vec(&record).unwrap()).unwrap();
+            let client = lite_client(&dir, "pw", HOLDER).await.unwrap();
+            assert_eq!(is_contact(&client, "@a:h").await, contact, "{direct:?}");
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
     }
 
     #[test]

@@ -1017,7 +1017,13 @@ fn prepare_settings(
         return Ok(());
     }
     map.insert("settings_version".into(), json!(1));
+    let call_filter = |map: &serde_json::Map<String, Value>| matrix_engine::push::CallFilter {
+        receive: map.get("receive_calls").and_then(Value::as_bool).unwrap_or(true),
+        contacts_only: map.get("calls_contacts_only").and_then(Value::as_bool).unwrap_or(false),
+    };
+    let calls_before = call_filter(&map);
     if let Some(change) = change { change(&mut map); }
+    let calls = call_filter(&map);
     // The iOS notification extension sees only the data dir. Off is mirrored before the save and on after it: a failure in between hides.
     let preview_off = map.get("message_preview").and_then(Value::as_bool) == Some(false);
     let marker = (!dirs.data.as_os_str().is_empty()).then(|| dirs.data.join(matrix_engine::push::NO_PREVIEW_FILE));
@@ -1027,6 +1033,21 @@ fn prepare_settings(
         #[cfg(not(unix))]
         std::fs::create_dir_all(&dirs.data)?;
         std::fs::write(marker, [])?;
+    }
+    // Same rule for the call filter: the stricter of old and new before the save, the new one after it.
+    let calls_dir = marker.is_some().then_some(dirs.data.as_path());
+    let strict = matrix_engine::push::CallFilter {
+        receive: calls_before.receive && calls.receive,
+        contacts_only: calls_before.contacts_only || calls.contacts_only,
+    };
+    if let Some(data) = calls_dir
+        && strict != Default::default()
+    {
+        #[cfg(unix)]
+        crate::create_private_dir(data)?;
+        #[cfg(not(unix))]
+        std::fs::create_dir_all(data)?;
+        strict.write(data)?;
     }
     static NEXT_TEMP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let (tmp, mut file) = loop {
@@ -1059,6 +1080,9 @@ fn prepare_settings(
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
             _ => (),
         }
+    }
+    if result.is_ok() && let Some(data) = calls_dir {
+        calls.write(data)?;
     }
     result
 }

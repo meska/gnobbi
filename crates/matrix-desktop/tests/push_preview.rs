@@ -1,5 +1,6 @@
 //! «Message preview» and the iOS notification extension: the app saves the setting, the extension's real C entry point
 //! (what NotificationService.swift calls) composes the push from a loopback homeserver.
+use gnobbi_nse::{CALL_FILTER_FILE, CallFilter};
 use matrix_desktop::{AppDirs, Preferences};
 use matrix_sdk_store_encryption::StoreCipher;
 use std::ffi::{CStr, CString};
@@ -78,4 +79,19 @@ fn a_preview_already_off_reaches_the_extension_at_launch() {
     std::fs::write(dirs.config.join("settings.json"), r#"{"settings_version": 1, "message_preview": false}"#).unwrap();
     matrix_desktop::push::init(&dirs);
     assert_eq!(push(&dirs), None);
+}
+
+/// «Receive calls» and «Calls from» reach the extension with the save.
+#[test]
+fn the_call_filter_reaches_the_extension_on_save() {
+    let (_root, dirs) = account();
+    for (receive, contacts_only) in [(false, false), (true, true), (false, true), (true, false)] {
+        Preferences::update(&dirs, |p| (p.receive_calls, p.calls_contacts_only) = (receive, contacts_only)).unwrap();
+        assert_eq!(CallFilter::read(&dirs.data), CallFilter { receive, contacts_only });
+    }
+    assert!(!dirs.data.join(CALL_FILTER_FILE).exists(), "the default leaves no file");
+    // The restriction goes first: if the extension cannot be told, the setting is not saved.
+    std::fs::create_dir(dirs.data.join(CALL_FILTER_FILE)).unwrap();
+    assert!(Preferences::update(&dirs, |p| p.receive_calls = false).is_err());
+    assert!(Preferences::load(&dirs).receive_calls);
 }
