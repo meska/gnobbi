@@ -1,6 +1,7 @@
 # Changelog
 
 ## Non ancora rilasciato
+- Schermo stretto (telefono): toccare un membro nelle info di una chat apre la sua scheda; prima l'app si chiudeva.
 
 - Galleria, schede media, file e link: un tasto calendario porta a un giorno scelto senza scaricare la cronologia in mezzo; da lì si scorre sia verso il passato sia verso oggi.
 - Riproduzione automatica dei video: continua nella direzione dell'ultimo passo fatto a mano; senza passi va verso i più vecchi, in una lista aperta su una data verso i più recenti.

@@ -2105,7 +2105,7 @@ impl App {
             pinned::show_bar(ui, s, t);
         }
         self.info_panel(ui, t, single, side);
-        self.member_panel(ui, t, single);
+        self.member_panel(ui, t, single, side);
         self.search_panel(ui, t, single, side);
         self.thread_panel(ui, t, single, side);
         self.composer_bar(ui, t, covered);
@@ -2464,9 +2464,11 @@ impl App {
     }
 
     /// The member card panel (right).
-    fn member_panel(&mut self, ui: &mut egui::Ui, t: &DesignTokens, single: bool) {
+    fn member_panel(&mut self, ui: &mut egui::Ui, t: &DesignTokens, single: bool, side: Option<Side>) {
         if let Some(s) = &mut self.session
             && s.card_open()
+            // One column: a card opened by this frame's tap waits for the next one, the page it came from holds the width now.
+            && (!single || side == Some(Side::Member))
             && let Some((id, profile)) = s.profile.clone()
         {
             let (mut close, mut flip, mut moderation, mut action) = (false, None, None, None);
@@ -4784,6 +4786,52 @@ mod tests {
         app.link_notice = Some(std::time::Instant::now() - std::time::Duration::from_secs(7));
         let later = texts(&mut app);
         assert!(!later.iter().any(|t| t == i18n::t("Link timed out")), "line stays: {later:?}");
+    }
+
+    /// One column: the tap on a member in the info panel opens the card in that same frame, where the panel already takes the whole width.
+    #[test]
+    fn a_member_tapped_in_the_info_panel_opens_the_card_at_phone_width() {
+        use matrix_domain::{role::MemberRole, AccountId, RoomId, RoomScope};
+        use matrix_engine::{operations::Member, RoomInfo, RoomListDiff, RoomSummary};
+        let _only = crate::suspend::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("gnobbi-member-tap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let dirs = matrix_desktop::AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") };
+        let mut session = Session::start(&dirs, dir.join("root"), None).expect("session");
+        let _ = std::fs::remove_dir_all(&dir);
+        session.sidebar = matrix_desktop::Sidebar::connected(AccountId::new(1));
+        session.account = Some(AccountId::new(1));
+        let scope = RoomScope { account_id: AccountId::new(1), room_id: RoomId::new("!dm:x") };
+        session.sidebar.apply_diff(RoomListDiff::Upsert(Box::new(RoomSummary { scope: scope.clone(), name: "Dm".into(), unread: 0, info: RoomInfo { joined_members: 2, ..Default::default() } })));
+        assert!(session.sidebar.select(&scope));
+        let bob = Member { user_id: "@bob:x".into(), name: "Luca Bianchi".into(), avatar: None, role: MemberRole::Member };
+        session.members = Some(members::MemberList::new(scope, vec![bob], "@alice:x", &Default::default(), Default::default()));
+        let mut app = App::new(None, dir.join("root"), None, None, false);
+        app.session = Some(session);
+        mobile::FORCE_TOUCH.set(true);
+        let ctx = crate::icons::test_context();
+        let t = app.tokens.clone();
+        let mut clock = 0.;
+        let mut paint = |app: &mut App, events: Vec<egui::Event>| {
+            clock += 0.05; // past the slide between list and chat, where a shield takes the taps
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 900.))), time: Some(clock), events, ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| app.shell(ui, &t));
+            out.textures_delta.clear();
+            out.shapes.iter().filter_map(|c| match &c.shape { egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.visual_bounding_rect().center())), _ => None }).collect::<Vec<_>>()
+        };
+        paint(&mut app, vec![]); // one column starts on the list
+        app.list_open = false;
+        app.session.as_mut().unwrap().info_open = true;
+        for _ in 0..8 { std::thread::sleep(std::time::Duration::from_millis(80)); paint(&mut app, vec![]); }
+        let shown = paint(&mut app, vec![]);
+        let at = shown.iter().find(|(t, _)| t == "Luca Bianchi").unwrap_or_else(|| panic!("no member row: {shown:?}")).1;
+        let press = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        paint(&mut app, vec![egui::Event::PointerMoved(at), press(true)]);
+        paint(&mut app, vec![press(false)]);
+        let shown = paint(&mut app, vec![]);
+        mobile::FORCE_TOUCH.set(false);
+        assert!(app.session.as_ref().unwrap().card_open(), "the tap opens the card");
+        assert!(shown.iter().any(|(t, _)| t == "@bob:x"), "card on screen: {shown:?}");
     }
 
     /// Esc closes only what is on top: with the viewer or a menu of the chat list open, the info panel behind stays.
