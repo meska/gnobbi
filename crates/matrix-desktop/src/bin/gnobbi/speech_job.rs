@@ -143,6 +143,8 @@ impl Run {
     pub fn importing(&self) -> bool { self.importing }
     pub fn import_error(&self) -> Option<Error> { self.import_error }
     pub fn take_switch(&mut self) -> Option<String> { self.switch.take() }
+    /// Only the return to the default: an imported choice stays for the settings.
+    pub fn take_fallback(&mut self) -> Option<String> { self.switch.take_if(|id| id == speech_models::DEFAULT) }
 
     /// Another model: what is shown or in flight belongs to the previous one and goes; its cache entries stay, keyed by it.
     pub fn use_model(&mut self, view: &mut View, id: &str) {
@@ -918,10 +920,12 @@ mod tests {
     #[test]
     fn a_model_that_does_not_fit_in_memory_never_reaches_whisper() {
         let tmp = tempfile::tempdir().unwrap();
-        for (free, want) in [(Some(0), SttError::Memory), (Some(u64::MAX), SttError::ModelInvalid)] {
+        // The hash is checked at every job, before the memory: an altered file says so.
+        for (free, altered, want) in [(Some(0), false, SttError::Memory), (Some(u64::MAX), false, SttError::ModelInvalid), (Some(0), true, SttError::ModelInvalid)] {
             let mut back = Back::new(AppDirs { config: tmp.path().join("c"), data: tmp.path().join("d"), cache: tmp.path().join("k") });
             back.memory = if free == Some(0) { || Some(0) } else { || Some(u64::MAX) };
             own_x(&mut back);
+            if altered { std::fs::write(speech_models::path(&back.dirs, &back.selected).unwrap(), b"y").unwrap(); }
             back.exec(Order::Transcribe { job: 1, pcm: pcm(), lang: Lang::Auto, cancel: Arc::new(AtomicBool::new(false)) });
             let start = std::time::Instant::now();
             let mut got = None;
@@ -931,6 +935,13 @@ mod tests {
             }
             assert_eq!(got, Some(want));
         }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android", target_os = "windows", target_os = "macos"))]
+    #[test]
+    fn the_product_reads_the_memory_of_this_device() {
+        let back = Back::new(AppDirs { config: "c".into(), data: "d".into(), cache: "k".into() });
+        assert!((back.memory)().is_some());
     }
 
     #[test]

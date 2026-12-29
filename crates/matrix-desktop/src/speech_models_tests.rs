@@ -155,6 +155,10 @@ fn every_bound_refuses_an_otherwise_coherent_file() {
         ("word length", Parts { words: vec![1025], ..Default::default() }),
         ("no name", Parts { name: 0, ..Default::default() }),
         ("name length", Parts { name: 129, ..Default::default() }),
+        ("zero dimension", Parts { dims: vec![0], data: 0, ..Default::default() }),
+        ("values not a whole block", Parts { kind: 2, dims: vec![33], data: 18, ..Default::default() }),
+        ("quantisation version", head(10, 3001)),
+        ("mel bands", head(9, 81)),
     ] { assert_eq!(check(bad), Err(Refused::Invalid), "{name}"); }
 }
 
@@ -186,5 +190,41 @@ fn a_model_needs_about_250_mb_plus_one_and_a_half_times_its_file() {
 #[cfg(any(target_os = "linux", target_os = "android", target_os = "windows", target_os = "macos"))]
 #[test]
 fn the_free_memory_of_this_device_is_read() {
-    assert!(available_memory().is_some_and(|free| free > 1 << 20));
+    // Far above what the figure would be if the kB of /proc/meminfo were taken as bytes.
+    assert!(available_memory().is_some_and(|free| free > 256 << 20));
+}
+
+/// Sparse, so that a tensor of more than a gigabyte costs no disk: only its length counts.
+#[test]
+fn a_tensor_holds_at_most_i32_max_values() {
+    let tmp = tempfile::tempdir().unwrap();
+    for (dims, want) in [(vec![i32::MAX - 31], Ok(())), (vec![1 << 30, 2], Err(Refused::Invalid))] {
+        let bytes = dims.iter().map(|&d| d as u64).product::<u64>() / 32 * 18;
+        let path = file(tmp.path(), &build(Parts { kind: 2, dims: dims.clone(), data: 0, ..Default::default() }));
+        let out = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        out.set_len(out.metadata().unwrap().len() + bytes).unwrap();
+        assert_eq!(validate(&path, u64::MAX), want, "{dims:?}");
+    }
+}
+
+#[test]
+fn an_own_file_over_the_limit_fails_verification_even_with_its_hash() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dirs = dirs(tmp.path());
+    let (hash, _) = sha256(&mut std::io::repeat(0).take(LIMIT + 1), &mut std::io::sink()).unwrap();
+    let id = format!("custom-{hash}");
+    std::fs::File::create(path(&dirs, &id).unwrap()).unwrap().set_len(LIMIT + 1).unwrap();
+    assert!(!verify(&dirs, &id));
+}
+
+/// The part is a link to the source, so opening it empties the source: it changes after the first check.
+#[cfg(unix)]
+#[test]
+fn a_source_that_changes_during_the_copy_is_refused_and_leaves_no_part() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dirs = dirs(tmp.path());
+    let source = file(tmp.path(), &ggml(b'a'));
+    std::os::unix::fs::symlink(&source, dirs.models().unwrap().join(PART)).unwrap();
+    assert_eq!(import(&dirs, &source, LIMIT), Err(Refused::Invalid));
+    assert_eq!(std::fs::read_dir(dirs.models().unwrap()).unwrap().count(), 0);
 }

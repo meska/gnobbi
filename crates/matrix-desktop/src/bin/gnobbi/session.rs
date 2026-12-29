@@ -1853,6 +1853,12 @@ impl Session {
                 Update::Translation(update) => self.speech_run.on_translation(&mut self.speech, &mut self.transcripts, update),
             }
         }
+        // An account off screen never runs `speech_settings`: it returns to the default here.
+        if self.search_from.is_some() && let Some(id) = self.speech_run.take_fallback() {
+            self.speech_run.use_model(&mut self.speech, &id);
+            self.speech_back.select(&id);
+            changed = true;
+        }
         #[cfg(feature = "mt-local")]
         {
             self.apply_translated_draft();
@@ -9852,6 +9858,56 @@ mod restore_tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         assert!(matches!(s.speech.rows.get(&id), Some(Row::Consent(m)) if m.id == "ggml-small-q5_1"));
+        drop(s);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// «Transcribe» pressed, driven until the model check has answered.
+    #[cfg(feature = "stt-whisper")]
+    fn ask_transcript(s: &mut Session) -> Option<crate::transcription::Row> {
+        use crate::transcription::{Press, Row};
+        let (ctx, id) = (egui::Context::default(), matrix_domain::ScopedTimelineId { scope: scope(A), id: matrix_domain::TimelineId::Server(EventId::new("$one")) });
+        s.speech_act(id.clone(), Press::Start, &ctx);
+        let start = std::time::Instant::now();
+        while matches!(s.speech.rows.get(&id), Some(Row::Queued)) && start.elapsed() < std::time::Duration::from_secs(10) {
+            s.drive_speech(&ctx);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        s.speech.rows.get(&id).cloned()
+    }
+
+    #[cfg(feature = "stt-whisper")]
+    #[test]
+    fn an_account_off_screen_checks_the_saved_own_file() {
+        use sha2::{Digest, Sha256};
+        let d = dir("transcript-own");
+        let mut s = session(&d);
+        let dirs = AppDirs { config: d.join("c"), data: d.join("d"), cache: d.join("k") };
+        let own = format!("custom-{}", Sha256::digest(b"x").iter().map(|b| format!("{b:02x}")).collect::<String>());
+        std::fs::write(matrix_desktop::speech_models::path(&dirs, &own).unwrap(), b"x").unwrap();
+        matrix_desktop::speech_models::select(&dirs, &own).unwrap();
+        // The default is not installed: the job starts only if the saved file is the one checked.
+        assert!(matches!(ask_transcript(&mut s), Some(crate::transcription::Row::Running(_))));
+        drop(s);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(feature = "stt-whisper")]
+    #[test]
+    fn an_account_off_screen_returns_to_the_default_when_its_own_file_is_gone() {
+        use matrix_desktop::speech_models::{self, DEFAULT};
+        let d = dir("transcript-gone");
+        let mut s = session(&d);
+        s.search_from = Some(String::new());
+        let dirs = AppDirs { config: d.join("c"), data: d.join("d"), cache: d.join("k") };
+        speech_models::select(&dirs, &format!("custom-{}", "1".repeat(64))).unwrap();
+        ask_transcript(&mut s);
+        assert_eq!(speech_models::selected(&dirs), DEFAULT);
+        assert!(matches!(ask_transcript(&mut s), Some(crate::transcription::Row::Consent(m)) if m.id == DEFAULT));
+        // A finished import is another matter: it waits for the settings, which take it.
+        s.speech_run.on_imported(Ok("ggml-small-q5_1".into()));
+        s.drive_speech(&egui::Context::default());
+        assert_eq!(s.speech_run.take_switch().as_deref(), Some("ggml-small-q5_1"));
         drop(s);
         let _ = std::fs::remove_dir_all(&d);
     }
