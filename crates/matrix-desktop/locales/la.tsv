@@ -1006,6 +1006,7 @@ tab	Join	Intra
 	Turn microphone on	Microphonum accende
 	Turn camera on	Cameram accende
 	Turn camera off	Cameram exstingue
+	Switch camera	Cameram muta
 	Camera not available	Camera praesto non est
 	End call	Vocationem fini
 	Call failed	Vocatio defecit

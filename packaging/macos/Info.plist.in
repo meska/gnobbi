@@ -17,6 +17,7 @@
 <key>LSApplicationCategoryType</key><string>public.app-category.social-networking</string>
 <key>ITSAppUsesNonExemptEncryption</key><false/>
 <key>NSHighResolutionCapable</key><true/>
+<key>NSCameraUsageDescription</key><string>Gnobbi uses the camera for video calls.</string>
 <key>NSMicrophoneUsageDescription</key><string>Gnobbi uses the microphone for voice messages and calls.</string>
 <key>CFBundleURLTypes</key><array><dict>
 <key>CFBundleURLName</key><string>Matrix</string>

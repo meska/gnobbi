@@ -40,6 +40,8 @@ pub enum Press {
     Mute(bool),
     /// The camera state wanted.
     Camera(bool),
+    /// The other camera of a phone.
+    Flip,
     End,
     /// After a failure: call again, or put the bar away.
     Retry,
@@ -62,6 +64,9 @@ pub enum Cmd {
     Camera {
         id: u64,
         on: bool,
+    },
+    Flip {
+        id: u64,
     },
     Leave {
         id: u64,
@@ -229,6 +234,10 @@ impl Model {
                 c.camera = if on { Camera::On } else { Camera::Off };
                 Some(Cmd::Camera { id: c.id, on })
             }
+            Press::Flip => {
+                let c = self.call.as_ref().filter(|c| c.camera == Camera::On)?;
+                Some(Cmd::Flip { id: c.id })
+            }
             Press::Retry => {
                 let room = self.call.take_if(|c| c.failed.is_some())?.room;
                 self.start(room, now)
@@ -380,7 +389,9 @@ mod tests {
         m.update(Update::Media { id: 1, event: CallEvent::CameraFailed }, now);
         assert_eq!(m.camera(), Camera::Failed);
         assert_eq!(m.press(Press::Camera(true), now), Some(Cmd::Camera { id: 1, on: true }));
+        assert_eq!(m.press(Press::Flip, now), Some(Cmd::Flip { id: 1 }));
         assert_eq!(m.press(Press::Camera(false), now), Some(Cmd::Camera { id: 1, on: false }));
+        assert_eq!(m.press(Press::Flip, now), None, "camera off, nothing to switch");
         assert_eq!(m.camera(), Camera::Off);
     }
 

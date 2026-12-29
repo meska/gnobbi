@@ -2273,8 +2273,9 @@ impl App {
         let Some(phase) = s.calls.model.phase(std::time::Instant::now()) else { return };
         let room = s.calls.model.call.as_ref().and_then(|c| s.sidebar.rooms().iter().find(|r| r.scope.room_id.as_str() == c.room));
         let name = room.map_or_else(|| "Gnobbi".to_owned(), |r| r.name.clone());
-        let camera = cfg!(target_os = "linux").then(|| s.calls.model.camera());
-        if let Some(press) = calls::bar(ui, &calls::Bar { name: &name, phase, camera }, t) {
+        let camera = Some(s.calls.model.camera());
+        let flip = cfg!(any(target_os = "ios", target_os = "android"));
+        if let Some(press) = calls::bar(ui, &calls::Bar { name: &name, phase, camera, flip }, t) {
             s.calls.press(press);
             ui.ctx().request_repaint();
         }

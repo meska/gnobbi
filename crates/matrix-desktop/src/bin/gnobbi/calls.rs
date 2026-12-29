@@ -25,6 +25,8 @@ pub struct Bar<'a> {
     pub phase: Phase,
     /// `None`: this platform cannot send video.
     pub camera: Option<Camera>,
+    /// A phone has two cameras: the button to switch shows while ours is on.
+    pub flip: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,9 +94,10 @@ pub fn bar(ui: &mut egui::Ui, b: &Bar, t: &DesignTokens) -> Option<Press> {
     let lead = PAD + LEAD + 10.;
     // Large text, a long word («Erneut versuchen»), a narrow phone: the error line keeps the room.
     let word = if ui.available_width() - lead - high - word - 2. * m.gap - PAD < TEXT_MIN { high } else { word };
+    let flips = b.flip && b.camera == Some(Camera::On);
     // What the buttons at the end take, each with the gap before it.
     let taken = match b.phase {
-        Phase::Talking { .. } => (2. + f32::from(u8::from(b.camera.is_some()))) * (high + m.gap),
+        Phase::Talking { .. } => (2. + f32::from(u8::from(b.camera.is_some())) + f32::from(u8::from(flips))) * (high + m.gap),
         Phase::Failed(_) => high + word + 2. * m.gap,
         Phase::Calling | Phase::Connecting => high + m.gap,
     };
@@ -128,6 +131,9 @@ pub fn bar(ui: &mut egui::Ui, b: &Bar, t: &DesignTokens) -> Option<Press> {
                     if crate::icons::button_at(ui, slot(high), egui::Id::new("call-bar-camera"), icon, on, m.icon, label, None, true, 1.).clicked() {
                         press = Some(Press::Camera(!on));
                     }
+                }
+                if flips && crate::icons::button_at(ui, slot(high), egui::Id::new("call-bar-flip"), Icon::ArrowClockwise, false, m.icon, i18n::t("Switch camera"), None, true, 1.).clicked() {
+                    press = Some(Press::Flip);
                 }
             }
             Phase::Failed(_) => {
@@ -326,7 +332,7 @@ pub fn demo(ctx: &egui::Context, t: &DesignTokens) {
             });
         }));
         if let Some(phase) = phase {
-            bar(&mut ui, &Bar { name, phase, camera: cfg!(target_os = "linux").then_some(Camera::Off) }, t);
+            bar(&mut ui, &Bar { name, phase, camera: Some(Camera::On), flip: cfg!(any(target_os = "ios", target_os = "android")) }, t);
         }
         egui::CentralPanel::default().frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(12, 10))).show(&mut ui, |ui| {
             ui.spacing_mut().item_spacing.y = 8.;
@@ -373,7 +379,7 @@ mod tests {
         for i in 0..(width as usize / 10) {
             for events in click(pos2(5. + 10. * i as f32, 28.)) {
                 frame(&ctx, vec2(width, 500.), events, |ui| {
-                    if let Some(p) = bar(ui, &Bar { name: "Anna", phase, camera }, &matrix_desktop::DARK)
+                    if let Some(p) = bar(ui, &Bar { name: "Anna", phase, camera, flip: false }, &matrix_desktop::DARK)
                         && seen.last() != Some(&p)
                     {
                         seen.push(p);
@@ -427,7 +433,7 @@ mod tests {
             (Failed(CallError::ServerUnsupported), i18n::t("Calls are not available on this server").to_owned()),
         ] {
             let seen = texts(vec2(436., 500.), |ui| {
-                bar(ui, &Bar { name: "Anna", phase, camera: None }, &matrix_desktop::DARK);
+                bar(ui, &Bar { name: "Anna", phase, camera: None, flip: false }, &matrix_desktop::DARK);
             });
             // Name, state, and the word of «Retry» after a failure: nothing explains anything.
             let words: Vec<_> = seen.iter().filter(|s| s.chars().count() > 1).collect();
@@ -446,7 +452,7 @@ mod tests {
             let mut rows = 0;
             for _ in 0..3 {
                 let full = frame(&ctx, screen, vec![], |ui| {
-                    bar(ui, &Bar { name, phase, camera: Some(Camera::Off) }, &matrix_desktop::DARK);
+                    bar(ui, &Bar { name, phase, camera: Some(Camera::Off), flip: false }, &matrix_desktop::DARK);
                     let bounds = Rect::from_min_size(egui::Pos2::ZERO, screen).shrink2(vec2(PAD - 0.5, 0.));
                     crate::icons::assert_no_overlap(ui.ctx(), ui.layer_id(), bounds);
                     let rects = crate::icons::interactive_rects(ui.ctx(), ui.layer_id());
@@ -463,6 +469,19 @@ mod tests {
     }
 
     #[test]
+    fn the_switch_button_shows_only_on_a_phone_with_the_camera_on() {
+        let talking = Phase::Talking { secs: 5, muted: false, unreachable: false };
+        for (flip, camera, shown) in [(true, Camera::On, true), (true, Camera::Off, false), (false, Camera::On, false)] {
+            let ctx = crate::icons::test_context();
+            let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(Default::default(), egui::vec2(436., 700.))), ..Default::default() }, |ui| {
+                bar(ui, &Bar { name: "Anna", phase: talking, camera: Some(camera), flip }, &matrix_desktop::DARK);
+            });
+            assert_eq!(ctx.read_response(egui::Id::new("call-bar-flip")).is_some(), shown, "{flip} {camera:?}");
+            out.textures_delta.clear();
+        }
+    }
+
+    #[test]
     fn the_camera_button_asks_for_the_other_state() {
         let talking = Phase::Talking { secs: 5, muted: false, unreachable: false };
         for (touch, width) in [(false, 1280.), (true, 436.), (true, 291.)] {
@@ -473,7 +492,7 @@ mod tests {
         }
         crate::mobile::FORCE_TOUCH.set(false);
         let failed = texts(vec2(436., 500.), |ui| {
-            bar(ui, &Bar { name: "Anna", phase: talking, camera: Some(Camera::Failed) }, &matrix_desktop::DARK);
+            bar(ui, &Bar { name: "Anna", phase: talking, camera: Some(Camera::Failed), flip: false }, &matrix_desktop::DARK);
         });
         assert!(failed.contains(&i18n::t("Camera not available").to_owned()), "{failed:?}");
     }
@@ -553,7 +572,7 @@ mod tests {
         let mut text = Rect::NOTHING;
         for _ in 0..2 {
             frame(&ctx, vec2(260., 500.), vec![], |ui| {
-                bar(ui, &Bar { name: "Anna", phase: Phase::Failed(CallError::Media), camera: None }, &matrix_desktop::DARK);
+                bar(ui, &Bar { name: "Anna", phase: Phase::Failed(CallError::Media), camera: None, flip: false }, &matrix_desktop::DARK);
                 text = ui.ctx().read_response(egui::Id::new("call-bar-text")).map_or(Rect::NOTHING, |r| r.rect);
                 assert_eq!(crate::icons::interactive_rects(ui.ctx(), ui.layer_id()).len(), 2);
             });

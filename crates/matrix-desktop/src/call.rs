@@ -19,6 +19,7 @@ use matrix_call::CallCommand;
 enum Control {
     Mute(bool),
     Camera(bool),
+    Flip,
     Leave,
 }
 
@@ -36,6 +37,11 @@ impl CallSession {
 
     pub async fn camera(&self, on: bool) {
         let _ = self.control.send(Control::Camera(on)).await;
+    }
+
+    /// The other camera of a phone.
+    pub async fn flip_camera(&self) {
+        let _ = self.control.send(Control::Flip).await;
     }
 
     /// `Ended` follows on `events`.
@@ -71,6 +77,9 @@ pub async fn join_with(room: Room, audio: Audio, screen: Option<Screen>) -> Resu
                     }
                     Some(Control::Camera(on)) => {
                         let _ = media.send(CallCommand::Camera(on)).await;
+                    }
+                    Some(Control::Flip) => {
+                        let _ = media.send(CallCommand::FlipCamera).await;
                     }
                     Some(Control::Leave) | None => {
                         if let Some(call) = call.take() {
@@ -259,7 +268,7 @@ async fn serve(
                     }
                     None => updates.send(Update::Media { id, event: CallEvent::Ended(Some(CallError::Keys)) }),
                 },
-                Some(command @ (Cmd::Mute { id, .. } | Cmd::Camera { id, .. } | Cmd::Leave { id })) => {
+                Some(command @ (Cmd::Mute { id, .. } | Cmd::Camera { id, .. } | Cmd::Flip { id } | Cmd::Leave { id })) => {
                     if let Some(call) = calls.get(&id) {
                         let _ = call.send(command);
                     }
@@ -478,6 +487,7 @@ async fn one_call(
             command = controls.recv(), if open => match command {
                 Some(Cmd::Mute { muted, .. }) => session.mute(muted).await,
                 Some(Cmd::Camera { on, .. }) => session.camera(on).await,
+                Some(Cmd::Flip { .. }) => session.flip_camera().await,
                 Some(_) | None => {
                     open = false;
                     session.leave().await;

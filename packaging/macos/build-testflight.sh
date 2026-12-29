@@ -38,6 +38,7 @@ cat > "$OUT/app.entitlements" <<E2
 <!-- calls: WebRTC receives media on its own UDP ports -->
 <key>com.apple.security.network.server</key><true/>
 <key>com.apple.security.device.audio-input</key><true/>
+<key>com.apple.security.device.camera</key><true/>
 <key>com.apple.application-identifier</key><string>$APPID</string>
 <key>com.apple.developer.team-identifier</key><string>$TEAM</string>
 <key>keychain-access-groups</key><array><string>$APPID</string></array>

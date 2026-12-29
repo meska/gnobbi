@@ -2,7 +2,6 @@
 //! encryption. It only obeys [`CallCommand`]; who is in the call and which keys are good is
 //! decided by the signalling.
 
-#[cfg(target_os = "linux")]
 mod camera;
 mod video;
 
@@ -27,7 +26,6 @@ use livekit::webrtc::native::frame_cryptor::EncryptionState;
 use livekit::webrtc::video_stream::native::NativeVideoStream;
 use livekit::id::{ParticipantIdentity, TrackSid};
 use livekit::{PlatformAudio, Room, RoomEvent, RoomOptions};
-#[cfg(target_os = "linux")]
 use livekit::{
     options::VideoCodec,
     track::LocalVideoTrack,
@@ -80,6 +78,9 @@ pub unsafe fn init_android(vm: *mut std::ffi::c_void, context: *mut std::ffi::c_
         return false;
     };
     let context = unsafe { jni::objects::JObject::from_raw(context.cast()) };
+    if let Ok(mut env) = vm.attach_current_thread_permanently() {
+        camera::init(&mut env, &context);
+    }
     livekit::webrtc::android::initialize_android_context(&vm, &context)
 }
 
@@ -355,6 +356,9 @@ async fn connect(
     let mut options = RoomOptions::default();
     // We subscribe by hand, see `wanted`.
     options.auto_subscribe = false;
+    // On one shared connection, publishing our camera renegotiates what we receive and libwebrtc
+    // drops the sink of the other's video: it froze on the last picture.
+    options.single_peer_connection = false;
     options.encryption = encryption.map(|key_provider| E2eeOptions {
         encryption_type: EncryptionType::Gcm,
         key_provider,
@@ -395,15 +399,31 @@ impl Keys {
 }
 
 /// Our camera: published once, then muted and unmuted; the device runs only while on.
-#[cfg(target_os = "linux")]
 #[derive(Default)]
 struct Sending {
     published: Option<(livekit::track::LocalVideoTrack, NativeVideoSource)>,
     device: Option<camera::Camera>,
+    /// The rear camera of a phone instead of the front one.
+    back: bool,
 }
 
-#[cfg(target_os = "linux")]
 impl Sending {
+    /// To the other camera of the phone; nothing while off. `false`: it could not be turned on.
+    async fn flip(
+        &mut self,
+        room: &Room,
+        screen: &Screen,
+        failed: &mpsc::Sender<()>,
+    ) -> bool {
+        if self.device.is_none() {
+            return true;
+        }
+        self.back = !self.back;
+        // The device is free before the other one is opened.
+        self.device = None;
+        self.set(true, room, screen, failed).await
+    }
+
     /// `false`: it could not be turned on.
     async fn set(
         &mut self,
@@ -455,6 +475,7 @@ impl Sending {
         };
         let device = camera::Camera::start(
             &screen.camera,
+            self.back,
             source.clone(),
             screen.own.clone(),
             failed.clone(),
@@ -502,7 +523,8 @@ async fn run(
             Some(
                 CallCommand::Subscribe { .. }
                 | CallCommand::Publishers(_)
-                | CallCommand::Camera(_),
+                | CallCommand::Camera(_)
+                | CallCommand::FlipCamera,
             ) => {}
             Some(CallCommand::Leave) | None => return Ok(()),
         }
@@ -616,9 +638,7 @@ async fn run(
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     // Video tracks being shown, by their sid.
     let mut shown = HashMap::new();
-    #[cfg(target_os = "linux")]
     let mut sending = Sending::default();
-    #[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
     let (camera_failed, mut camera_failures) = mpsc::channel::<()>(1);
     let has_screen = screen.is_some();
     let takes = |publication: &livekit::publication::RemoteTrackPublication| {
@@ -644,18 +664,20 @@ async fn run(
                 Some(CallCommand::Mute(true)) => track.mute(),
                 Some(CallCommand::Mute(false)) => track.unmute(),
                 Some(CallCommand::Join { .. }) => {}
-                Some(CallCommand::Camera(on)) => {
-                    #[cfg(target_os = "linux")]
+                Some(command @ (CallCommand::Camera(_) | CallCommand::FlipCamera)) => {
                     let done = match &screen {
                         Some(screen) => {
-                            let done = sending.set(on, room, screen, &camera_failed).await;
+                            let done = match command {
+                                CallCommand::Camera(on) => {
+                                    sending.set(on, room, screen, &camera_failed).await
+                                }
+                                _ => sending.flip(room, screen, &camera_failed).await,
+                            };
                             keys.use_own(room);
                             done
                         }
                         None => false,
                     };
-                    #[cfg(not(target_os = "linux"))]
-                    let done = !on;
                     if !done {
                         let _ = events.try_send(CallEvent::CameraFailed);
                     }
@@ -738,7 +760,6 @@ async fn run(
                 }
             },
             Some(()) = camera_failures.recv() => {
-                #[cfg(target_os = "linux")]
                 sending.set(false, room, screen.as_ref().expect("a camera has a screen"), &camera_failed).await;
                 let _ = events.try_send(CallEvent::CameraFailed);
             }
@@ -898,7 +919,6 @@ async fn run(
             }
         }
     };
-    #[cfg(target_os = "linux")]
     drop(sending);
     if let Some(screen) = &screen {
         for (token, task) in shown.into_values() {

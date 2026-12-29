@@ -112,6 +112,7 @@ public class MainActivity extends NativeActivity {
 
     @Override
     protected void onCreate(Bundle state) {
+        shown = new java.lang.ref.WeakReference<>(this);
         super.onCreate(state);
         keyboardClosedOnEntry(getWindow());
         if (Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
@@ -259,6 +260,13 @@ public class MainActivity extends NativeActivity {
             Native.onMicPermission(results[0] == PackageManager.PERMISSION_GRANTED);
             return;
         }
+        if (code == CALL_CAMERA || code == CODE_CAMERA) {
+            if (results.length == 0) return; // as for the microphone: no answer
+            boolean granted = results[0] == PackageManager.PERMISSION_GRANTED;
+            if (code == CALL_CAMERA) Calls.cameraPermission(getApplicationContext(), granted);
+            else if (granted) takePhoto(); else Native.onShot("");
+            return;
+        }
         if (code == LOCATION_PERMISSION) {
             boolean granted = false;
             for (int r : results) granted |= r == PackageManager.PERMISSION_GRANTED; // fine or approximate: either one reads a position
@@ -276,6 +284,29 @@ public class MainActivity extends NativeActivity {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) return true;
         runOnUiThread(() -> requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, MIC));
         return false;
+    }
+
+    static final int CALL_CAMERA = 4;
+    private static final int CODE_CAMERA = 5;
+    private static java.lang.ref.WeakReference<MainActivity> shown = new java.lang.ref.WeakReference<>(null);
+
+    /** For a `calls` package's camera: false when there is no window to raise the prompt on. */
+    static boolean requestCamera(int code) {
+        MainActivity activity = shown.get();
+        if (activity == null) return false;
+        activity.requestPermissions(new String[] {Manifest.permission.CAMERA}, code);
+        return true;
+    }
+
+    /** True when this package declares CAMERA and it is not granted: the camera app's intent then fails. */
+    private boolean cameraMustBeGranted() {
+        if (granted(Manifest.permission.CAMERA)) return false;
+        try {
+            String[] declared = getPackageManager().getPackageInfo(getPackageName(), PackageManager.GET_PERMISSIONS).requestedPermissions;
+            return declared != null && java.util.Arrays.asList(declared).contains(Manifest.permission.CAMERA);
+        } catch (PackageManager.NameNotFoundException e) {
+            return false;
+        }
     }
 
     private static final int LOCATION_PERMISSION = 3; // MIC is 2
@@ -594,12 +625,16 @@ public class MainActivity extends NativeActivity {
     private static final int SHOT = 0x4752;
 
     /**
-     * Called by the engine over JNI: the camera app takes one picture of the other device's verification code. No CAMERA permission
-     * is declared on purpose: with it declared and not granted the camera intent fails, without it the camera app has its own.
+     * Called by the engine over JNI: the camera app takes one picture of the other device's verification code. With CAMERA declared
+     * (`calls` packages) and not granted the camera intent fails, so it is asked first; without it the camera app has its own.
      * The answer is Native.onShot with the picture's path, empty when closed.
      */
     public boolean takePhoto() {
         runOnUiThread(() -> {
+            if (cameraMustBeGranted()) {
+                requestPermissions(new String[] {Manifest.permission.CAMERA}, CODE_CAMERA);
+                return;
+            }
             File dir = new File(getCacheDir(), "shot");
             dir.mkdirs();
             new File(dir, "code.jpg").delete(); // a leftover of a process that died with the camera open

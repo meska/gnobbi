@@ -66,6 +66,11 @@ final class Calls {
         return true;
     }
 
+    /** The answer to the camera prompt of a call. */
+    static void cameraPermission(Context ctx, boolean granted) {
+        CallCamera.permission(ctx, granted);
+    }
+
     /** From the engine: this ring stopped by itself. */
     static void ringOver(Context ctx, String event) {
         RingService.over(event);

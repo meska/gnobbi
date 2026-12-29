@@ -1,3 +1,4 @@
 "NSLocationWhenInUseUsageDescription" = "Gnobbi usa la tua posizione una sola volta, solo quando scegli di inviarla in una chat.";
 "NSPhotoLibraryUsageDescription" = "Gnobbi mostra le tue foto e i tuoi video recenti per inviarli.";
 "NSMicrophoneUsageDescription" = "Gnobbi usa il microfono per i messaggi vocali e le chiamate.";
+"NSCameraUsageDescription" = "Gnobbi usa la fotocamera per le videochiamate e per leggere il codice QR di verifica.";

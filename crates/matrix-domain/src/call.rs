@@ -29,6 +29,8 @@ pub enum CallCommand {
     Mute(bool),
     /// Turn our camera on or off.
     Camera(bool),
+    /// The other camera of a phone.
+    FlipCamera,
     /// Disconnect. Always the last command.
     Leave,
 }
@@ -64,6 +66,7 @@ impl std::fmt::Debug for CallCommand {
             } => write!(f, "SetKey {{ identity: {identity:?}, index: {index} }}"),
             Self::Mute(muted) => write!(f, "Mute({muted})"),
             Self::Camera(on) => write!(f, "Camera({on})"),
+            Self::FlipCamera => f.write_str("FlipCamera"),
             Self::Leave => f.write_str("Leave"),
         }
     }
