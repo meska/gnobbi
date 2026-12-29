@@ -41,7 +41,7 @@ fn asked(s: &Session) -> Vec<(RoomScope, Option<SharedTab>)> {
 
 fn feed_picture(s: &mut Session) {
     let item = SharedItem { event_id: "$pic:t.invalid".into(), kind: SharedKind::Image, sender: "@a:t.invalid".into(), sender_name: "A".into(), ts: 1, name: "pic".into(), size: Some(1 << 10), duration_ms: None, url: None, thread_root: None };
-    assert!(s.handle_result(OperationResult::SharedMedia { scope: bots(), tab: SharedTab::Media, state: SharedState { items: vec![item], more: MoreHits::None, next: None } }));
+    assert!(s.handle_result(OperationResult::SharedMedia { scope: bots(), tab: SharedTab::Media, state: SharedState { items: vec![item], more: MoreHits::None, next: None, jump: None } }));
 }
 
 /// The media read waiting to leave: (room, original).

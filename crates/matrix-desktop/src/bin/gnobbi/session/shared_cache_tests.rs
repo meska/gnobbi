@@ -13,7 +13,7 @@ fn item(id: &str, ts: u64) -> SharedItem {
 }
 
 fn st(items: &[(&str, u64)], more: MoreHits) -> SharedState {
-    SharedState { items: items.iter().map(|(id, ts)| item(id, *ts)).collect(), more, next: Some("t_older".into()) }
+    SharedState { items: items.iter().map(|(id, ts)| item(id, *ts)).collect(), more, next: Some("t_older".into()), jump: None }
 }
 
 fn session() -> Session {
@@ -220,7 +220,7 @@ fn switching_between_photos_and_videos_asks_the_engine_nothing_and_news_and_reda
     s.open_shared(Tab::Videos);
     assert!(s.op_queue.is_empty(), "a switch asked the engine");
     assert_eq!(more(&s), MoreHits::Loading);
-    feed(&mut s, &sc, SharedState { items: vec![clip("$v", 20), item("$p", 10)], more: MoreHits::Available, next: Some("t".into()) });
+    feed(&mut s, &sc, SharedState { items: vec![clip("$v", 20), item("$p", 10)], more: MoreHits::Available, next: Some("t".into()), jump: None });
     let shown = |s: &Session| s.shared.as_ref().unwrap().viewer_items().iter().map(|i| i.id.as_str().to_owned()).collect::<Vec<_>>();
     assert_eq!(shown(&s), ["$v"]);
     news(&mut s, &sc, SharedLive { added: vec![(SharedTab::Media, clip("$v2", 30)), (SharedTab::Media, item("$p2", 40))], ..Default::default() });
@@ -282,7 +282,7 @@ fn the_message_icon_of_a_thread_item_still_opens_its_thread_when_the_list_came_f
     s.open_shared(Tab::Photos);
     let mut in_thread = item("$in", 20);
     in_thread.thread_root = Some("$root".into());
-    feed(&mut s, &sc, SharedState { items: vec![in_thread, item("$main", 10)], more: MoreHits::Available, next: Some("t".into()) });
+    feed(&mut s, &sc, SharedState { items: vec![in_thread, item("$main", 10)], more: MoreHits::Available, next: Some("t".into()), jump: None });
     s.close_shared(sc.clone());
     reopen(&mut s, &sc);
     assert_eq!(s.shared.as_ref().unwrap().items[0].thread_root.as_deref(), Some("$root"), "the cache dropped the thread root");

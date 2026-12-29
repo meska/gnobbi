@@ -272,6 +272,9 @@ pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::pa
                 let direct = s.shared.as_ref().is_some_and(|x| x.direct);
                 link = link.take().or(crate::layout::side_panel(ui, "shared", Some(300.), 0., |ui, width, _| s.shared_view(ui, width, false, crate::shared::columns(true), t)));
                 if direct && s.window_view() != Some(scope) { w.info_open = false; }
+                if s.calendar_window() == Some(scope) && let Some(cal) = &mut s.date.calendar && let Some(action) = crate::calendar::show(ui.ctx(), cal, t) {
+                    s.calendar_action(action, false);
+                }
             } else if w.info_open {
                 let (mut out, mut alias_action, mut back, mut ask_version) = (crate::info::Out::default(), None, false, false);
                 crate::layout::side_panel(ui, "info", Some(300.), 0., |ui, width, _| { crate::dir::panel_end("info").exact_size(width).resizable(false).show_separator_line(false).frame(crate::bar(t)).show(ui, |ui| crate::dir::scope(ui, |ui| {

@@ -20,6 +20,10 @@ type Pictures = std::sync::mpsc::Receiver<Vec<(u32, egui::ColorImage)>>;
 pub struct GoDate {
     /// The room asked about and its first message's time; `None` while the answer is out.
     range: Option<(RoomScope, Option<Result<u64, DateError>>)>,
+    /// The same for the room of the media gallery, which can be another one (a room's own window).
+    gallery_range: Option<(RoomScope, Option<Result<u64, DateError>>)>,
+    /// The open calendar is the gallery's: a day opens its list, not the chat.
+    gallery: bool,
     pub calendar: Option<calendar::Calendar>,
     /// A chosen day whose chat is on its way.
     pub opening: Option<RoomScope>,
@@ -37,6 +41,11 @@ impl GoDate {
     #[cfg(test)]
     pub(super) fn request(&self) -> u64 {
         self.request
+    }
+
+    /// The calendar on screen is the gallery's.
+    pub(super) fn gallery_open(&self) -> bool {
+        self.gallery && self.calendar.is_some()
     }
 
     /// Another room: all forgotten but the count of what was asked.
@@ -78,6 +87,7 @@ impl Session {
 
     /// Asks, once per room, whether the server can go to a date; a failure is asked again when the search is opened again.
     pub(super) fn queue_date_range(&mut self) {
+        self.queue_gallery_range();
         if !self.search_open {
             if matches!(self.date.range, Some((_, Some(Err(DateError::Unavailable))))) {
                 self.date.range = None;
@@ -91,20 +101,62 @@ impl Session {
         }
     }
 
+    /// The same question for the gallery, while it is on screen.
+    fn queue_gallery_range(&mut self) {
+        let Some(scope) = self.shared.as_ref().map(|s| &s.scope) else {
+            if matches!(self.date.gallery_range, Some((_, Some(Err(DateError::Unavailable))))) {
+                self.date.gallery_range = None;
+            }
+            return;
+        };
+        if self.date.gallery_range.as_ref().is_none_or(|(asked, _)| asked != scope) {
+            self.date.gallery_range = Some((scope.clone(), None));
+            self.op_queue.push(OperationCommand::DateRange { scope: scope.clone() });
+        }
+    }
+
+    /// The calendar button of the gallery of `scope` shows.
+    pub(super) fn gallery_calendar_for(&self, scope: &RoomScope) -> bool {
+        matches!(&self.date.gallery_range, Some((asked, Some(Ok(_)))) if asked == scope)
+    }
+
+    #[cfg(test)]
+    pub fn gallery_calendar_ready(&self) -> bool {
+        self.shared.as_ref().is_some_and(|s| self.gallery_calendar_for(&s.scope))
+    }
+
     pub fn open_calendar(&mut self) {
         let Some((_, Some(Ok(first_ms)))) = self.date.range else { return };
+        self.show_calendar(first_ms, false);
+    }
+
+    pub fn open_gallery_calendar(&mut self) {
+        let Some((_, Some(Ok(first_ms)))) = self.date.gallery_range else { return };
+        self.show_calendar(first_ms, true);
+    }
+
+    /// The room's window the open calendar belongs to; `None`: the main one.
+    pub fn calendar_window(&self) -> Option<&RoomScope> {
+        self.shared.as_ref().filter(|s| self.date.gallery && s.in_window).map(|s| &s.scope)
+    }
+
+    fn calendar_scope(&self) -> Option<&RoomScope> {
+        if self.date.gallery { self.shared.as_ref().map(|s| &s.scope) } else { self.draft_scope.as_ref() }
+    }
+
+    fn show_calendar(&mut self, first_ms: u64, gallery: bool) {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
         let Some(valid) = days::valid_days(&chrono::Local, first_ms, now) else { return };
         let mut cal = calendar::Calendar::new(*valid.start(), *valid.end());
         cal.week_start = matrix_desktop::time_fmt::week_start();
         let month = cal.month;
-        self.date.calendar = Some(cal);
+        (self.date.calendar, self.date.gallery) = (Some(cal), gallery);
         self.ask_pictures(month);
     }
 
     fn ask_pictures(&mut self, (year, month): (i32, u32)) {
         self.date.pictures = None;
-        if let Some(scope) = self.draft_scope.clone() {
+        if let Some(scope) = self.calendar_scope().cloned() {
             // Only what the device already holds: no request leaves it.
             self.op_queue.push(OperationCommand::DayThumbs { scope, bounds: days::month_bounds(&chrono::Local, year, month) });
         }
@@ -121,6 +173,7 @@ impl Session {
                     self.ask_pictures(month);
                 }
             }
+            calendar::Action::Day(date) if self.date.gallery => self.jump_shared(date),
             calendar::Action::Day(date) => self.open_date(date, one_column),
         }
     }
@@ -188,8 +241,10 @@ impl Session {
     pub(super) fn date_result(&mut self, result: OperationResult) -> Result<bool, OperationResult> {
         match result {
             OperationResult::DateRange { scope, result } => {
-                if let Some((asked, answer)) = &mut self.date.range && *asked == scope {
-                    *answer = Some(result);
+                for (asked, answer) in [&mut self.date.range, &mut self.date.gallery_range].into_iter().flatten() {
+                    if *asked == scope {
+                        *answer = Some(result);
+                    }
                 }
             }
             OperationResult::DayThumbs { scope, bounds, thumbs } => self.decode_pictures(scope, bounds, thumbs),
@@ -200,7 +255,8 @@ impl Session {
     }
 
     fn decode_pictures(&mut self, scope: RoomScope, bounds: Vec<u64>, thumbs: Vec<DayThumb>) {
-        let Some(cal) = self.date.calendar.as_mut().filter(|_| self.draft_scope.as_ref() == Some(&scope)) else { return };
+        if self.calendar_scope() != Some(&scope) { return }
+        let Some(cal) = self.date.calendar.as_mut() else { return };
         let (year, month) = cal.month;
         if days::month_bounds(&chrono::Local, year, month) != bounds {
             return;

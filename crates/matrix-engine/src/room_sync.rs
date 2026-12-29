@@ -808,6 +808,20 @@ impl RoomListWorker {
                                     }
                                     continue;
                                 }
+                                OperationCommand::NewerSharedMedia => {
+                                    if let Some((_, _, m)) = &mut shared {
+                                        m.newer();
+                                    }
+                                    continue;
+                                }
+                                OperationCommand::JumpSharedMedia { scope, tab, before_ms } => {
+                                    shared = matrix_sdk::ruma::RoomId::parse(scope.room_id.as_str()).ok().filter(|_| scope.account_id == account).map(|id| {
+                                        shared_watched.insert(id.clone());
+                                        (scope, tab, crate::shared_media::SharedMedia::jump(operation_client.clone(), id, tab, before_ms))
+                                    });
+                                    shared_rx = shared.as_ref().map(|(_, _, m)| m.subscribe());
+                                    continue;
+                                }
                                 OperationCommand::SearchAllMessages { term } => {
                                     everywhere.set_query(&term);
                                     continue;

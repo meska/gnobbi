@@ -117,11 +117,21 @@ pub struct State {
     sought: Option<u64>,
     /// The list's id at the last frame, for the page keys.
     area: Option<egui::Id>,
+    /// The room's calendar can be opened: the server has `timestamp_to_event` and said when the room began.
+    pub calendar: bool,
+    /// Opened on a date (the instant the chosen day ends): the list may stop short of the live end. The viewer reads it too.
+    pub jump: Option<u64>,
+    /// The newer side of a list opened on a date; `None` once the live end is held.
+    pub newer: MoreHits,
+    /// Where the engine's two sides go on, for a list opened on a date that a new engine must take over.
+    tokens: (Option<String>, Option<String>),
+    /// The view was further than a quarter of a screen from the top at the last frame.
+    below: bool,
 }
 
 impl State {
     pub fn new(scope: matrix_domain::RoomScope, tab: Tab) -> Self {
-        Self { scope, tab, in_window: false, direct: false, items: Vec::new(), more: MoreHits::Loading, visible: Vec::new(), goal: None, reveal: None, lit: None, top: None, hold: None, sought: None, area: None }
+        Self { scope, tab, in_window: false, direct: false, items: Vec::new(), more: MoreHits::Loading, visible: Vec::new(), goal: None, reveal: None, lit: None, top: None, hold: None, sought: None, area: None, calendar: false, jump: None, newer: MoreHits::None, tokens: Default::default(), below: false }
     }
 
     /// The item that says where the view is, for a later `restore`; `None` at the top of the list.
@@ -172,7 +182,23 @@ impl State {
     }
 
     pub fn set(&mut self, state: SharedState) {
-        (self.items, self.more) = (state.items, state.more);
+        let (newer, token) = state.jump.map_or((MoreHits::None, None), |j| (j.newer_more, j.newer));
+        (self.items, self.more, self.newer, self.tokens) = (state.items, state.more, newer, (state.next, token));
+    }
+
+    /// What a new engine needs to go on with a list opened on `before_ms`; `None` if the date was never found, so it is asked again.
+    /// shortcut: a new engine before the first newer page loses the event at the date itself; carry it in `SharedJump` if reported.
+    pub fn resumable(&mut self, before_ms: u64) -> Option<SharedState> {
+        if self.tokens == (None, None) && self.more != MoreHits::None {
+            return None;
+        }
+        // What was being read died with the old engine.
+        for side in [&mut self.more, &mut self.newer] {
+            if *side == MoreHits::Loading { *side = MoreHits::Available; }
+        }
+        let (next, newer) = self.tokens.clone();
+        let jump = matrix_engine::operations::SharedJump { before_ms, newer, newer_more: self.newer };
+        Some(SharedState { items: self.items.clone(), more: self.more, next, jump: Some(jump) })
     }
 
     /// The engine's answer over what is held. A refresh reads only the newest window, so it never shortens the list: the held items older
@@ -246,6 +272,10 @@ pub struct Out {
     pub cancel: bool,
     pub link: Option<matrix_desktop::SafeWebUrl>,
     pub more: bool,
+    /// The calendar button.
+    pub calendar: bool,
+    /// The reader asks for what is newer than a list opened on a date holds.
+    pub newer: bool,
 }
 
 fn tab_label(tab: Tab) -> &'static str {
@@ -271,7 +301,17 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, pictures: &crate::timeline::Pictu
         if crate::icons::button(ui, crate::icons::Icon::CaretLeft, false, i18n::t("Back")).clicked() {
             out.back = true;
         }
-        let w = ((ui.available_width() - 12. - 3. * ui.spacing().item_spacing.x) / 4.).max(0.);
+        let (calendar, mut edge) = (st.calendar, 4.);
+        let room = |ui: &egui::Ui, edge: f32| {
+            let after = if calendar { edge + crate::metrics::button() + ui.spacing().item_spacing.x } else { 12. };
+            ((ui.available_width() - after - 3. * ui.spacing().item_spacing.x) / 4.).max(0.)
+        };
+        // The calendar takes its share of a narrow phone: the air between and inside the tabs goes before their names do.
+        let name = |ui: &egui::Ui, tab| crate::list::one_line(ui, tab_label(tab), crate::metrics::get().body, rgb(t.text), f32::INFINITY).size().x;
+        if calendar && [Tab::Photos, Tab::Videos, Tab::Files, Tab::Links].into_iter().any(|tab| name(ui, tab) + 2. * ui.spacing().button_padding.x > room(ui, 4.)) {
+            (ui.spacing_mut().item_spacing.x, ui.spacing_mut().button_padding.x, edge) = (2., 0., 0.);
+        }
+        let w = room(ui, edge);
         for tab in [Tab::Photos, Tab::Videos, Tab::Files, Tab::Links] {
             let on = st.tab == tab;
             // Sized, not `min_size`: a label wider than `w` is cut, it does not push the next tabs out.
@@ -279,13 +319,22 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, pictures: &crate::timeline::Pictu
                 out.tab = Some(tab);
             }
         }
+        if st.calendar && crate::icons::button(ui, crate::icons::Icon::CalendarBlank, false, i18n::t("Calendar")).clicked() {
+            out.calendar = true;
+        }
     });
     ui.add_space(8.);
     st.visible.clear();
     let tab = st.tab;
     // An animated area moves a frame late even for an instant scroll; only the viewer's `reveal` wants the animation.
     let area = egui::ScrollArea::vertical().id_salt(("shared", tab as u8)).auto_shrink(false).animated(st.reveal.is_some()).show(ui, |ui| {
-        let scrolled = ui.clip_rect().top() - ui.cursor().top() > 8.;
+        let offset = ui.clip_rect().top() - ui.cursor().top();
+        let scrolled = offset > 8.;
+        // A list opened on a date grows upwards only when the reader goes there: asked on arriving near the top, or on pushing up at it.
+        let near = offset < ui.clip_rect().height() / 4.;
+        let up = ui.input(|i| i.smooth_scroll_delta().y > 0. || i.pointer.is_decidedly_dragging() && i.pointer.delta().y > 0. || i.key_pressed(egui::Key::PageUp) || i.key_pressed(egui::Key::Home));
+        let arrived = std::mem::replace(&mut st.below, !near);
+        let mut ask_newer = near && (up || arrived);
         ui.add_space(2.);
         let width = ui.available_width();
         // A finger, the wheel or a page key says where to be: nothing is brought back over it.
@@ -293,7 +342,8 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, pictures: &crate::timeline::Pictu
             (st.hold, st.sought) = (None, None);
         }
         // Items came in or left above the first one on screen (news, a refresh): it stays where it was.
-        if st.hold.is_none() && scrolled && let Some((id, dy, at)) = &st.top
+        // A list opened on a date keeps its place at the very top too: what arrives there is newer than what was chosen.
+        if st.hold.is_none() && (scrolled || st.jump.is_some()) && let Some((id, dy, at)) = &st.top
             && shown(&st.items, tab, &chrono::Local).iter().position(|i| &i.event_id == id).is_some_and(|now| now != *at)
         {
             st.hold = Some((id.clone(), *dy));
@@ -305,6 +355,19 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, pictures: &crate::timeline::Pictu
         let mut at = 0;
         let month = |i: &SharedItem| time_fmt::month_in(i.ts, &chrono::Local);
         let (now, mut last) = (time_fmt::now_ms(), None);
+        match st.newer {
+            MoreHits::Loading => {
+                ui.vertical_centered(|ui| ui.spinner());
+            }
+            MoreHits::Failed => out.newer |= retry(ui),
+            MoreHits::Available | MoreHits::None => {}
+        }
+        // Nothing of this tab up to the date: the newer side is all there is to show.
+        ask_newer |= st.more == MoreHits::None && !items.iter().any(|i| tab.holds(i.kind));
+        if ask_newer && st.newer == MoreHits::Available {
+            out.newer = true;
+            ui.ctx().request_repaint();
+        }
         match st.tab {
             Tab::Photos | Tab::Videos => {
                 let s = side(width, cols);
@@ -433,13 +496,9 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, pictures: &crate::timeline::Pictu
             MoreHits::Loading => {
                 ui.vertical_centered(|ui| ui.spinner());
             }
-            MoreHits::Failed => {
-                ui.vertical_centered(|ui| {
-                    if ui.add(egui::Button::new(i18n::t("Retry")).min_size(Vec2::splat(crate::mobile::target(0.)))).clicked() { out.more = true; }
-                });
-            }
+            MoreHits::Failed => out.more |= retry(ui),
             MoreHits::Available => {}
-            MoreHits::None if !st.items.iter().any(|i| tab.holds(i.kind)) => {
+            MoreHits::None if st.newer == MoreHits::None && !st.items.iter().any(|i| tab.holds(i.kind)) => {
                 ui.vertical_centered(|ui| ui.label(RichText::new(i18n::t("No results")).color(rgb(t.secondary))));
             }
             MoreHits::None => {}
@@ -449,6 +508,11 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, pictures: &crate::timeline::Pictu
     st.area = Some(area.id);
     crate::touch_list::after(ui.ctx(), &area);
     out
+}
+
+/// «Retry» alone on its line, at the end of the list that did not load.
+fn retry(ui: &mut egui::Ui) -> bool {
+    ui.vertical_centered(|ui| ui.add(egui::Button::new(i18n::t("Retry")).min_size(Vec2::splat(crate::mobile::target(0.)))).clicked()).inner
 }
 
 /// Debug builds, GNOBBI_EGUI_VIEW=shared-months[-empty] (GNOBBI_EGUI_SHARED_TAB=videos|files|links picks the tab): the panel alone over
@@ -490,7 +554,8 @@ pub fn demo(ctx: &egui::Context, t: &DesignTokens) {
                     items.push(SharedItem { event_id: id, kind, sender: "@anna:x".into(), sender_name: "Anna".into(), ts, name, size: Some(1_480_000), duration_ms: Some(65_000 + 7_000 * u64::from(n)), url, thread_root: None });
                 }
             }
-            st.set(SharedState { items, more: MoreHits::None, next: None });
+            st.set(SharedState { items, more: MoreHits::None, next: None, jump: None });
+            st.calendar = true;
             (st, pictures)
         });
         let (all, safe, single) = (ctx.viewport_rect(), ctx.content_rect(), crate::layout::compact(ctx));
@@ -559,7 +624,7 @@ mod tests {
 
     #[test]
     fn a_month_is_named_once_over_pages_and_refreshes_and_leaves_with_its_last_item() {
-        let page = |ids: &[(&str, u64)], more| SharedState { items: ids.iter().map(|(id, ts)| dated(id, SharedKind::Image, *ts)).collect(), more, next: None };
+        let page = |ids: &[(&str, u64)], more| SharedState { items: ids.iter().map(|(id, ts)| dated(id, SharedKind::Image, *ts)).collect(), more, next: None, jump: None };
         let (march, feb, dec) = (at(2020, 3, 20), at(2020, 2, 10), at(2019, 12, 24));
         let mut st = State::new(scope(), Tab::Photos);
         st.set(page(&[("$m2", march), ("$m1", at(2020, 3, 2)), ("$f1", feb)], MoreHits::Available));
@@ -589,7 +654,7 @@ mod tests {
     #[test]
     fn a_month_name_is_small_and_close_to_its_items() {
         let mut st = State::new(scope(), Tab::Photos);
-        st.set(SharedState { items: vec![dated("$m", SharedKind::Image, at(2020, 3, 2)), dated("$f", SharedKind::Image, at(2020, 2, 2))], more: MoreHits::None, next: None });
+        st.set(SharedState { items: vec![dated("$m", SharedKind::Image, at(2020, 3, 2)), dated("$f", SharedKind::Image, at(2020, 2, 2))], more: MoreHits::None, next: None, jump: None });
         let ctx = crate::icons::test_context();
         let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0., 0.), egui::vec2(360., 700.))), ..Default::default() }, |ui| {
             ui.spacing_mut().interact_size.y = 44.;
@@ -667,13 +732,14 @@ mod tests {
             i18n::apply(i18n::Preference::Fixed(lang.code), None);
             for width in [291., 353., 420., 436.] {
                 let mut st = State::new(scope(), Tab::Photos);
+                st.calendar = true;
                 let out = crate::media_cards::probe::bounds(egui::vec2(width, 700.), |ui| { show(ui, &mut st, &Default::default(), None, &Default::default(), 3, &matrix_desktop::LIGHT); });
                 // Found by full name: a cut label still reads whole to a screen reader.
-                let row = ["Back", "Photos", "Videos", "Files", "Links"].map(|k| out.iter().find(|n| n.0 && n.1 == i18n::t(k)).unwrap_or_else(|| panic!("{} {width}: no «{k}»: {out:?}", lang.code)).2);
-                let fits = row[0].left() >= -0.5 && row[4].right() <= width + 0.5
+                let row = ["Back", "Photos", "Videos", "Files", "Links", "Calendar"].map(|k| out.iter().find(|n| n.0 && n.1 == i18n::t(k)).unwrap_or_else(|| panic!("{} {width}: no «{k}»: {out:?}", lang.code)).2);
+                let fits = row[0].left() >= -0.5 && row[5].right() <= width + 0.5
                     && row.windows(2).all(|w| w[0].right() <= w[1].left() + 0.5)
                     && row.iter().all(|r| (r.center().y - row[0].center().y).abs() < 1.);
-                if !fits { bad.push(format!("{} {width}: right edge {}", lang.code, row[4].right())); }
+                if !fits { bad.push(format!("{} {width}: right edge {}", lang.code, row[5].right())); }
             }
         }
         i18n::apply(i18n::Preference::Fixed("en"), None);
@@ -736,7 +802,7 @@ mod tests {
     }
 
     fn held(n: usize) -> SharedState {
-        SharedState { items: (0..n).map(|i| picture(&format!("$e{i}"), SharedKind::Image)).collect(), more: MoreHits::Available, next: None }
+        SharedState { items: (0..n).map(|i| picture(&format!("$e{i}"), SharedKind::Image)).collect(), more: MoreHits::Available, next: None, jump: None }
     }
 
     #[test]
@@ -785,7 +851,7 @@ mod tests {
         let mut st = State::new(scope(), Tab::Files);
         let mut file = picture("$f", SharedKind::File);
         (file.name, file.size) = ("a.pdf".into(), Some(1 << 20));
-        st.set(SharedState { items: vec![file], more: MoreHits::None, next: None });
+        st.set(SharedState { items: vec![file], more: MoreHits::None, next: None, jump: None });
         let (pictures, mut out) = (crate::timeline::Pictures::default(), Out::default());
         let (_, tip) = crate::media_cards::probe::press(egui::vec2(360., 700.), Some(label), |ui| {
             let o = show(ui, &mut st, &pictures, running.clone(), &Default::default(), 3, &matrix_desktop::LIGHT);
@@ -814,7 +880,7 @@ mod tests {
         let mut st = State::new(scope(), Tab::Photos);
         let mut clip = picture("$clip", SharedKind::Video);
         clip.duration_ms = Some(65_000);
-        st.set(SharedState { items: vec![picture("$a", SharedKind::Image), clip, picture("$b", SharedKind::Image)], more: MoreHits::None, next: None });
+        st.set(SharedState { items: vec![picture("$a", SharedKind::Image), clip, picture("$b", SharedKind::Image)], more: MoreHits::None, next: None, jump: None });
         for (tab, want) in [(Tab::Photos, vec![("$a", false), ("$b", false)]), (Tab::Videos, vec![("$clip", true)])] {
             st.tab = tab;
             let opened: Vec<_> = taps(&mut st, 3).into_iter().filter_map(|o| o.picture).collect();
@@ -826,7 +892,7 @@ mod tests {
         let mut st = State::new(scope(), Tab::Links);
         let mut link = picture("$l", SharedKind::Link);
         (link.name, link.url) = ("guarda https://example.org/x".into(), Some("https://example.org/x".into()));
-        st.set(SharedState { items: vec![link], more: MoreHits::None, next: None });
+        st.set(SharedState { items: vec![link], more: MoreHits::None, next: None, jump: None });
         let urls: Vec<_> = taps(&mut st, 3).into_iter().filter_map(|o| o.link).collect();
         assert!(!urls.is_empty() && urls.iter().all(|u| u.as_str() == "https://example.org/x"));
     }
@@ -844,7 +910,7 @@ mod tests {
     #[test]
     fn a_failed_tile_offers_retry_and_the_press_does_not_open_the_picture() {
         let mut st = State::new(scope(), Tab::Photos);
-        st.set(SharedState { items: vec![picture("$a", SharedKind::Image)], more: MoreHits::None, next: None });
+        st.set(SharedState { items: vec![picture("$a", SharedKind::Image)], more: MoreHits::None, next: None, jump: None });
         let (mut opened, mut retried) = (false, Vec::new());
         crate::media_cards::probe::press(egui::vec2(360., 700.), Some(i18n::t("Retry")), |ui| {
             crate::media_cards::set_failed(ui.ctx(), ["$a".to_owned()].into());
@@ -857,7 +923,7 @@ mod tests {
     #[test]
     fn a_cell_whose_media_is_gone_leaves_the_grid_and_the_others_keep_their_order() {
         let mut st = State::new(scope(), Tab::Photos);
-        st.set(SharedState { items: ["$a", "$b", "$c", "$d"].map(|id| picture(id, SharedKind::Image)).into(), more: MoreHits::None, next: None });
+        st.set(SharedState { items: ["$a", "$b", "$c", "$d"].map(|id| picture(id, SharedKind::Image)).into(), more: MoreHits::None, next: None, jump: None });
         let drawn = |st: &mut State| {
             crate::media_cards::probe::press(egui::vec2(360., 700.), None, |ui| { show(ui, st, &Default::default(), None, &Default::default(), 3, &matrix_desktop::LIGHT); });
             st.visible.iter().map(|e| e.as_str().to_owned()).collect::<Vec<_>>()
@@ -872,7 +938,7 @@ mod tests {
     #[test]
     fn the_viewer_steps_only_through_the_tab_it_was_opened_from() {
         let mut st = State::new(scope(), Tab::Photos);
-        st.set(SharedState { items: vec![picture("$new", SharedKind::Image), picture("$clip", SharedKind::Video), picture("$old", SharedKind::Image), picture("$clip2", SharedKind::Video)], more: MoreHits::None, next: None });
+        st.set(SharedState { items: vec![picture("$new", SharedKind::Image), picture("$clip", SharedKind::Video), picture("$old", SharedKind::Image), picture("$clip2", SharedKind::Video)], more: MoreHits::None, next: None, jump: None });
         let ids = |st: &State| st.viewer_items().iter().map(|i| (i.id.as_str().to_owned(), i.video)).collect::<Vec<_>>();
         assert_eq!(ids(&st), [("$new".into(), false), ("$old".into(), false)]);
         assert_eq!(st.viewer_items()[0].name, i18n::t("image"));
@@ -884,7 +950,7 @@ mod tests {
     fn a_tab_with_nothing_of_its_kind_says_no_results() {
         for (tab, held) in [(Tab::Videos, SharedKind::Image), (Tab::Photos, SharedKind::Video)] {
             let mut st = State::new(scope(), tab);
-            st.set(SharedState { items: vec![picture("$a", held)], more: MoreHits::None, next: None });
+            st.set(SharedState { items: vec![picture("$a", held)], more: MoreHits::None, next: None, jump: None });
             let ctx = crate::icons::test_context();
             let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0., 0.), egui::vec2(436., 700.))), ..Default::default() }, |ui| {
                 show(ui, &mut st, &Default::default(), None, &Default::default(), 3, &matrix_desktop::LIGHT);
@@ -901,7 +967,7 @@ mod tests {
         let mut st = State::new(scope(), Tab::Files);
         let mut file = picture("$f", SharedKind::File);
         (file.name, file.size) = ("relazione.pdf".into(), Some(1 << 20));
-        st.set(SharedState { items: vec![file], more: MoreHits::None, next: None });
+        st.set(SharedState { items: vec![file], more: MoreHits::None, next: None, jump: None });
         let (pictures, mut out) = (crate::timeline::Pictures::default(), Out::default());
         let tapped = crate::media_cards::probe::tap_export(egui::vec2(360., 700.), |ui| {
             let o = show(ui, &mut st, &pictures, None, &Default::default(), 3, &matrix_desktop::LIGHT);
@@ -911,5 +977,100 @@ mod tests {
         assert!(tapped, "the Export icon is painted");
         assert_eq!(out.share, Some((EventId::new("$f"), "relazione.pdf".into())));
         assert!(out.open.is_none());
+    }
+
+    /// The panel drawn over `st` for some frames, the events of each given by `input`; what it asked for.
+    fn frames(ctx: &egui::Context, st: &mut State, clock: &mut u32, count: u32, mut input: impl FnMut(u32) -> Vec<egui::Event>) -> (bool, bool) {
+        let pictures = crate::timeline::Pictures::default();
+        let (mut more, mut newer) = (false, false);
+        for step in 0..count {
+            *clock += 1;
+            let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(420., 800.))), time: Some(f64::from(*clock) * 0.05), events: input(step), ..Default::default() };
+            let mut output = ctx.run_ui(raw, |ui| {
+                let out = show(ui, st, &pictures, None, &Default::default(), 5, &matrix_desktop::LIGHT);
+                (more, newer) = (more | out.more, newer | out.newer);
+            });
+            output.textures_delta.clear();
+        }
+        (more, newer)
+    }
+
+    fn wheel(dy: f32) -> Vec<egui::Event> {
+        vec![egui::Event::PointerMoved(egui::pos2(100., 300.)), egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0., dy), modifiers: Default::default(), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown }]
+    }
+
+    fn landed(n: usize) -> State {
+        let mut st = State::new(scope(), Tab::Photos);
+        (st.jump, st.newer) = (Some(1), MoreHits::Available);
+        st.set(SharedState { items: held(n).items, more: MoreHits::Available, next: None, jump: Some(matrix_engine::operations::SharedJump { before_ms: 1, newer: Some("t".into()), newer_more: MoreHits::Available }) });
+        st
+    }
+
+    #[test]
+    fn newer_items_are_asked_only_when_the_reader_goes_up_at_the_top() {
+        let ctx = crate::icons::test_context();
+        let (mut st, mut clock) = (landed(100), 0);
+        assert!(!frames(&ctx, &mut st, &mut clock, 8, |_| vec![]).1, "landing on the day asks for nothing newer");
+        assert!(!frames(&ctx, &mut st, &mut clock, 8, |i| if i == 0 { wheel(-300.) } else { vec![] }).1, "going to older items");
+        assert!(frames(&ctx, &mut st, &mut clock, 30, |i| if i == 0 { wheel(5000.) } else { vec![] }).1, "back at the top");
+        let mut st = landed(100);
+        assert!(frames(&crate::icons::test_context(), &mut st, &mut 0, 8, |i| if i == 3 { wheel(200.) } else { vec![] }).1, "already at the top, the wheel says up");
+    }
+
+    #[test]
+    fn newer_items_that_arrive_leave_the_view_where_it_was() {
+        let ctx = crate::icons::test_context();
+        let (mut st, mut clock) = (landed(100), 0);
+        frames(&ctx, &mut st, &mut clock, 4, |_| vec![]);
+        let (first, dy, _) = st.top.clone().unwrap();
+        assert_eq!(first, "$e0");
+        let mut items: Vec<_> = (0..50).map(|i| picture(&format!("$n{i}"), SharedKind::Image)).collect();
+        items.extend(held(100).items);
+        st.set(SharedState { items, more: MoreHits::Available, next: None, jump: Some(matrix_engine::operations::SharedJump { before_ms: 1, newer: None, newer_more: MoreHits::None }) });
+        frames(&ctx, &mut st, &mut clock, 6, |_| vec![]);
+        // Ten rows went in above: the first one on screen is now the last of them, a cell above where «$e0» stays.
+        let (id, now, at) = st.top.clone().unwrap();
+        assert_eq!((id.as_str(), at), ("$n45", 45));
+        assert!((now + side(420., 5) + GAP - dy).abs() < 1., "{now} against {dy}");
+    }
+
+    #[test]
+    fn a_tab_with_nothing_up_to_the_date_looks_among_the_newer_ones_by_itself() {
+        let mut st = landed(0);
+        st.more = MoreHits::None;
+        assert!(frames(&crate::icons::test_context(), &mut st, &mut 0, 4, |_| vec![]).1);
+    }
+
+    #[test]
+    fn the_tab_names_stay_whole_beside_the_calendar_on_the_narrowest_phone() {
+        crate::mobile::FORCE_TOUCH.set(true);
+        let ctx = crate::icons::test_context();
+        crate::metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
+        let mut st = State::new(scope(), Tab::Photos);
+        st.calendar = true;
+        // A 436 pt phone at zoom 150.
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(291., 600.))), ..Default::default() };
+        let mut output = ctx.run_ui(input, |ui| {
+            show(ui, &mut st, &Default::default(), None, &Default::default(), 3, &matrix_desktop::LIGHT);
+        });
+        output.textures_delta.clear();
+        crate::mobile::FORCE_TOUCH.set(false);
+        for tab in [Tab::Photos, Tab::Videos, Tab::Files, Tab::Links] {
+            let whole = output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(x) if x.galley.text() == tab_label(tab) && !x.galley.elided));
+            assert!(whole, "{tab:?} is cut");
+        }
+    }
+
+    #[test]
+    fn the_calendar_button_is_on_the_tabs_row_only_when_the_server_can() {
+        for (can, label) in [(false, None), (true, Some("Calendar"))] {
+            let mut st = State::new(scope(), Tab::Files);
+            st.calendar = can;
+            let mut pressed = false;
+            let (buttons, _) = crate::media_cards::probe::press(egui::vec2(436., 700.), label, |ui| {
+                pressed |= show(ui, &mut st, &Default::default(), None, &Default::default(), 3, &matrix_desktop::LIGHT).calendar;
+            });
+            assert_eq!((buttons.iter().any(|b| b == i18n::t("Calendar")), pressed), (can, can), "{buttons:?}");
+        }
     }
 }

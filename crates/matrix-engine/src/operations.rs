@@ -159,6 +159,19 @@ pub struct SharedState {
     pub more: MoreHits,
     /// Token of the next older page: a reopened tab asks for history from here, not from the newest page.
     pub next: Option<String>,
+    /// Set on a list opened on a date: it does not have to reach the live end.
+    pub jump: Option<SharedJump>,
+}
+
+/// The newer side of a list opened on a date.
+#[derive(Clone, PartialEq, Eq, Default)]
+pub struct SharedJump {
+    /// The instant the list was opened at: the end of the chosen day.
+    pub before_ms: u64,
+    /// Token of the next newer page; none at the live end.
+    pub newer: Option<String>,
+    /// Where the newer side stands (`SharedState::more` is the older one).
+    pub newer_more: MoreHits,
 }
 
 /// What the sync told about a room that matters to its shared-media lists: new items, redacted event ids, and whether the room's
@@ -357,6 +370,14 @@ pub enum OperationCommand {
     },
     /// One more pass over the room's older history for the open tab.
     MoreSharedMedia,
+    /// Opens a tab of the shared media on a date: what is older than `before_ms`, the newer part asked page by page.
+    JumpSharedMedia {
+        scope: RoomScope,
+        tab: SharedTab,
+        before_ms: u64,
+    },
+    /// One pass towards the live end, for a list opened on a date.
+    NewerSharedMedia,
     /// Next page of the open message search.
     MoreMessages,
     /// Next page of the search of all rooms.

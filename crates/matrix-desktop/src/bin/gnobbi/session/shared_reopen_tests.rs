@@ -18,7 +18,7 @@ fn item(id: &str, kind: SharedKind) -> SharedItem {
 }
 
 fn state(ids: &[&str], kind: SharedKind, more: MoreHits) -> SharedState {
-    SharedState { items: ids.iter().map(|i| item(i, kind)).collect(), more, next: None }
+    SharedState { items: ids.iter().map(|i| item(i, kind)).collect(), more, next: None, jump: None }
 }
 
 fn session(room: &str) -> Session {
@@ -131,7 +131,7 @@ fn another_room_never_shows_the_cache_of_this_one() {
 fn numbered(prefix: &str, n: usize) -> Vec<String> { (0..n).map(|i| format!("{prefix}{i:03}")).collect() }
 
 fn state_of(ids: &[String], more: MoreHits) -> SharedState {
-    SharedState { items: ids.iter().enumerate().map(|(i, id)| SharedItem { ts: 1000 - i as u64, ..item(id, SharedKind::Image) }).collect(), more, next: None }
+    SharedState { items: ids.iter().enumerate().map(|(i, id)| SharedItem { ts: 1000 - i as u64, ..item(id, SharedKind::Image) }).collect(), more, next: None, jump: None }
 }
 
 fn feed(s: &mut Session, room: &str, st: SharedState) {
@@ -145,7 +145,7 @@ fn a_failed_refresh_after_reopening_keeps_the_list_and_the_cache() {
         read(&mut s, room, Tab::Photos, SharedKind::Image, &["$c", "$b", "$a"]);
         s.close_shared(scope(room));
         s.open_shared(Tab::Photos);
-        feed(&mut s, room, SharedState { items: vec![], more: MoreHits::Failed, next: None });
+        feed(&mut s, room, SharedState { items: vec![], more: MoreHits::Failed, next: None, jump: None });
         assert_eq!(ids(&s), ["$c", "$b", "$a"], "{room}: the list was emptied");
         assert_eq!(s.shared.as_ref().unwrap().more, MoreHits::Failed, "{room}: no Retry");
         s.close_shared(scope(room));
@@ -192,7 +192,7 @@ fn a_redaction_seen_while_the_panel_was_closed_is_not_shown_on_reopening() {
         s.messages = Some(DemoHistory::seeded(scope(room), row));
         s.open_shared(Tab::Photos);
         assert_eq!(ids(&s), ["$c", "$a"], "{room}: the redacted media is shown until the engine answers");
-        feed(&mut s, room, SharedState { items: vec![], more: MoreHits::Failed, next: None }); // offline
+        feed(&mut s, room, SharedState { items: vec![], more: MoreHits::Failed, next: None, jump: None }); // offline
         s.close_shared(scope(room));
         s.open_shared(Tab::Photos);
         assert_eq!(ids(&s), ["$c", "$a"], "{room}: it came back from the cache");
@@ -200,7 +200,7 @@ fn a_redaction_seen_while_the_panel_was_closed_is_not_shown_on_reopening() {
 }
 
 fn st_ts(ids: &[(&str, u64)], more: MoreHits) -> SharedState {
-    SharedState { items: ids.iter().map(|(id, ts)| SharedItem { ts: *ts, ..item(id, SharedKind::Image) }).collect(), more, next: None }
+    SharedState { items: ids.iter().map(|(id, ts)| SharedItem { ts: *ts, ..item(id, SharedKind::Image) }).collect(), more, next: None, jump: None }
 }
 fn more_of(s: &Session) -> MoreHits { s.shared.as_ref().unwrap().more }
 fn reopened(room: &str, held: SharedState) -> Session {
@@ -216,11 +216,11 @@ fn reopened(room: &str, held: SharedState) -> Session {
 fn retry_after_a_failed_refresh_keeps_the_list_and_the_cache() {
     let room = PLAIN;
     let mut s = reopened(room, st_ts(&[("$c", 30), ("$b", 20), ("$a", 10)], MoreHits::Available));
-    feed(&mut s, room, SharedState { items: vec![], more: MoreHits::Failed, next: None });
+    feed(&mut s, room, SharedState { items: vec![], more: MoreHits::Failed, next: None, jump: None });
     s.more_shared();
-    feed(&mut s, room, SharedState { items: vec![], more: MoreHits::Loading, next: None });
+    feed(&mut s, room, SharedState { items: vec![], more: MoreHits::Loading, next: None, jump: None });
     assert_eq!((ids(&s), more_of(&s)), (vec!["$c".into(), "$b".into(), "$a".into()], MoreHits::Loading));
-    feed(&mut s, room, SharedState { items: vec![], more: MoreHits::Failed, next: None });
+    feed(&mut s, room, SharedState { items: vec![], more: MoreHits::Failed, next: None, jump: None });
     s.close_shared(scope(room));
     s.open_shared(Tab::Photos);
     assert_eq!(ids(&s), ["$c", "$b", "$a"], "the cache survived");
@@ -230,7 +230,7 @@ fn retry_after_a_failed_refresh_keeps_the_list_and_the_cache() {
 fn an_empty_first_pass_does_not_empty_a_list_found_by_a_later_pass() {
     let room = PLAIN;
     let mut s = reopened(room, st_ts(&[("$b", 20), ("$a", 10)], MoreHits::Available));
-    feed(&mut s, room, SharedState { items: vec![], more: MoreHits::Available, next: None });
+    feed(&mut s, room, SharedState { items: vec![], more: MoreHits::Available, next: None, jump: None });
     assert_eq!((ids(&s), more_of(&s)), (vec!["$b".into(), "$a".into()], MoreHits::Available));
 }
 
@@ -370,7 +370,7 @@ fn draw(s: &mut Session) -> usize { drawn(s, 700.).0 }
 fn answer(s: &mut Session, tab: Tab, n: usize, more: MoreHits) {
     let kind = match tab { Tab::Photos => SharedKind::Image, Tab::Videos => SharedKind::Video, Tab::Files => SharedKind::File, Tab::Links => SharedKind::Link };
     let items = (0..n).map(|i| item(&format!("$n{i}"), kind)).collect();
-    assert!(s.handle_result(OperationResult::SharedMedia { scope: scope(PLAIN), tab: tab.list(), state: SharedState { items, more, next: None } }));
+    assert!(s.handle_result(OperationResult::SharedMedia { scope: scope(PLAIN), tab: tab.list(), state: SharedState { items, more, next: None, jump: None } }));
 }
 
 fn photos(n: usize, more: MoreHits) -> SharedState {
@@ -391,7 +391,7 @@ fn a_page_with_nothing_of_the_tab_asks_for_the_next_one_at_a_time() {
 
 #[test]
 fn autoload_stops_on_a_full_screen_at_the_end_and_on_an_error() {
-    let clips = |n: usize, more| SharedState { items: (0..n).map(|i| item(&format!("$v{i}"), SharedKind::Video)).collect(), more, next: None };
+    let clips = |n: usize, more| SharedState { items: (0..n).map(|i| item(&format!("$v{i}"), SharedKind::Video)).collect(), more, next: None, jump: None };
     for (what, answer) in [("screen full", clips(80, MoreHits::Available)), ("history over", photos(40, MoreHits::None)), ("failed", photos(40, MoreHits::Failed))] {
         let mut s = session(PLAIN);
         s.open_shared(Tab::Videos);

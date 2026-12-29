@@ -170,3 +170,100 @@ fn an_item_in_a_thread_carries_its_root() {
     assert_eq!(classify(SharedTab::Media, &thread).unwrap().thread_root.as_deref(), Some("$root"));
     assert_eq!(classify(SharedTab::Media, &reply).unwrap().thread_root, None);
 }
+
+/// A room of nine pictures, `$p1` (oldest) to `$p9`, served two per page. A date jump lands before `$p5`.
+/// Tokens are positions: `t4` is between `$p4` and `$p5`. Every request line is kept.
+fn dated_server(requests: std::sync::Arc<std::sync::Mutex<Vec<String>>>, lookup_finds: bool) -> String {
+    use std::io::{BufRead, Read, Write};
+    let picture = |n: usize| json!({"type":"m.room.message","event_id":format!("$p{n}"),"sender":"@bob:test","origin_server_ts":n * 1000,
+        "content":{"msgtype":"m.image","body":"a.png","url":"mxc://s/a"}});
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().map_while(Result::ok) {
+            let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+            let (mut first, mut line, mut length) = (String::new(), String::new(), 0);
+            reader.read_line(&mut first).unwrap();
+            while reader.read_line(&mut line).unwrap() > 2 {
+                if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = v.trim().parse().unwrap();
+                }
+                line.clear();
+            }
+            reader.read_exact(&mut vec![0; length]).unwrap();
+            let param = |name: &str| first.split(['?', '&', ' ']).find_map(|p| p.strip_prefix(name)).map(str::to_owned);
+            let (status, body) = if first.contains("/sync") {
+                ("200 OK", json!({"next_batch":"s","rooms":{"join":{"!r:test":{}}}}))
+            } else if first.contains("/timestamp_to_event") && lookup_finds {
+                ("200 OK", json!({"event_id":"$p5","origin_server_ts":5000}))
+            } else if first.contains("/timestamp_to_event") {
+                ("404 Not Found", json!({"errcode":"M_NOT_FOUND","error":""}))
+            } else if first.contains("/context/") {
+                ("200 OK", json!({"start":"t4","end":"t5","event":picture(5),"events_before":[],"events_after":[],"state":[]}))
+            } else if first.contains("/messages") {
+                requests.lock().unwrap().push(first.clone());
+                let from: usize = param("from=t").map_or(9, |t| t.parse().unwrap());
+                let (numbers, end): (Vec<usize>, usize) = if param("dir=").as_deref() == Some("f") {
+                    ((from + 1..=9).take(2).collect(), (from + 2).min(9))
+                } else {
+                    ((1..=from).rev().take(2).collect(), from.saturating_sub(2))
+                };
+                let mut body = json!({"start": format!("t{from}"), "chunk": numbers.iter().map(|n| picture(*n)).collect::<Vec<_>>()});
+                if !numbers.is_empty() && (param("dir=").as_deref() == Some("f") || end > 0) {
+                    body["end"] = json!(format!("t{end}"));
+                }
+                ("200 OK", body)
+            } else {
+                requests.lock().unwrap().push(first.clone());
+                ("404 Not Found", json!({"errcode":"M_NOT_FOUND","error":""}))
+            };
+            let body = body.to_string();
+            let _ = write!(stream, "HTTP/1.1 {status}\r\ncontent-type: application/json\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{body}", body.len());
+        }
+    });
+    url
+}
+
+async fn dated_client(url: String) -> Client {
+    use matrix_sdk::{authentication::matrix::MatrixSession, store::RoomLoadSettings};
+    let client = Client::builder().homeserver_url(url).server_versions([matrix_sdk::ruma::api::MatrixVersion::V1_11]).build().await.unwrap();
+    let session: MatrixSession = serde_json::from_value(json!({"user_id":"@alice:test","device_id":"D","access_token":"t"})).unwrap();
+    client.matrix_auth().restore_session(session, RoomLoadSettings::default()).await.unwrap();
+    client.sync_once(Default::default()).await.unwrap();
+    client
+}
+
+async fn settled(rx: &mut watch::Receiver<SharedState>) -> SharedState {
+    let busy = |s: &SharedState| s.more == MoreHits::Loading || s.jump.as_ref().is_some_and(|j| j.newer_more == MoreHits::Loading);
+    tokio::time::timeout(std::time::Duration::from_secs(20), rx.wait_for(|s| !busy(s))).await.expect("settled").unwrap().clone()
+}
+
+#[tokio::test]
+async fn a_date_jump_reads_what_is_older_and_then_pages_newer_up_to_the_live_end() {
+    let requests = std::sync::Arc::default();
+    let client = dated_client(dated_server(std::sync::Arc::clone(&requests), true)).await;
+    let mut media = SharedMedia::jump(client, "!r:test".try_into().unwrap(), SharedTab::Media, 4_500);
+    let mut rx = media.subscribe();
+    let landed = settled(&mut rx).await;
+    // Only what is older than the date, newest first, and the live end is still ahead.
+    assert_eq!(names(&landed.items), ["$p4", "$p3", "$p2", "$p1"]);
+    assert_eq!(landed.more, MoreHits::None, "the room's start");
+    let jump = landed.jump.expect("the list knows it was opened on a date");
+    assert_eq!((jump.before_ms, jump.newer_more), (4_500, MoreHits::Available));
+    assert!(requests.lock().unwrap().iter().all(|r| !r.contains("/messages") || r.contains("from=t")), "nothing is read from the newest page");
+
+    media.newer();
+    let all = settled(&mut rx).await;
+    assert_eq!(names(&all.items), ["$p9", "$p8", "$p7", "$p6", "$p5", "$p4", "$p3", "$p2", "$p1"]);
+    assert_eq!(all.jump.unwrap().newer_more, MoreHits::None, "at the live end");
+}
+
+#[tokio::test]
+async fn a_date_after_the_last_event_is_the_newest_page() {
+    let client = dated_client(dated_server(Default::default(), false)).await;
+    let media = SharedMedia::jump(client, "!r:test".try_into().unwrap(), SharedTab::Media, 99_000);
+    let found = settled(&mut media.subscribe()).await;
+    assert_eq!(found.items.first().map(|i| i.event_id.as_str()), Some("$p9"));
+    let jump = found.jump.expect("still a jump");
+    assert_eq!((jump.newer, jump.newer_more), (None, MoreHits::None));
+}

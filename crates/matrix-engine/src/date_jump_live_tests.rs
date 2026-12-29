@@ -68,6 +68,48 @@ fn date_bodies(view: &crate::date_jump::DateView) -> Vec<String> {
 
 #[test]
 #[ignore = "requires disposable homeserver; needs the external test harness (not in this repo)"]
+fn disposable_date_jump_of_the_shared_media_pages_both_ways() {
+    use crate::operations::{MoreHits, SharedState, SharedTab};
+    let encrypted = serde_json::json!([{"type":"m.room.encryption","state_key":"","content":{"algorithm":"m.megolm.v1.aes-sha2"}}]);
+    for (account, initial_state) in [(81, serde_json::json!([])), (82, encrypted)] {
+        runtime().block_on(async {
+            let room = DateFixture::new(account, initial_state).await;
+            // Sent as they are in both rooms: in the encrypted one the server still cannot filter them.
+            let mut sent = Vec::new();
+            for n in 0..80 {
+                sent.push(room.put("m.room.message", serde_json::json!({"msgtype":"m.image","body":format!("{n}.png"),"url":"mxc://matrix-desktop.test/a"})).await);
+            }
+            let id = matrix_sdk::ruma::RoomId::parse(&room.room).unwrap();
+            let mut media = crate::shared_media::SharedMedia::jump(room.client.clone(), id, SharedTab::Media, sent[40].1);
+            let mut rx = media.subscribe();
+            let settled = async |rx: &mut tokio::sync::watch::Receiver<SharedState>| {
+                let busy = |s: &SharedState| s.more == MoreHits::Loading || s.jump.as_ref().is_some_and(|j| j.newer_more == MoreHits::Loading);
+                tokio::time::timeout(std::time::Duration::from_secs(30), rx.wait_for(|s| !busy(s))).await.expect("settled").unwrap().clone()
+            };
+            let expected = |numbers: std::ops::Range<usize>| numbers.rev().map(|n| sent[n].0.clone()).collect::<Vec<_>>();
+            let ids = |s: &SharedState| s.items.iter().map(|i| i.event_id.clone()).collect::<Vec<_>>();
+            let mut state = settled(&mut rx).await;
+            assert!(!state.items.is_empty() && state.items.len() < 40 + 1, "one pass, not the history");
+            for _ in 0..5 {
+                if state.more != MoreHits::Available { break }
+                media.more();
+                state = settled(&mut rx).await;
+            }
+            assert_eq!(ids(&state), expected(0..40), "older than the date, newest first");
+            assert_eq!((state.more, state.jump.as_ref().unwrap().newer_more), (MoreHits::None, MoreHits::Available));
+            for _ in 0..5 {
+                if state.jump.as_ref().unwrap().newer_more != MoreHits::Available { break }
+                media.newer();
+                state = settled(&mut rx).await;
+            }
+            assert_eq!(ids(&state), expected(0..80), "up to the live end, the date's own event included");
+            assert_eq!(state.jump.unwrap().newer_more, MoreHits::None);
+        });
+    }
+}
+
+#[test]
+#[ignore = "requires disposable homeserver; needs the external test harness (not in this repo)"]
 fn disposable_date_jump_opens_the_first_message_of_the_day_or_the_next() {
     use crate::date_jump::DateError;
     runtime().block_on(async {

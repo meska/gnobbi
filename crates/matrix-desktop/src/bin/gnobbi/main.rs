@@ -2997,7 +2997,7 @@ impl App {
             message_menu(ui.ctx(), s, t);
             touch_menu::show(ui.ctx(), s, t);
             pinned::show_list(ui.ctx(), s, t);
-            if let Some(cal) = &mut s.date.calendar && let Some(action) = calendar::show(ui.ctx(), cal, t) {
+            if s.calendar_window().is_none() && let Some(cal) = &mut s.date.calendar && let Some(action) = calendar::show(ui.ctx(), cal, t) {
                 s.calendar_action(action, layout::compact(ui.ctx()));
             }
         }

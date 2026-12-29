@@ -131,21 +131,44 @@ async fn joined_at(room: &Room) -> Option<u64> {
 }
 
 /// The server's answer for `since_ms` with the events around it.
-async fn context_at(room: &Room, since_ms: u64) -> Result<matrix_sdk::room::EventWithContextResponse, DateError> {
+async fn context_at(room: &Room, since_ms: u64, events: u32) -> Result<matrix_sdk::room::EventWithContextResponse, DateError> {
     let (found, _) = event_at(room, since_ms).await?;
-    room.event_with_context(&found, true, UInt::from(100u32), None).await.map_err(|_| DateError::Unavailable)
+    room.event_with_context(&found, true, UInt::from(events), None).await.map_err(|_| DateError::Unavailable)
+}
+
+/// `context_at`, starting at our join when the history before it is hidden from us.
+async fn context_from(room: &Room, since_ms: u64, events: u32) -> Result<matrix_sdk::room::EventWithContextResponse, DateError> {
+    match context_at(room, since_ms, events).await {
+        // History hidden before we joined: Tuwunel refuses the lookup itself, Synapse the event it named. Start at our join.
+        Err(DateError::Unavailable) => {
+            let joined = joined_at(room).await.filter(|joined| *joined > since_ms).ok_or(DateError::Unavailable)?;
+            context_at(room, joined, events).await
+        }
+        context => context,
+    }
+}
+
+/// The room cut at an instant, for a list read on both sides of it.
+pub(crate) struct Around {
+    /// The first event from the instant on: neither token is asked to bring it again.
+    pub event: Value,
+    /// Token towards the room's start, and towards its live end.
+    pub older: Option<String>,
+    pub newer: Option<String>,
+}
+
+/// `None` when nothing was written from `since_ms` on: the instant is past the live end.
+pub(crate) async fn around(room: &Room, since_ms: u64) -> Result<Option<Around>, DateError> {
+    let context = match context_from(room, since_ms, 0).await {
+        Err(DateError::NoMessage) => return Ok(None),
+        context => context?,
+    };
+    Ok(Some(Around { event: context.event.as_ref().map(value).unwrap_or_default(), older: context.prev_batch_token, newer: context.next_batch_token }))
 }
 
 /// The first message of the main chat at or after `since_ms`, among those we can read.
 async fn first_message(room: &Room, since_ms: u64) -> Result<OwnedEventId, DateError> {
-    let context = match context_at(room, since_ms).await {
-        // History hidden before we joined: Tuwunel refuses the lookup itself, Synapse the event it named. Start at our join.
-        Err(DateError::Unavailable) => {
-            let joined = joined_at(room).await.filter(|joined| *joined > since_ms).ok_or(DateError::Unavailable)?;
-            context_at(room, joined).await?
-        }
-        context => context?,
-    };
+    let context = context_from(room, since_ms, 100).await?;
     if let Some(id) = context.event.iter().chain(&context.events_after).find_map(message_id) {
         return Ok(id);
     }

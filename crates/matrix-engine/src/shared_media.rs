@@ -2,7 +2,7 @@
 //! An unencrypted room lets the server drop what is not a message with a URL (`contains_url`); an encrypted room has the URL
 //! inside the ciphertext, so its decrypted pages are filtered here. The Links tab always reads the body. One pass reads at most
 //! `PASS_PAGES` pages and then stops until the next ask, so nothing loops until the room ends.
-use crate::operations::{MoreHits, SharedItem, SharedKind, SharedLive, SharedState, SharedTab};
+use crate::operations::{MoreHits, SharedItem, SharedJump, SharedKind, SharedLive, SharedState, SharedTab};
 use matrix_sdk::{Client, ruma::{OwnedRoomId, api::client::filter::{RoomEventFilter, UrlFilter}}};
 use serde_json::Value;
 use std::{
@@ -123,6 +123,21 @@ struct Paging {
     items: Vec<SharedItem>,
     next: Option<String>,
     done: bool,
+    /// The older side's state; `done` wins over it.
+    more: MoreHits,
+    /// A list opened on a date: its newer side.
+    jump: Option<SharedJump>,
+    /// Opened on a date and the server not yet asked where it is.
+    unanchored: bool,
+    /// The event at the date itself: it joins the first newer page.
+    anchor: Option<SharedItem>,
+}
+
+impl Paging {
+    /// Live items do not belong to a list that stops short of the live end: they would leave a hole under them.
+    fn detached(&self) -> bool {
+        self.unanchored || self.jump.as_ref().is_some_and(|j| j.newer.is_some())
+    }
 }
 
 pub struct SharedMedia {
@@ -131,11 +146,19 @@ pub struct SharedMedia {
     tab: SharedTab,
     paging: Arc<Mutex<Paging>>,
     tx: Arc<watch::Sender<SharedState>>,
-    task: Option<JoinHandle<()>>,
+    older: Option<JoinHandle<()>>,
+    ahead: Option<JoinHandle<()>>,
 }
 
-fn state(p: &Paging, more: MoreHits) -> SharedState {
-    SharedState { items: p.items.clone(), more: if p.done { MoreHits::None } else { more }, next: p.next.clone() }
+fn state(p: &Paging) -> SharedState {
+    SharedState { items: p.items.clone(), more: if p.done { MoreHits::None } else { p.more }, next: p.next.clone(), jump: p.jump.clone() }
+}
+
+/// Changes the paging and publishes it in one step, so the two sides never overwrite each other with a stale snapshot.
+fn publish(paging: &Mutex<Paging>, tx: &watch::Sender<SharedState>, change: impl FnOnce(&mut Paging)) {
+    let mut p = paging.lock().unwrap();
+    change(&mut p);
+    tx.send_replace(state(&p));
 }
 
 const TABS: [SharedTab; 3] = [SharedTab::Media, SharedTab::Files, SharedTab::Links];
@@ -191,81 +214,168 @@ pub async fn live_updates(client: &Client, updates: Option<&matrix_sdk::sync::Ro
 }
 
 impl SharedMedia {
+    fn new(client: Client, room_id: OwnedRoomId, tab: SharedTab, paging: Paging) -> Self {
+        let tx = Arc::new(watch::channel(state(&paging)).0);
+        Self { client, room_id, tab, paging: Arc::new(Mutex::new(paging)), tx, older: None, ahead: None }
+    }
+
     /// Starts reading at once: the first pass runs in the background.
     pub fn open(client: Client, room_id: OwnedRoomId, tab: SharedTab) -> Self {
-        let tx = Arc::new(watch::channel(SharedState { items: Vec::new(), more: MoreHits::Loading, next: None }).0);
-        let mut this = Self { client, room_id, tab, paging: Arc::default(), tx, task: None };
+        let mut this = Self::new(client, room_id, tab, Paging { more: MoreHits::Loading, ..Default::default() });
         this.more();
         this
     }
 
-    /// A tab the session holds a live list of: goes on from its `next` token, reads nothing until asked.
+    /// Opens a tab on a date (`timestamp_to_event`): reads what is older than `before_ms`; `newer` pages from there to the live end.
+    pub fn jump(client: Client, room_id: OwnedRoomId, tab: SharedTab, before_ms: u64) -> Self {
+        let jump = SharedJump { before_ms, newer: None, newer_more: MoreHits::None };
+        let mut this = Self::new(client, room_id, tab, Paging { more: MoreHits::Loading, jump: Some(jump), unanchored: true, ..Default::default() });
+        this.more();
+        this
+    }
+
+    /// A tab the session holds a list of: goes on from its tokens, reads nothing until asked.
     pub fn resume(client: Client, room_id: OwnedRoomId, tab: SharedTab, held: SharedState) -> Self {
-        let paging = Paging { items: held.items.clone(), next: held.next.clone(), done: held.more == MoreHits::None };
-        let tx = Arc::new(watch::channel(held).0);
-        Self { client, room_id, tab, paging: Arc::new(Mutex::new(paging)), tx, task: None }
+        let jump = held.jump.map(|j| SharedJump { newer_more: if j.newer.is_some() { MoreHits::Available } else { MoreHits::None }, ..j });
+        let paging = Paging { items: held.items, next: held.next, done: held.more == MoreHits::None, more: MoreHits::Available, jump, ..Default::default() };
+        Self::new(client, room_id, tab, paging)
     }
 
     /// The sync's news for this room, so that the next pass answers a list that has them.
     pub fn apply_live(&self, live: &SharedLive) {
-        apply_live(&mut self.paging.lock().unwrap().items, self.tab, live);
+        let mut p = self.paging.lock().unwrap();
+        if p.detached() {
+            p.items.retain(|i| !live.redacted.contains(&i.event_id));
+        } else {
+            apply_live(&mut p.items, self.tab, live);
+        }
     }
 
     pub fn subscribe(&self) -> watch::Receiver<SharedState> {
         self.tx.subscribe()
     }
 
-    /// One more pass. Ignored while one runs or when the room's start was reached.
+    /// One more pass towards the room's start. Ignored while one runs or when the start was reached.
     pub fn more(&mut self) {
-        if self.task.as_ref().is_some_and(|t| !t.is_finished()) || self.paging.lock().unwrap().done {
+        if self.older.as_ref().is_some_and(|t| !t.is_finished()) || self.paging.lock().unwrap().done {
             return;
         }
         let (client, room_id, tab, paging, tx) = (self.client.clone(), self.room_id.clone(), self.tab, self.paging.clone(), self.tx.clone());
-        let loading = state(&paging.lock().unwrap(), MoreHits::Loading);
-        tx.send_replace(loading);
-        self.task = Some(tokio::spawn(async move {
+        publish(&paging, &tx, |p| p.more = MoreHits::Loading);
+        self.older = Some(tokio::spawn(async move {
             let Some(room) = client.get_room(&room_id) else {
                 matrix_domain::qeprintln!("Gnobbi: shared media: room not found");
-                let failed = state(&paging.lock().unwrap(), MoreHits::Failed);
-                tx.send_replace(failed);
-                return;
+                return publish(&paging, &tx, |p| p.more = MoreHits::Failed);
             };
-            // Decided on every pass: a room can become encrypted. Unknown counts as encrypted (nothing is filtered by the server).
-            let encrypted = !matches!(room.latest_encryption_state().await, Ok(matrix_sdk::EncryptionState::NotEncrypted));
+            let pending = {
+                let p = paging.lock().unwrap();
+                p.jump.as_ref().filter(|_| p.unanchored).map(|j| j.before_ms)
+            };
+            if let Some(before_ms) = pending {
+                let Ok(found) = crate::date_jump::around(&room, before_ms).await else {
+                    matrix_domain::qeprintln!("Gnobbi: shared media: date lookup failed");
+                    return publish(&paging, &tx, |p| p.more = MoreHits::Failed);
+                };
+                if let Some(around) = found {
+                    let mut at: Vec<_> = classify(tab, &around.event).into_iter().collect();
+                    name_senders(&room, &mut at).await;
+                    let done = around.older.is_none();
+                    publish(&paging, &tx, |p| {
+                        (p.unanchored, p.next, p.done) = (false, around.older, done);
+                        match around.newer {
+                            Some(_) => p.anchor = at.pop(),
+                            None => p.items = at,
+                        }
+                        if let Some(jump) = &mut p.jump {
+                            jump.newer_more = if around.newer.is_some() { MoreHits::Available } else { MoreHits::None };
+                            jump.newer = around.newer;
+                        }
+                    });
+                    if done {
+                        return;
+                    }
+                } else {
+                    // Past the live end: the newest page is the day's.
+                    paging.lock().unwrap().unanchored = false;
+                }
+            }
             let from = paging.lock().unwrap().next.clone();
-            let found = pass(tab, from, |from| {
-                let room = room.clone();
-                async move {
-                    let mut options = matrix_sdk::room::MessagesOptions::backward();
-                    options.from = from;
-                    options.limit = PAGE_EVENTS.into();
-                    options.filter = filter(tab, encrypted);
-                    let page = room.messages(options).await.map_err(|e| matrix_domain::qeprintln!("Gnobbi: shared media: page failed: {}", error_kind(&e)))?;
-                    let events = page.chunk.iter().filter_map(|e| serde_json::from_str(e.raw().json().get()).ok()).collect();
-                    Ok((events, page.end))
-                }
-            })
-            .await;
-            let next = match found {
-                Ok((mut items, next, done)) => {
-                    name_senders(&room, &mut items).await;
-                    let mut p = paging.lock().unwrap();
-                    let known: std::collections::HashSet<_> = p.items.iter().map(|i| i.event_id.clone()).collect();
-                    p.items.extend(items.into_iter().filter(|i| !known.contains(&i.event_id)));
-                    (p.next, p.done) = (next, done);
-                    state(&p, MoreHits::Available)
-                }
-                Err(()) => state(&paging.lock().unwrap(), MoreHits::Failed),
+            match read(&room, tab, from, false).await {
+                Ok((items, next, done)) => publish(&paging, &tx, |p| {
+                    let new = unknown(&p.items, items);
+                    p.items.extend(new);
+                    (p.next, p.done, p.more) = (next, done, MoreHits::Available);
+                }),
+                Err(()) => publish(&paging, &tx, |p| p.more = MoreHits::Failed),
+            }
+        }));
+    }
+
+    /// One pass towards the live end, for a list opened on a date.
+    pub fn newer(&mut self) {
+        if self.ahead.as_ref().is_some_and(|t| !t.is_finished()) {
+            return;
+        }
+        let Some(from) = self.paging.lock().unwrap().jump.as_ref().and_then(|j| j.newer.clone()) else { return };
+        let (client, room_id, tab, paging, tx) = (self.client.clone(), self.room_id.clone(), self.tab, self.paging.clone(), self.tx.clone());
+        let set = |p: &mut Paging, more| if let Some(jump) = &mut p.jump { jump.newer_more = more };
+        publish(&paging, &tx, |p| set(p, MoreHits::Loading));
+        self.ahead = Some(tokio::spawn(async move {
+            let found = match client.get_room(&room_id) {
+                Some(room) => read(&room, tab, Some(from), true).await,
+                None => Err(()),
             };
-            tx.send_replace(next);
+            match found {
+                Ok((mut items, next, done)) => publish(&paging, &tx, |p| {
+                    // Read oldest first; the list is newest first and the date's own event is the oldest of this side.
+                    items.reverse();
+                    items.extend(p.anchor.take());
+                    let mut new = unknown(&p.items, items);
+                    new.append(&mut p.items);
+                    p.items = new;
+                    if let Some(jump) = &mut p.jump {
+                        jump.newer_more = if done { MoreHits::None } else { MoreHits::Available };
+                        jump.newer = next;
+                    }
+                }),
+                Err(()) => publish(&paging, &tx, |p| set(p, MoreHits::Failed)),
+            }
         }));
     }
 }
 
+fn unknown(held: &[SharedItem], found: Vec<SharedItem>) -> Vec<SharedItem> {
+    let known: std::collections::HashSet<_> = held.iter().map(|i| i.event_id.as_str()).collect();
+    found.into_iter().filter(|i| !known.contains(i.event_id.as_str())).collect()
+}
+
+/// One pass over `/messages` in one direction, with the senders named.
+async fn read(room: &matrix_sdk::Room, tab: SharedTab, from: Option<String>, forward: bool) -> Result<(Vec<SharedItem>, Option<String>, bool), ()> {
+    // Decided on every pass: a room can become encrypted. Unknown counts as encrypted (nothing is filtered by the server).
+    let encrypted = !matches!(room.latest_encryption_state().await, Ok(matrix_sdk::EncryptionState::NotEncrypted));
+    let (mut items, next, done) = pass(tab, from, |from| {
+        let room = room.clone();
+        async move {
+            let mut options = if forward { matrix_sdk::room::MessagesOptions::forward() } else { matrix_sdk::room::MessagesOptions::backward() };
+            options.from = from;
+            options.limit = PAGE_EVENTS.into();
+            options.filter = filter(tab, encrypted);
+            let page = room.messages(options).await.map_err(|e| matrix_domain::qeprintln!("Gnobbi: shared media: page failed: {}", error_kind(&e)))?;
+            let events: Vec<Value> = page.chunk.iter().filter_map(|e| serde_json::from_str(e.raw().json().get()).ok()).collect();
+            // Forwards, an empty page is the live end even when the server repeats a token.
+            let next = page.end.filter(|_| !forward || !page.chunk.is_empty());
+            Ok((events, next))
+        }
+    })
+    .await?;
+    name_senders(room, &mut items).await;
+    Ok((items, next, done))
+}
+
 impl Drop for SharedMedia {
     fn drop(&mut self) {
-        if let Some(t) = self.task.take() {
-            t.abort();
+        for task in [self.older.take(), self.ahead.take()].into_iter().flatten() {
+            task.abort();
         }
     }
 }

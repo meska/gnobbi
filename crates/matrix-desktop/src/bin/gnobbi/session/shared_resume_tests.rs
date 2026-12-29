@@ -13,7 +13,7 @@ fn scope() -> RoomScope { RoomScope { account_id: AccountId::new(1), room_id: Ro
 
 fn state(from: usize, to: usize, more: MoreHits) -> SharedState {
     let item = |i: usize| SharedItem { event_id: format!("$m{i:03}"), kind: SharedKind::Image, sender: "@a:t.invalid".into(), sender_name: "A".into(), ts: 100_000 - i as u64, name: "secret.png".into(), size: None, duration_ms: None, url: None, thread_root: None };
-    SharedState { items: (from..to).map(item).collect(), more, next: Some("t".into()) }
+    SharedState { items: (from..to).map(item).collect(), more, next: Some("t".into()), jump: None }
 }
 
 fn session(dir: &std::path::Path) -> Session {
@@ -93,7 +93,7 @@ fn a_sync_gap_with_the_panel_open_keeps_the_list_until_the_new_read() {
     s.op_queue.clear();
     assert!(s.handle_result(OperationResult::SharedMediaLive { scope: scope(), live: SharedLive { stale: true, ..Default::default() } }));
     assert_eq!(s.op_queue.iter().filter(|c| matches!(c, OperationCommand::SharedMedia { resume: None, tab: Some(_), .. })).count(), 1);
-    feed(&mut s, SharedState { items: Vec::new(), more: MoreHits::Loading, next: None });
+    feed(&mut s, SharedState { items: Vec::new(), more: MoreHits::Loading, next: None, jump: None });
     assert_eq!(draw(&ctx, &mut s, 3), before);
 }
 
@@ -233,7 +233,7 @@ fn links_frame(ctx: &egui::Context, s: &mut Session) -> Vec<(String, f32)> {
 #[test]
 fn news_above_leave_the_links_where_they_are_in_every_frame() {
     let link = |id: String, ts: u64| SharedItem { name: format!("link {id}"), event_id: id, kind: SharedKind::Link, sender: "@a:t.invalid".into(), sender_name: "A".into(), ts, size: None, duration_ms: None, url: None, thread_root: None };
-    let page = |ids: Vec<SharedItem>| SharedState { items: ids, more: MoreHits::Available, next: None };
+    let page = |ids: Vec<SharedItem>| SharedState { items: ids, more: MoreHits::Available, next: None, jump: None };
     let old = |to: usize| (0..to).map(|i| link(format!("$m{i:03}"), 100_000 - i as u64)).collect::<Vec<_>>();
     let d = dir("links");
     let (mut s, ctx) = (session(&d), crate::icons::test_context());

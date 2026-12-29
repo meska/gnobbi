@@ -2562,7 +2562,7 @@ impl Session {
             return true;
         }
         let open = self.shared.as_ref().filter(|s| self.info_open && !s.in_window && selected.as_ref() == Some(&s.scope));
-        let now = open.map(|s| format!("{}\n{}\n{}\n{}\n{}", s.scope.room_id.as_str(), s.tab.key(), s.anchor().unwrap_or_default(), if s.direct { "direct" } else { "" }, s.anchor_ts().map(|t| t.to_string()).unwrap_or_default())).unwrap_or_default();
+        let now = open.map(|s| format!("{}\n{}\n{}\n{}\n{}", s.scope.room_id.as_str(), s.tab.key(), s.anchor().filter(|_| s.jump.is_none()).unwrap_or_default(), if s.direct { "direct" } else { "" }, s.anchor_ts().filter(|_| s.jump.is_none()).map(|t| t.to_string()).unwrap_or_default())).unwrap_or_default();
         if now != self.shared_saved {
             let tmp = self.shared_file.with_extension("tmp");
             let done = if now.is_empty() { std::fs::remove_file(&self.shared_file) } else { std::fs::write(&tmp, &now).and_then(|()| std::fs::rename(&tmp, &self.shared_file)) };
@@ -3572,7 +3572,14 @@ impl Session {
             return changed;
         }
         if let OperationResult::SharedMedia { scope, tab, state } = result {
-            if let Some(shared) = self.shared.as_mut().filter(|s| s.scope == scope && s.tab.list() == tab) {
+            let asked = state.jump.as_ref().map(|j| j.before_ms);
+            if let Some(shared) = self.shared.as_mut().filter(|s| s.scope == scope && s.tab.list() == tab && s.jump == asked) {
+                // A list opened on a date is the engine's whole, and is not what the next opening shows.
+                if asked.is_some() {
+                    shared.set(state);
+                    shared.drop_gone(|id| self.media.gone(id));
+                    return true;
+                }
                 let ok = matches!(state.more, MoreHits::Available | MoreHits::None);
                 let next = state.next.clone();
                 shared.refresh(state);
@@ -4423,9 +4430,15 @@ impl Session {
     fn shared_more_for_viewer(&mut self) {
         let (Some(shared), Some(viewer)) = (&mut self.shared, &self.viewer) else { return };
         let items = shared.viewer_items();
-        if self.viewer_shared && shared.more == MoreHits::Available && items.iter().position(|i| i.id == viewer.id).is_some_and(|at| at + 3 >= items.len()) {
+        let Some(at) = items.iter().position(|i| i.id == viewer.id).filter(|_| self.viewer_shared) else { return };
+        if shared.more == MoreHits::Available && at + 3 >= items.len() {
             shared.more = MoreHits::Loading;
             self.op_queue.push(OperationCommand::MoreSharedMedia);
+        }
+        // Newest first: a list opened on a date goes on before its first picture.
+        if shared.newer == MoreHits::Available && at < 3 {
+            shared.newer = MoreHits::Loading;
+            self.op_queue.push(OperationCommand::NewerSharedMedia);
         }
     }
 
@@ -5012,8 +5025,16 @@ impl Session {
     fn forget_shared_lists(&mut self) {
         self.shared_cache.values_mut().for_each(|h| h.live = false);
         if let Some(shared) = self.shared.as_mut() {
-            shared.more = MoreHits::Loading;
-            self.op_queue.push(OperationCommand::SharedMedia { scope: shared.scope.clone(), tab: Some(shared.tab.list()), resume: None });
+            let (scope, tab) = (shared.scope.clone(), shared.tab.list());
+            if let Some(before_ms) = shared.jump {
+                self.op_queue.push(match shared.resumable(before_ms) {
+                    Some(held) => OperationCommand::SharedMedia { scope, tab: Some(tab), resume: Some(held) },
+                    None => OperationCommand::JumpSharedMedia { scope, tab, before_ms },
+                });
+            } else {
+                shared.more = MoreHits::Loading;
+                self.op_queue.push(OperationCommand::SharedMedia { scope, tab: Some(tab), resume: None });
+            }
         }
     }
 
@@ -5023,7 +5044,8 @@ impl Session {
             self.shared_cache.retain(|(sc, _), _| sc != scope);
             // The open tab stays on screen until the new read is merged over it.
             // shortcut: an item redacted inside the gap and older than the first window stays until paging rereads it.
-            if let Some(shared) = self.shared.as_mut().filter(|s| &s.scope == scope) {
+            // A list opened on a date stays: a gap at the live end is no reason to leave the date.
+            if let Some(shared) = self.shared.as_mut().filter(|s| &s.scope == scope && s.jump.is_none()) {
                 shared.more = MoreHits::Loading;
                 self.op_queue.push(OperationCommand::SharedMedia { scope: scope.clone(), tab: Some(shared.tab.list()), resume: None });
             }
@@ -5033,7 +5055,12 @@ impl Session {
             matrix_engine::shared_media::apply_live(&mut held.state.items, *tab, live);
         }
         if let Some(shared) = self.shared.as_mut().filter(|s| &s.scope == scope) {
-            matrix_engine::shared_media::apply_live(&mut shared.items, shared.tab.list(), live);
+            // Short of the live end a new message would leave a hole under it.
+            if shared.jump.is_some() && shared.newer != MoreHits::None {
+                shared.drop_gone(|id| live.redacted.iter().any(|r| r == id));
+            } else {
+                matrix_engine::shared_media::apply_live(&mut shared.items, shared.tab.list(), live);
+            }
         }
     }
 
@@ -5056,6 +5083,28 @@ impl Session {
         }
     }
 
+    /// One pass towards the live end of a list opened on a date.
+    pub fn newer_shared(&mut self) {
+        if let Some(shared) = self.shared.as_mut().filter(|s| matches!(s.newer, MoreHits::Available | MoreHits::Failed)) {
+            shared.newer = MoreHits::Loading;
+            self.op_queue.push(OperationCommand::NewerSharedMedia);
+        }
+    }
+
+    /// The calendar of the gallery: its list is opened again at the end of `date`.
+    fn jump_shared(&mut self, date: chrono::NaiveDate) {
+        self.date.calendar = None;
+        let (Some(old), Some(next)) = (&self.shared, date.succ_opt()) else { return };
+        let (scope, tab) = (old.scope.clone(), old.tab);
+        let mut shared = crate::shared::State::new(scope.clone(), tab);
+        (shared.in_window, shared.direct) = (old.in_window, old.direct);
+        let before_ms = matrix_desktop::calendar::day_start_ms(&chrono::Local, next);
+        shared.jump = Some(before_ms);
+        if self.viewer_shared { self.close_viewer(); }
+        self.op_queue.push(OperationCommand::JumpSharedMedia { scope, tab: tab.list(), before_ms });
+        self.shared = Some(shared);
+    }
+
     /// Closes it; the engine stops reading for it.
     pub fn close_shared(&mut self, scope: matrix_domain::RoomScope) {
         if self.viewer_shared && self.viewer_in_window() { self.close_viewer(); }
@@ -5063,6 +5112,7 @@ impl Session {
             // No Info page to go back to. A window's flag is its own (`chat_window`).
             if shared.direct && !shared.in_window { self.info_open = false; }
             self.viewer_shared = false;
+            if self.date.gallery_open() { self.date.calendar = None; }
             self.op_queue.push(OperationCommand::SharedMedia { scope, tab: None, resume: None });
         }
     }
@@ -5072,6 +5122,7 @@ impl Session {
         let mut st = self.shared.take()?;
         let (transfer, saved, scope, tab, in_window) = (self.transfer(), self.saved_ids(), st.scope.clone(), st.tab, st.in_window);
         let mut out = crate::shared::Out::default();
+        st.calendar = self.gallery_calendar_for(&st.scope);
         crate::dir::panel_end("shared").exact_size(width).resizable(false).show_separator_line(false).frame(crate::bar(t)).show(ui, |ui| crate::dir::scope(ui, |ui| {
             // `page`: alone on a phone, with no chat header above it.
             if page { ui.add_space(4.); }
@@ -5087,6 +5138,8 @@ impl Session {
         if let Some(id) = out.reveal { self.reveal_file(&id); }
         if out.cancel { self.cancel_transfer(); }
         if out.more { self.more_shared(); }
+        if out.newer { self.newer_shared(); }
+        if out.calendar { self.open_gallery_calendar(); }
         out.link
     }
 
@@ -5928,6 +5981,8 @@ mod shared_resume_tests;
 mod shared_reopen_tests;
 #[cfg(test)]
 mod shared_cache_tests;
+#[cfg(test)]
+mod shared_jump_tests;
 #[cfg(test)]
 mod viewer_state_tests;
 #[cfg(test)]
