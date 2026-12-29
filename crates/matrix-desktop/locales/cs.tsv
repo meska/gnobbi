@@ -593,6 +593,9 @@ menu	Bring All to Front	Všechna okna do popředí
 	Message without text	Zpráva bez textu
 	Call	Hovor
 	Call back	Zavolat zpět
+	Call ({duration})	Hovor ({duration})
+	Declined call	Odmítnutý hovor
+	Unanswered call	Nepřijatý hovor bez odpovědi
 	Room update	Aktualizace místnosti
 	Image.png	Obrázek.png
 	invalid staging	neplatná příprava

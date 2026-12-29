@@ -663,6 +663,9 @@ menu	Bring All to Front	Όλα μπροστά
 	Message without text	Μήνυμα χωρίς κείμενο
 	Call	Κλήση
 	Call back	Επανάκληση
+	Call ({duration})	Κλήση ({duration})
+	Declined call	Απορριφθείσα κλήση
+	Unanswered call	Αναπάντητη εξερχόμενη κλήση
 	Room update	Ενημέρωση δωματίου
 	Image.png	Image.png
 

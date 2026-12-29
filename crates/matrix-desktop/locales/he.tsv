@@ -579,6 +579,9 @@ menu	Bring All to Front	העברת הכול לחזית
 	Message without text	הודעה ללא טקסט
 	Call	שיחה
 	Call back	התקשרות חזרה
+	Call ({duration})	שיחה ({duration})
+	Declined call	שיחה שנדחתה
+	Unanswered call	שיחה ללא מענה
 	Room update	עדכון חדר
 	Audio playback not available	ניגון שמע אינו זמין
 	Microphone not available	המיקרופון אינו זמין

@@ -132,10 +132,15 @@ async fn call_rows_live() {
     call.sfu_connected().await;
     let ring = matrix_engine::call::ringing::ring(&alice_room).await.expect("rung");
 
-    // The row of this ring as «Status», once it says `want`.
-    let row = async |room: &matrix_sdk::Room, timeline: &Arc<Timeline>, want: &str| {
+    // The row of `ring` as «Status», once it says `want`.
+    let row = async |room: &matrix_sdk::Room, timeline: &Arc<Timeline>, ring: &matrix_sdk::ruma::EventId, want: &str| {
         let mut last = String::new();
-        for _ in 0..150 {
+        println!("waiting: {ring} {want}");
+        for turn in 0..150 {
+            // After a restart or a gap in the sync the row may be older than what is loaded.
+            if turn % 10 == 9 && last == "no row" {
+                let _ = timeline.paginate_backwards(50).await;
+            }
             let rows = rows_for_test(room, timeline).await;
             last = rows.iter().find(|r| r.event_id.as_str() == ring.as_str()).map_or_else(|| "no row".into(), |r| format!("{:?}", r.status_row.as_ref().map(|s| &s.status)));
             if last.contains(want) {
@@ -145,10 +150,38 @@ async fn call_rows_live() {
         }
         panic!("want {want}, got {last}");
     };
-    row(&bob_room, &timeline, "Call { mine: false, live: true }").await;
+    row(&bob_room, &timeline, &ring, "Call { mine: false, live: true,").await;
     call.leave().await;
     drain.await.unwrap();
-    row(&bob_room, &timeline, "Call { mine: false, live: false }").await;
+    row(&bob_room, &timeline, &ring, "live: false, end: Unanswered }").await;
+
+    // Rung again and refused.
+    let (call, mut commands) = matrix_engine::call::join(alice_room.clone()).await.expect("join");
+    let drain = tokio::spawn(async move { while commands.recv().await.is_some() {} });
+    call.sfu_connected().await;
+    let refused = matrix_engine::call::ringing::ring(&alice_room).await.expect("rung");
+    row(&bob_room, &timeline, &refused, "live: true,").await;
+    assert!(matrix_engine::call::ringing::decline(&bob_room, &refused).await);
+    call.leave().await;
+    drain.await.unwrap();
+    row(&bob_room, &timeline, &refused, "live: false, end: Declined }").await;
+
+    // Rung a third time, answered and hung up after a few seconds.
+    let (call, mut commands) = matrix_engine::call::join(alice_room.clone()).await.expect("join");
+    let drain = tokio::spawn(async move { while commands.recv().await.is_some() {} });
+    call.sfu_connected().await;
+    let answered = matrix_engine::call::ringing::ring(&alice_room).await.expect("rung");
+    let (answer, mut commands) = matrix_engine::call::join(bob_room.clone()).await.expect("answer");
+    let drain_bob = tokio::spawn(async move { while commands.recv().await.is_some() {} });
+    answer.sfu_connected().await;
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    answer.leave().await;
+    drain_bob.await.unwrap();
+    call.leave().await;
+    drain.await.unwrap();
+    row(&bob_room, &timeline, &answered, "live: false, end: Lasted(").await;
+    row(&alice_room, &Arc::new(alice_room.timeline().await.unwrap()), &answered, "Call { mine: true, live: false, end: Lasted(").await;
+    row(&bob_room, &timeline, &ring, "end: Unanswered }").await;
 
     bob_sync.stop().await;
     let session = bob.matrix_auth().session().unwrap();
@@ -158,7 +191,9 @@ async fn call_rows_live() {
     again.restore_session(session).await.unwrap();
     let (again_sync, room) = synced(&again).await;
     let timeline = Arc::new(room.timeline().await.unwrap());
-    row(&room, &timeline, "Call { mine: false, live: false }").await;
+    row(&room, &timeline, &ring, "end: Unanswered }").await;
+    row(&room, &timeline, &refused, "end: Declined }").await;
+    row(&room, &timeline, &answered, "end: Lasted(").await;
     again_sync.stop().await;
     alice_sync.stop().await;
     let _ = std::fs::remove_dir_all(store);

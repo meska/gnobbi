@@ -663,6 +663,9 @@ menu	Bring All to Front	ყველა წინ
 	Message without text	შეტყობინება ტექსტის გარეშე
 	Call	ზარი
 	Call back	გადარეკვა
+	Call ({duration})	ზარი ({duration})
+	Declined call	უარყოფილი ზარი
+	Unanswered call	უპასუხო გამავალი ზარი
 	Room update	ოთახის განახლება
 	Image.png	Image.png
 

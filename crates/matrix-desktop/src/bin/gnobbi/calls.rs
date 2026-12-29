@@ -1,6 +1,7 @@
 //! Call of a direct chat, only the look: the button of the chat header (`head_button`), the bar on top of the chat while
 //! a call rings out, connects or runs (`bar`), the video under it (`Video`) and the card of a call that comes in (`ring`). The
 //! caller owns every state and acts on what is returned; nothing here talks to Matrix or to the media.
+use matrix_desktop::row_text::clock;
 use crate::avatar::Avatar;
 use crate::icons::Icon;
 use crate::list::rgb;
@@ -40,12 +41,6 @@ pub enum Answer {
 /// The header button of a direct chat that can call (the caller leaves it out when the server cannot, or a call runs).
 pub fn head_button(ui: &mut egui::Ui) -> bool {
     crate::icons::button(ui, Icon::Phone, false, i18n::t("Call")).clicked()
-}
-
-/// 05:12, 1:05:12.
-fn clock(secs: u64) -> String {
-    let (h, m, s) = (secs / 3600, secs / 60 % 60, secs % 60);
-    if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m:02}:{s:02}") }
 }
 
 /// The one line of a failure.

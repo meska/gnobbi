@@ -594,6 +594,9 @@ menu	Bring All to Front	Tout ramener au premier plan
 	Message without text	Message sans texte
 	Call	Appel
 	Call back	Rappeler
+	Call ({duration})	Appel ({duration})
+	Declined call	Appel refusé
+	Unanswered call	Appel sans réponse
 	Room update	Mise à jour du salon
 	Image.png	Image.png
 	invalid staging	préparation non valide

@@ -593,6 +593,9 @@ menu	Bring All to Front	すべてを手前に移動
 	Message without text	テキストなしのメッセージ
 	Call	通話
 	Call back	かけ直す
+	Call ({duration})	通話（{duration}）
+	Declined call	拒否された通話
+	Unanswered call	応答のない通話
 	Room update	ルームの更新
 	Image.png	Image.png
 	invalid staging	無効なステージング

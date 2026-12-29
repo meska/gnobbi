@@ -663,6 +663,9 @@ menu	Bring All to Front	Alle nach vorne bringen
 	Message without text	Nachricht ohne Text
 	Call	Anruf
 	Call back	Zurückrufen
+	Call ({duration})	Anruf ({duration})
+	Declined call	Abgelehnter Anruf
+	Unanswered call	Unbeantworteter Anruf
 	Room update	Raumaktualisierung
 	Image.png	Bild.png
 

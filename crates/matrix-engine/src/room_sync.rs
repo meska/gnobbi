@@ -3037,6 +3037,8 @@ pub(crate) async fn loaded(room: &matrix_sdk::Room, timeline: &std::sync::Arc<ma
     let mut senders = Senders::new();
     // Only the newest call notification can still be the call that is on.
     let latest_call = items.iter().rev().filter_map(|i| i.as_event()).find(|e| matches!(e.content(), matrix_sdk_ui::timeline::TimelineItemContent::RtcNotification { .. })).and_then(|e| e.event_id().map(ToOwned::to_owned));
+    let rings: Vec<u64> = items.iter().filter_map(|i| i.as_event()).filter(|e| matches!(e.content(), matrix_sdk_ui::timeline::TimelineItemContent::RtcNotification { .. })).map(|e| e.timestamp().0.into()).collect();
+    let steps = if rings.is_empty() { Vec::new() } else { call_steps(room).await };
     // The originals of replies that are already loaded (what a click on the quote scrolls to).
     let by_id: std::collections::HashMap<&str, &matrix_sdk_ui::timeline::EventTimelineItem> =
         items.iter().filter_map(|i| i.as_event()).filter_map(|e| Some((e.event_id()?.as_str(), e))).collect();
@@ -3055,7 +3057,7 @@ pub(crate) async fn loaded(room: &matrix_sdk::Room, timeline: &std::sync::Arc<ma
         };
         let Some(content) = event.content().as_msglike() else {
             // Membership, profile and room-state items: shown as status rows, never as bubbles.
-            if let Some(row) = status_row(room, event, id, latest_call.as_deref() == Some(id), &mut senders).await {
+            if let Some(row) = status_row(room, event, id, latest_call.as_deref() == Some(id), (&rings, &steps), &mut senders).await {
                 out.rows.push(row);
             }
             continue;
@@ -3486,6 +3488,7 @@ async fn status_row(
     event: &matrix_sdk_ui::timeline::EventTimelineItem,
     id: &matrix_sdk::ruma::EventId,
     latest_call: bool,
+    (rings, steps): (&[u64], &[crate::status_line::CallStep]),
     senders: &mut Senders,
 ) -> Option<crate::history::HistoryEvent> {
     use crate::status_line::{Status, StatusRow};
@@ -3537,13 +3540,17 @@ async fn status_row(
             let name = label(&actor);
             (status, actor.clone(), name)
         }
-        C::RtcNotification { active_call_info, .. } => {
+        C::RtcNotification { active_call_info, declined_by, .. } => {
             let own = room.own_user_id();
             let mine = event.sender() == own;
             // The SDK's `active_call_info` sees only the state memberships (`m.call.member`); our calls and Element
             // Call with sticky events join with `m.rtc.member`, which only the SDK's sticky map holds.
             let live = latest_call && (active_call_info.is_some() || crate::call::ringing::joined(room, |who, _| mine || who != own));
-            (Status::Call { mine, live }, actor.clone(), label(&actor))
+            let rang: u64 = event.timestamp().0.into();
+            let next = rings.iter().copied().filter(|at| *at > rang).min();
+            let declined = declined_by.iter().any(|who| who != event.sender());
+            let end = crate::status_line::call_end(event.sender().as_str(), rang, next, declined, steps);
+            (Status::Call { mine, live, end }, actor.clone(), label(&actor))
         }
         _ => return None,
     };
@@ -3574,6 +3581,40 @@ async fn status_row(
         attachment_name: None,
         attachment_size: None,
     })
+}
+
+/// The call memberships among the events the room holds, in time order: the sticky `m.rtc.member` of
+/// Element Call and ours, and the older state events. The timeline lists neither.
+async fn call_steps(room: &matrix_sdk::Room) -> Vec<crate::status_line::CallStep> {
+    let Some(Ok((cache, _drop_handles))) = (match room.client().event_cache() {
+        Some(events) => Some(events.room(room.room_id()).await),
+        None => None,
+    }) else {
+        return Vec::new();
+    };
+    let Ok(events) = cache.events().await else { return Vec::new() };
+    let mut steps: Vec<_> = events
+        .iter()
+        .filter_map(|e| {
+            let raw = e.raw();
+            let field = |name| raw.get_field::<String>(name).ok().flatten();
+            let kind = field("type")?;
+            let legacy = kind == "org.matrix.msc3401.call.member";
+            if !legacy && !matches!(kind.as_str(), "m.rtc.member" | "org.matrix.msc4143.rtc.member") {
+                return None;
+            }
+            let content = raw.get_field::<serde_json::Value>("content").ok().flatten()?;
+            let (member, join) = if legacy {
+                (field("state_key")?, content.as_object().is_some_and(|c| !c.is_empty()))
+            } else {
+                (content["member"]["id"].as_str()?.to_owned(), content["member"]["membership"] == "join")
+            };
+            let at_ms = raw.get_field::<u64>("origin_server_ts").ok().flatten()?;
+            Some(crate::status_line::CallStep { sender: field("sender")?, member, join, at_ms })
+        })
+        .collect();
+    steps.sort_by_key(|s| s.at_ms);
+    steps
 }
 
 /// The oldest event the room's cache holds that the room's own timeline lists (no thread reply, edit or reaction).

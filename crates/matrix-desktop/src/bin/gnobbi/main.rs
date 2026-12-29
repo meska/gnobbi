@@ -2896,7 +2896,7 @@ impl App {
                 let flash = s.flash.lit(now, still).cloned();
                 let mut acts = timeline::Acts { #[cfg(feature = "stt-whisper")] speech: s.speech.frame(), #[cfg(feature = "mt-local")] translate: s.translate.frame(), now_playing: s.audio_now(), flash_alpha: flash.as_ref().map_or(0., |id| s.flash.opacity_for(id, now, still)), flash_term: s.flash.term().map(str::to_owned), flash, lift: s.lift.as_ref().map(|l| (l.id.clone(), l.lifted())), wishes: s.ops.wishes().to_vec(), transfer: s.transfer(), saved: s.saved_ids(), auto: Some(s.auto_view()), previews: s.previews_view(), video_frames: s.video_frames(), origin_labels: s.origin_labels, ..Default::default() };
                 #[cfg(feature = "calls")]
-                { acts.calls = s.call_offer(); }
+                { acts.calls = s.call_offer(s.sidebar.selected()); }
                 let jump = s.search_jump.as_ref().and_then(|(id, _)| messages.events().iter().position(|e| e.id.id == matrix_domain::TimelineId::Server(id.clone())));
                 let room = s.sidebar.selected();
                 let members = room.map_or(3, |r| r.info.joined_members);
@@ -2915,7 +2915,11 @@ impl App {
                 let (first, near_top, menu, save, thread) = ui.push_id(room.map(|r| r.scope.room_id.as_str()), |ui| timeline::show(ui, room.map_or(0, |r| r.unread), messages.events(), messages, &mut s.heights, &s.pictures, &s.avatars, &mut acts, members, &readers, t, jump, None)).inner;
                 if let (true, Some(id)) = (acts.open_previous, &previous) { s.open_chain_room(id); }
                 #[cfg(feature = "calls")]
-                if let Some((id, answer)) = acts.call.take() { s.press_call_row(&id, answer); }
+                if let Some((id, answer)) = acts.call.take()
+                    && let Some(room) = s.sidebar.selected().map(|r| r.scope.room_id.as_str().to_owned())
+                {
+                    s.press_call_row(&room, &id, answer);
+                }
                 s.video_seen = acts.video_seen.iter().map(|id| id.as_str().to_owned()).collect();
                 s.thread_ask.seen = std::mem::take(&mut acts.thread_seen);
                 if s.thread_ask.changed() { ui.ctx().request_repaint(); }

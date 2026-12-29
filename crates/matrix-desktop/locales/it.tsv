@@ -779,6 +779,9 @@ message	Unpin	Sgancia
 	Message without text	Messaggio senza testo
 	Call	Chiamata
 	Call back	Richiama
+	Call ({duration})	Chiamata ({duration})
+	Declined call	Chiamata rifiutata
+	Unanswered call	Chiamata senza risposta
 	Room update	Aggiornamento della stanza
 	Image.png	Immagine.png
 

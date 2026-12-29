@@ -181,17 +181,23 @@ pub fn demo_call(n: usize, mine: bool, live: bool) -> matrix_engine::history::Hi
         timestamp_ms: 1_760_000_000_000 + n as u64 * 60_000,
         sender: matrix_engine::history::HistorySender { id: "@anna:fixture.invalid".into(), name: Some("Anna".into()), avatar: None },
         video: None, audio: None, media: None, styles: Vec::new(), mentions: Vec::new(), highlighted: true, thread: None, thread_root: None, reply_to: None, status: true,
-        status_row: Some(StatusRow { status: Status::Call { mine, live }, actor: "Anna".into(), subject: "Anna".into(), reason: None }),
+        status_row: Some(StatusRow { status: Status::Call { mine, live, end: Default::default() }, actor: "Anna".into(), subject: "Anna".into(), reason: None }),
         reactions: Vec::new(), utd: false, attachment_name: None, attachment_size: None,
     }
 }
 
-/// `GNOBBI_EGUI_VIEW=call-rows`: theirs over, ours over, ours running, theirs ringing, as the timeline draws them.
+/// `GNOBBI_EGUI_VIEW=call-rows`: missed, unanswered, declined, lasted, ours running, theirs ringing, as the timeline draws them.
 #[cfg(debug_assertions)]
 pub fn demo_call_rows(ui: &mut egui::Ui, t: &DesignTokens) {
     let scope = matrix_domain::RoomScope { account_id: matrix_domain::AccountId::new(1), room_id: matrix_domain::RoomId::new("!demo:fixture.invalid") };
     let mut history = matrix_desktop::DemoHistory::new(scope, 0);
-    history.refresh_server([(false, false), (true, false), (true, true), (false, true)].into_iter().enumerate().map(|(i, (mine, live))| demo_call(i, mine, live)).collect());
+    use matrix_engine::status_line::{CallEnd, Status};
+    let calls = [(false, false, CallEnd::Unanswered), (true, false, CallEnd::Unanswered), (true, false, CallEnd::Declined), (false, false, CallEnd::Lasted(3725)), (true, true, CallEnd::Unknown), (false, true, CallEnd::Unknown)];
+    history.refresh_server(calls.into_iter().enumerate().map(|(i, (mine, live, end))| {
+        let mut call = demo_call(i, mine, live);
+        if let Some(row) = &mut call.status_row { row.status = Status::Call { mine, live, end }; }
+        call
+    }).collect());
     let mut acts = Acts { calls: CallOffer { answer: true, back: true, ringing: None }, ..Default::default() };
     for e in history.events() {
         row(ui, e, &Default::default(), &Default::default(), &mut acts, None, (false, false), false, &[], &[], t);
@@ -1560,7 +1566,7 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
         let ringing = |id: &str| acts.calls.ringing.as_deref() == Some(id);
         let call = match (&e.status_row, &e.id.id) {
             (Some(r), matrix_domain::TimelineId::Server(id)) => match r.status {
-                matrix_engine::status_line::Status::Call { mine, live } => Some((id, mine, live || ringing(id.as_str()))),
+                matrix_engine::status_line::Status::Call { mine, live, .. } => Some((id, mine, live || ringing(id.as_str()))),
                 _ => None,
             },
             _ => None,

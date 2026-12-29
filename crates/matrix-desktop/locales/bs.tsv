@@ -594,6 +594,9 @@ menu	Bring All to Front	Prebaci sve naprijed
 	Message without text	Poruka bez teksta
 	Call	Poziv
 	Call back	Nazovi ponovo
+	Call ({duration})	Poziv ({duration})
+	Declined call	Odbijen poziv
+	Unanswered call	Poziv bez odgovora
 	Room update	Ažuriranje sobe
 	Image.png	Slika.png
 	invalid staging	neispravan staging

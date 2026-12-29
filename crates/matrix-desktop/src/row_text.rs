@@ -2,7 +2,7 @@
 //! The row height comes from its content, so every row has the same height.
 
 use crate::i18n;
-use matrix_engine::status_line::{Status, StatusRow};
+use matrix_engine::status_line::{CallEnd, Status, StatusRow};
 
 pub const AVATAR_PX: f32 = 40.;
 pub const ROW_PAD_Y: f32 = matrix_domain::design::SPACING_LIST_ROW_PAD_Y;
@@ -85,6 +85,12 @@ fn fill(template: &str, args: &[(&str, &str)]) -> String {
     out + rest
 }
 
+/// 05:12, 1:05:12.
+pub fn clock(secs: u64) -> String {
+    let (h, m, s) = (secs / 3600, secs / 60 % 60, secs % 60);
+    if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m:02}:{s:02}") }
+}
+
 /// The sentence of a status row in the active language («Anna è entrato/a nella stanza»), with
 /// the reason when there is one. Worded when drawn, so a language change reaches rows already shown.
 pub fn status_row_text(row: &StatusRow) -> String {
@@ -116,7 +122,11 @@ pub fn status_row_text(row: &StatusRow) -> String {
             (_, None) => two(i18n::t("{subject} removed their display name")),
         },
         MemberAvatar => two(i18n::t("{subject} changed their avatar")),
-        Call { mine: false, live: true } => i18n::t("Incoming call").to_owned(),
+        Call { mine: false, live: true, .. } => i18n::t("Incoming call").to_owned(),
+        Call { live: false, end: CallEnd::Lasted(secs), .. } => fill(i18n::t("Call ({duration})"), &[("duration", &clock(*secs))]),
+        Call { live: false, end: CallEnd::Declined, .. } => i18n::t("Declined call").to_owned(),
+        Call { mine: true, live: false, end: CallEnd::Unanswered } => i18n::t("Unanswered call").to_owned(),
+        Call { live: false, end: CallEnd::Unanswered, .. } => i18n::t("Missed call").to_owned(),
         Call { .. } => i18n::t("Call").to_owned(),
     };
     match row.reason.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
@@ -138,6 +148,19 @@ mod tests {
 
     fn row(status: Status, actor: &str, subject: &str, reason: Option<&str>) -> String {
         status_row_text(&StatusRow { status, actor: actor.into(), subject: subject.into(), reason: reason.map(Into::into) })
+    }
+
+    #[test]
+    fn a_call_row_says_how_the_call_went() {
+        let t = i18n::t;
+        let text = |mine, live, end| row(Status::Call { mine, live, end }, "Anna", "Anna", None);
+        assert_eq!(text(false, true, CallEnd::Unknown), t("Incoming call"));
+        assert_eq!(text(false, false, CallEnd::Unknown), t("Call"));
+        assert_eq!(text(true, false, CallEnd::Unanswered), t("Unanswered call"));
+        assert_eq!(text(false, false, CallEnd::Unanswered), t("Missed call"));
+        assert_eq!(text(true, false, CallEnd::Declined), t("Declined call"));
+        assert_eq!(text(false, false, CallEnd::Lasted(65)), t("Call ({duration})").replace("{duration}", "01:05"));
+        assert_eq!(text(true, true, CallEnd::Lasted(65)), t("Call"), "a call still on has no duration");
     }
 
     #[test]

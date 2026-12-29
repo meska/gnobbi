@@ -663,6 +663,9 @@ menu	Bring All to Front	Всички най-отпред
 	Message without text	Съобщение без текст
 	Call	Обаждане
 	Call back	Обади се обратно
+	Call ({duration})	Обаждане ({duration})
+	Declined call	Отхвърлено обаждане
+	Unanswered call	Обаждане без отговор
 	Room update	Промяна в стаята
 	Image.png	Image.png
 

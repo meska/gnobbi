@@ -240,6 +240,9 @@ menu	Window	Qorwagh
 	Location	Daq
 	Call	yIrI'
 	Call back	yIrIchqa'
+	Call ({duration})	ghogh ({duration})
+	Declined call	ghogh lajQo'lu'
+	Unanswered call	jangbe'lu'bogh ghogh
 	Closed	SoQmoHlu'pu'
 @plural	{n} vote	{n} wIv|{n} wIvmey
 	Previous	ret

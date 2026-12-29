@@ -347,6 +347,8 @@ pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::pa
                 w.heights.fetch = w.fetch();
                 w.heights.request = w.history.requests();
                 let mut acts = timeline::Acts { #[cfg(feature = "stt-whisper")] speech: s.speech.frame(), #[cfg(feature = "mt-local")] translate: s.translate.frame(), now_playing: s.audio_now(), wishes: s.ops.wishes().to_vec(), transfer: s.transfer(), saved: s.saved_ids(), auto: Some(s.auto_view()), previews: s.previews_view(), origin_labels: s.origin_labels, ..Default::default() };
+                #[cfg(feature = "calls")]
+                { acts.calls = s.call_offer(s.sidebar.rooms().iter().find(|r| r.scope == *scope)); }
                 let (first, near_top, _, save, _) = ui.push_id(scope.room_id.as_str(), |ui| timeline::show(ui, unread, messages.events(), messages, &mut w.heights, &s.pictures, &s.avatars, &mut acts, members, &readers, t, None, None)).inner;
                 (w.first_visible, w.near_top) = (first, near_top);
                 w.threads.seen = std::mem::take(&mut acts.thread_seen);
@@ -397,8 +399,14 @@ pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::pa
         if let Some((id, name)) = acts.share_file.take() { s.share_file(id, name); }
         if let Some(id) = acts.reveal_file.take() { s.reveal_file(&id); }
         if std::mem::take(&mut acts.cancel_transfer) { s.cancel_transfer(); }
-        if let Some(user) = acts.profile.take() { s.open_profile_in(scope, user); }
+        if let Some(user) = acts.profile.take() { s.open_profile_in(scope.clone(), user); }
         if let Some(id) = acts.play.take() { s.play_audio(id); }
+        #[cfg(feature = "calls")]
+        if let Some((id, answer)) = acts.call.take() {
+            s.press_call_row(scope.room_id.as_str(), &id, answer);
+            // The call's card and bar are the main window's.
+            ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
+        }
         #[cfg(feature = "stt-whisper")]
         if let Some((id, press)) = acts.speech.action.take() { s.speech_act(id, press, ctx); }
         if let Some((id, frac, phase)) = acts.scrub.take() { s.scrub_audio(&id, frac, phase); }

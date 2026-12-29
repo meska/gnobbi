@@ -579,6 +579,9 @@ menu	Bring All to Front	إحضار الكل إلى المقدمة
 	Message without text	رسالة بلا نص
 	Call	مكالمة
 	Call back	معاودة الاتصال
+	Call ({duration})	مكالمة ({duration})
+	Declined call	مكالمة مرفوضة
+	Unanswered call	مكالمة بلا رد
 	Room update	تحديث الغرفة
 	Audio playback not available	تشغيل الصوت غير متاح
 	Microphone not available	الميكروفون غير متاح

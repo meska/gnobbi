@@ -663,6 +663,9 @@ menu	Bring All to Front	全部置于前面
 	Message without text	无文字消息
 	Call	通话
 	Call back	回拨
+	Call ({duration})	通话（{duration}）
+	Declined call	已拒绝的通话
+	Unanswered call	无人接听的通话
 	Room update	房间更新
 	Image.png	Image.png
 

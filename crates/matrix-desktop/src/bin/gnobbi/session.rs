@@ -1138,22 +1138,21 @@ impl Session {
 
     /// What the call rows of the open chat may offer: the same chats as the header's «Call».
     #[cfg(feature = "calls")]
-    pub fn call_offer(&self) -> crate::timeline::CallOffer {
-        let direct = self.sidebar.selected().is_some_and(|r| r.info.dm_user_id.is_some() && r.info.joined_members == 2);
+    pub fn call_offer(&self, room: Option<&matrix_desktop::SidebarRoom>) -> crate::timeline::CallOffer {
+        let direct = room.is_some_and(|r| r.info.dm_user_id.is_some() && r.info.joined_members == 2);
         let free = direct && !self.calls.model.busy();
         crate::timeline::CallOffer { answer: free, back: free && self.calls.model.capable, ringing: self.calls.model.ring.as_ref().map(|r| r.event.clone()) }
     }
 
-    /// «Answer» (`answer`) or «Call back» of the call row `id` in the open chat.
+    /// «Answer» (`answer`) or «Call back» of the call row `id` of `room`.
     #[cfg(feature = "calls")]
-    pub fn press_call_row(&mut self, id: &EventId, answer: bool) {
-        let Some(room) = self.sidebar.selected().map(|r| r.scope.room_id.as_str().to_owned()) else { return };
+    pub fn press_call_row(&mut self, room: &str, id: &EventId, answer: bool) {
         if answer {
             // Past its 30 s the ring is gone but the call is not: join it as the pushed answer does, without ringing back.
-            self.calls.ring_pushed(room, id.as_str().to_owned());
+            self.calls.ring_pushed(room.to_owned(), id.as_str().to_owned());
             self.call(None);
         } else {
-            self.call(Some(&room));
+            self.call(Some(room));
         }
     }
 
@@ -1161,7 +1160,7 @@ impl Session {
     #[cfg(feature = "calls")]
     fn ring_tapped_call(&mut self) {
         let Some((id, since)) = &self.tap_call else { return };
-        let live = self.messages.as_ref().and_then(|m| m.row(id)).is_some_and(|e| matches!(e.status_row.as_ref().map(|r| &r.status), Some(matrix_engine::status_line::Status::Call { mine: false, live: true })));
+        let live = self.messages.as_ref().and_then(|m| m.row(id)).is_some_and(|e| matches!(e.status_row.as_ref().map(|r| &r.status), Some(matrix_engine::status_line::Status::Call { mine: false, live: true, .. })));
         if live && let Some(room) = self.messages.as_ref().map(|m| m.scope().room_id.as_str().to_owned()) {
             self.calls.ring_pushed(room, id.as_str().to_owned());
             self.tap_call = None;

@@ -594,6 +594,9 @@ menu	Bring All to Front	Trazer tudo para a frente
 	Message without text	Mensagem sem texto
 	Call	Chamada
 	Call back	Retornar ligação
+	Call ({duration})	Chamada ({duration})
+	Declined call	Chamada recusada
+	Unanswered call	Chamada sem resposta
 	Room update	Atualização da sala
 	Image.png	Image.png
 	invalid staging	staging inválido

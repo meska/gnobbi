@@ -594,6 +594,9 @@ menu	Bring All to Front	Összes előtérbe hozása
 	Message without text	Szöveg nélküli üzenet
 	Call	Hívás
 	Call back	Visszahívás
+	Call ({duration})	Hívás ({duration})
+	Declined call	Elutasított hívás
+	Unanswered call	Fogadatlan kimenő hívás
 	Room update	Szoba frissítése
 	Image.png	Kép.png
 	invalid staging	érvénytelen staging

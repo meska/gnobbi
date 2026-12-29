@@ -663,6 +663,9 @@ menu	Bring All to Front	Усі вікна на передній план
 	Message without text	Повідомлення без тексту
 	Call	Дзвінок
 	Call back	Передзвонити
+	Call ({duration})	Дзвінок ({duration})
+	Declined call	Відхилений дзвінок
+	Unanswered call	Дзвінок без відповіді
 	Room update	Оновлення кімнати
 	Image.png	Image.png
 

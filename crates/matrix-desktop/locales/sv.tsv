@@ -663,6 +663,9 @@ menu	Bring All to Front	Lägg alla överst
 	Message without text	Meddelande utan text
 	Call	Samtal
 	Call back	Ring upp
+	Call ({duration})	Samtal ({duration})
+	Declined call	Avvisat samtal
+	Unanswered call	Obesvarat utgående samtal
 	Room update	Rumsuppdatering
 	Image.png	Bild.png
 

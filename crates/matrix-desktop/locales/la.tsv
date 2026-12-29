@@ -378,6 +378,9 @@ message	Unpin	Solve
 	Message without text	Nuntius sine textu
 	Call	Vocatio
 	Call back	Revoca
+	Call ({duration})	Vocatio ({duration})
+	Declined call	Vocatio recusata
+	Unanswered call	Vocatio sine responso
 	Room update	Mutatio cubiculi
 	Update failed: {cause}	Renovatio defecit: {cause}
 	Update available · {version}	Renovatio praesto · {version}
