@@ -225,8 +225,13 @@ async fn incoming(event: AnySyncMessageLikeEvent, room: Room) -> Option<Incoming
     }
     // Who may not take part may not make us ring.
     let levels = room.power_levels_or_default().await;
-    if !may_join(&levels, &event.sender, encrypted(&room).await) {
+    let encrypted = encrypted(&room).await;
+    if !may_join(&levels, &event.sender, encrypted) {
         return dropped("the caller may not take part");
+    }
+    // Nor is there a ring we could only fail to answer.
+    if !may_join(&levels, own, encrypted) {
+        return dropped("we may not take part");
     }
     Some(Incoming {
         contact: gnobbi_nse::is_contact(&room.client(), event.sender.as_str()).await,

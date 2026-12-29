@@ -335,6 +335,14 @@ async fn a_ring_counts_only_in_a_small_unmuted_room_from_who_may_take_part() {
                 power: serde_json::json!({"events": {"m.rtc.member": 50}, "users": {"@a:x": 50}}),
                 ..group_of(3)
             },
+            false,
+            "the caller has the power, we do not",
+        ),
+        (
+            Setup {
+                power: serde_json::json!({"events": {"m.rtc.member": 50}, "users": {"@a:x": 50, "@me:x": 50}}),
+                ..group_of(3)
+            },
             true,
             "power",
         ),

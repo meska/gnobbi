@@ -95,3 +95,13 @@ fn the_call_filter_reaches_the_extension_on_save() {
     assert!(Preferences::update(&dirs, |p| p.receive_calls = false).is_err());
     assert!(Preferences::load(&dirs).receive_calls);
 }
+
+/// Calls already restricted by a build that did not tell the extension: the launch mirrors it.
+#[test]
+fn a_call_filter_already_set_reaches_the_extension_at_launch() {
+    let (_root, dirs) = account();
+    Preferences::update(&dirs, |p| p.receive_calls = false).unwrap();
+    std::fs::remove_file(dirs.data.join(CALL_FILTER_FILE)).unwrap();
+    matrix_desktop::push::init(&dirs);
+    assert_eq!(CallFilter::read(&dirs.data), CallFilter { receive: false, contacts_only: false });
+}

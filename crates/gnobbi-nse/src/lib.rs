@@ -9,14 +9,16 @@ use matrix_sdk::{
     config::{RequestConfig, StoreConfig},
     cross_process_lock::CrossProcessLockConfig,
     ruma::{
-        EventId, MilliSecondsSinceUnixEpoch, RoomId, UInt,
+        EventId, MilliSecondsSinceUnixEpoch, RoomId, UInt, UserId,
+        api::error::ErrorKind,
+        room_version_rules::RoomVersionRules,
         api::client::{
             profile::{get_avatar_url, get_display_name}, membership::joined_members, room::get_room_event, state::get_state_event_for_key,
         },
         events::{
-            StateEventType,
+            MessageLikeEventType, StateEventType,
             direct::DirectEventContent,
-            room::encrypted::Relation,
+            room::{encrypted::Relation, power_levels::{RoomPowerLevels, RoomPowerLevelsEventContent}},
             rtc::notification::{NotificationType, RtcNotificationEventContent},
         },
     },
@@ -44,6 +46,8 @@ pub const CALL_FILTER_FILE: &str = "push_call_filter";
 const BUDGET: Duration = Duration::from_secs(20);
 /// Rooms with more joined members never ring (the threshold of matrix-engine `call::ringing`).
 pub const RING_MAX_MEMBERS: u64 = 10;
+/// Event type of a call membership (matrix-engine `call::wire`).
+pub const MEMBER_TYPE: &str = "m.rtc.member";
 /// Longest a call rings (same as matrix-engine `call::ringing::RING`).
 const RING_MS: u64 = 30_000;
 /// Extra time for the sender's picture, after the text is ready: 20 + 5 stays under the system's 30 s.
@@ -291,6 +295,44 @@ async fn small_room(client: &Client, room: &RoomId) -> bool {
     members.is_some_and(|n| n <= RING_MAX_MEMBERS)
 }
 
+/// Whether `user` may take part in a call: send its membership, and in an encrypted room the
+/// envelope the server sees instead. Who may not, neither rings nor is rung.
+pub fn may_join(levels: &RoomPowerLevels, user: &UserId, encrypted: bool) -> bool {
+    levels.user_can_send_message(user, MessageLikeEventType::from(MEMBER_TYPE))
+        && (!encrypted || levels.user_can_send_message(user, MessageLikeEventType::RoomEncrypted))
+}
+
+/// [`may_join`] for ourselves. A lite client has no state store: the server is asked; not known, no ring.
+async fn may_be_rung(client: &Client, room: &RoomId, me: &UserId, encrypted: bool) -> bool {
+    if let Some(room) = client.get_room(room) {
+        return may_join(&room.power_levels_or_default().await, me, encrypted);
+    }
+    let request = get_state_event_for_key::v3::Request::new(room.to_owned(), StateEventType::RoomPowerLevels, String::new());
+    let content = match client.send(request).await {
+        Ok(r) => serde_json::to_value(&r.event_or_content).ok().and_then(|v| serde_json::from_value::<RoomPowerLevelsEventContent>(v).ok()),
+        // No power levels in the room: everybody may.
+        Err(e) if e.client_api_error_kind() == Some(&ErrorKind::NotFound) => return true,
+        Err(_) => None,
+    };
+    let Some(content) = content else { return false };
+    let levels = RoomPowerLevels::new(content.into(), &RoomVersionRules::V11.authorization, Vec::new());
+    may_join(&levels, me, encrypted) || is_privileged_creator(client, room, me).await
+}
+
+/// Room version 12: the creators have every power without being listed. There the room id has no server name and is
+/// the id of the create event.
+async fn is_privileged_creator(client: &Client, room: &RoomId, me: &UserId) -> bool {
+    if room.server_name().is_some() {
+        return false;
+    }
+    let Ok(create) = EventId::parse(format!("${}", &room.as_str()[1..])) else { return false };
+    let Ok(answer) = client.send(get_room_event::v3::Request::new(room.to_owned(), create)).await else { return false };
+    let Ok(event) = serde_json::from_str::<Value>(answer.event.json().get()) else { return false };
+    event["type"] == "m.room.create"
+        && (event["sender"] == me.as_str()
+            || event["content"]["additional_creators"].as_array().is_some_and(|c| c.iter().any(|u| u == me.as_str())))
+}
+
 /// `m.direct`: from the store, else asked to the server (a lite client has no state store).
 async fn direct_chats(client: &Client) -> Option<DirectEventContent> {
     let account = client.account();
@@ -470,6 +512,7 @@ pub async fn read_event(client: &Client, room_id: &str, event_id: &str, sync_key
     let rid = <&RoomId>::try_from(room_id).map_err(|_| Fail::BadInput)?;
     let eid = <&EventId>::try_from(event_id).map_err(|_| Fail::BadInput)?;
     let mut synced = false;
+    let mut encrypted = false;
     let event = loop {
         let raw = client
             .send(get_room_event::v3::Request::new(
@@ -490,6 +533,7 @@ pub async fn read_event(client: &Client, room_id: &str, event_id: &str, sync_key
         if plain["type"] != "m.room.encrypted" {
             break plain;
         }
+        encrypted = true;
         if let Some(d) = client.decrypt_room_event_raw(&raw, rid).await {
             break serde_json::from_str(d.json().get()).map_err(|_| Fail::Net)?;
         }
@@ -563,9 +607,9 @@ pub async fn read_event(client: &Client, room_id: &str, event_id: &str, sync_key
         && let Outcome::Other { sender, sender_id, room, .. } = &outcome
     {
         let (sender, sender_id, room) = (sender.clone(), sender_id.clone(), room.clone());
-        // A ring of ours that a room this size would have rung; anything else is an ordinary notification.
+        // A ring of ours that this room would have rung; anything else is an ordinary notification.
         let left = match ring_left(&event, me.as_str(), now) {
-            Some(left) if small_room(client, rid).await => Some(left),
+            Some(left) if small_room(client, rid).await && may_be_rung(client, rid, me, encrypted).await => Some(left),
             _ => None,
         };
         let contact = is_contact(client, &sender_id).await;
@@ -958,6 +1002,76 @@ mod tests {
                 (false, _) => matches!(outcome, Outcome::Ring { left_ms: 0, .. }),
             };
             assert!(told, "{members:?} members, {age} ms old: {outcome:?}");
+        }
+    }
+
+    /// Without the power to take part the ring would only offer an «Answer» that fails: an ordinary notification.
+    #[tokio::test]
+    async fn a_ring_rings_only_who_may_take_part() {
+        use matrix_sdk_store_encryption::StoreCipher;
+        use std::io::{Read, Write};
+        let closed = json!({"events": {"m.rtc.member": 50}});
+        let open_to_me = json!({"events": {"m.rtc.member": 50}, "users": {"@me:h": 50}});
+        // (room, power levels answer, who created it, rings)
+        let v11 = "!r:h";
+        for (n, (room, status, power, creator, rings)) in [
+            (v11, "200 OK", closed.clone(), "@me:h", false),
+            (v11, "200 OK", open_to_me, "@ann:h", true),
+            (v11, "404 Not Found", json!({"errcode": "M_NOT_FOUND", "error": "no"}), "@ann:h", true),
+            // Not known: no ring, like the room size.
+            (v11, "500 Internal Server Error", json!({"errcode": "M_UNKNOWN", "error": "no"}), "@ann:h", false),
+            // Room version 12: the creators have the power without being listed.
+            ("!hash", "200 OK", closed.clone(), "@me:h", true),
+            ("!hash", "200 OK", closed, "@ann:h", false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            for age in [0, 60_000] {
+                let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+                let hs = format!("http://{}", listener.local_addr().unwrap());
+                let now = u64::from(MilliSecondsSinceUnixEpoch::now().0) - age;
+                let power = power.clone();
+                std::thread::spawn(move || {
+                    for mut s in listener.incoming().flatten() {
+                        let mut buf = [0u8; 4096];
+                        let got = s.read(&mut buf).unwrap_or(0);
+                        let path = String::from_utf8_lossy(&buf[..got]).split(' ').nth(1).unwrap_or("").to_owned();
+                        let (status, body) = if path.contains("/versions") {
+                            ("200 OK", json!({"versions": ["v1.11"]}))
+                        } else if path.contains("/event/%24hash") || path.contains("/event/$hash") {
+                            ("200 OK", json!({"type": "m.room.create", "state_key": "", "event_id": "$hash", "sender": creator, "origin_server_ts": 1, "content": {"room_version": "12"}}))
+                        } else if path.contains("/event/") {
+                            ("200 OK", json!({"type": "m.rtc.notification", "event_id": "$e", "room_id": room, "sender": "@ann:h", "origin_server_ts": now,
+                                "content": {"sender_ts": now, "lifetime": 30_000, "notification_type": "ring", "m.mentions": {"user_ids": ["@me:h"]}}}))
+                        } else if path.contains("/joined_members") {
+                            ("200 OK", json!({"joined": {"@me:h": {}, "@ann:h": {}}}))
+                        } else if path.contains("m.room.power_levels") {
+                            (status, power.clone())
+                        } else {
+                            ("404 Not Found", json!({"errcode": "M_NOT_FOUND", "error": "no"}))
+                        };
+                        let body = body.to_string();
+                        let _ = write!(s, "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+                    }
+                });
+                let dir = std::env::temp_dir().join(format!("nse-power-{}-{n}-{age}", std::process::id()));
+                std::fs::create_dir_all(&dir).unwrap();
+                let cipher = StoreCipher::new().unwrap();
+                let session = json!({"user_id": "@me:h", "device_id": "DEV", "access_token": "tok"});
+                let payload = cipher.encrypt_value(&json!({"account": 1, "value": {"homeserver": hs, "session": session}})).unwrap();
+                let record = json!({"version": 1, "cipher": cipher.export("pw").unwrap(), "payload": payload});
+                std::fs::write(dir.join("session.sealed"), serde_json::to_vec(&record).unwrap()).unwrap();
+                let outcome = fetch(&dir, "pw", room, "$e", false).await;
+                std::fs::remove_dir_all(&dir).unwrap();
+                let outcome = outcome.unwrap().0;
+                let told = match (rings, age) {
+                    (true, 0) => matches!(outcome, Outcome::Ring { left_ms: 1.., .. }),
+                    (true, _) => matches!(outcome, Outcome::MissedCall { .. }),
+                    (false, _) => matches!(outcome, Outcome::Ring { left_ms: 0, .. }),
+                };
+                assert!(told, "case {n}, {age} ms old: {outcome:?}");
+            }
         }
     }
 

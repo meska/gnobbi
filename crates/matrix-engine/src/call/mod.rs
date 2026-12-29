@@ -12,6 +12,7 @@ use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
 use futures_util::StreamExt;
+use gnobbi_nse::may_join;
 use matrix_domain::call::{CallCommand, CallError, Participant};
 use matrix_sdk::Room;
 use matrix_sdk::encryption::identities::Device;
@@ -19,9 +20,7 @@ use matrix_sdk::ruma::api::client::delayed_events::update_delayed_event::UpdateA
 use matrix_sdk::ruma::api::client::rtc::RtcTransport;
 use matrix_sdk::ruma::api::error::ErrorKind;
 use matrix_sdk::ruma::events::AnyToDeviceEventContent;
-use matrix_sdk::ruma::events::MessageLikeEventType;
 use matrix_sdk::ruma::events::room::member::MembershipState;
-use matrix_sdk::ruma::events::room::power_levels::RoomPowerLevels;
 use matrix_sdk::ruma::serde::Raw;
 use matrix_sdk::ruma::{DeviceId, OwnedUserId, UserId};
 use matrix_sdk_crypto::CollectStrategy;
@@ -71,13 +70,6 @@ impl Call {
         let _ = self.control.send(Control::Leave).await;
         let _ = self.task.await;
     }
-}
-
-/// Whether `user` may take part in a call: send its membership, and in an encrypted room the
-/// envelope the server sees instead.
-fn may_join(levels: &RoomPowerLevels, user: &UserId, encrypted: bool) -> bool {
-    levels.user_can_send_message(user, MessageLikeEventType::from(wire::MEMBER_TYPE))
-        && (!encrypted || levels.user_can_send_message(user, MessageLikeEventType::RoomEncrypted))
 }
 
 /// Not known counts as encrypted: a clear event is then not believed.
@@ -835,7 +827,7 @@ async fn find_device(room: &Room, user_id: &str, device_id: &str) -> Option<Devi
 #[cfg(test)]
 mod tests {
     use super::*;
-    use matrix_sdk::ruma::events::room::power_levels::RoomPowerLevelsEventContent;
+    use matrix_sdk::ruma::events::room::power_levels::{RoomPowerLevels, RoomPowerLevelsEventContent};
 
     fn key(user: &str, device: &str, member_id: &str) -> ReceivedKey {
         ReceivedKey {

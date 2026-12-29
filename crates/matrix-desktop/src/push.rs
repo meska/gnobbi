@@ -232,9 +232,10 @@ fn init_settings(dirs: &AppDirs) -> Option<String> {
     });
     share_call_text(dirs, crate::i18n::current());
     publish();
-    // A preview switched off by a build that did not tell the extension: saving again mirrors it.
-    if !crate::Preferences::load(dirs).message_preview && crate::preferences::update_settings(dirs, |_| {}).is_err() {
-        matrix_domain::qeprintln!("Gnobbi: message preview not shared with the notification extension");
+    // A preview switched off, or calls restricted, by a build that did not tell the extension: saving again mirrors them.
+    let prefs = crate::Preferences::load(dirs);
+    if (!prefs.message_preview || prefs.call_filter() != Default::default()) && crate::preferences::update_settings(dirs, |_| {}).is_err() {
+        matrix_domain::qeprintln!("Gnobbi: settings not shared with the notification extension");
     }
 
     let mut discovery = UP_DISCOVERY.lock().unwrap_or_else(|e| e.into_inner());

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-pub(super) const MEMBER_TYPE: &str = "m.rtc.member";
+pub(super) use gnobbi_nse::MEMBER_TYPE;
 pub(super) const KEY_TYPE: &str = "m.rtc.encryption_key";
 /// Element Call's room-wide call slot; lk-jwt-service also takes the lower-case `m.call#room`.
 pub(super) const SLOT_ID: &str = "m.call#ROOM";
