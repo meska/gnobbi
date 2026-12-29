@@ -3,6 +3,7 @@
 ## Non ancora rilasciato
 - Chiamate: «Ricevi chiamate» e «Da chi» valgono anche su iPhone ad app chiusa (niente squillo, resta al più la notifica generica).
 - Chiamate: se nella stanza non hai il permesso di partecipare a una chiamata non ti squilla più, resta una notifica normale.
+- iPhone e Mac: i video MKV in HEVC si vedono e si sentono. Dove il video non si può mostrare si sente l'audio e resta scritto «Video non supportato».
 - Chiamate nella chat: una chiamata in cui i collegamenti audio non sono mai partiti, o finita entro un secondo, non mostra più una durata («00:00») ma «Senza risposta» o «Persa».
 - Chiamate nella chat: finita la chiamata, la riga passa da «In corso» all'esito anche a chat aperta, senza riavviare l'app.
 - Condivisione dello schermo su Linux: se il portale di sistema si chiude mentre condividi, la condivisione finisce («Condivisione terminata») invece di lasciare agli altri l'ultima immagine ferma.

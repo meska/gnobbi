@@ -284,6 +284,8 @@ pub struct Viewer {
     player: Option<std::sync::mpsc::Receiver<bool>>,
     /// The video playing inside the viewer (Apple, from memory); `None` elsewhere.
     playing: Option<Playing>,
+    /// The video's pictures cannot be shown here, its sound plays. Set by the session.
+    pub blind: bool,
     controls: Vec<Control>,
     /// The Autoplay switch and whether it is on; `None` where there is none. Set by the session before `show`.
     autoplay: Option<bool>,
@@ -324,7 +326,7 @@ pub struct Viewer {
 
 impl Viewer {
     pub fn new(id: EventId, video: bool, name: String) -> Self {
-        Self { id, video, window: None, avatar: false, name, original: None, anim: None, failed: false, tries: 0, retry_at: None, opening: false, player: None, playing: None, debug: None, controls: Vec::new(), autoplay: None, autoplay_newer: false, side: SideScroll::default(), fill: false, fullscreen: false, #[cfg(test)] apple_controls: cfg!(any(target_os = "ios", target_os = "macos")), #[cfg(test)] mac_titlebar: cfg!(target_os = "macos"), #[cfg(target_os = "macos")] fullscreen_restore: None, share: false, zoom: 1., pan: egui::Vec2::ZERO, drag: egui::Vec2::ZERO, pinched: false, bare: false, fade: None, active_at: None, held: false, stopped: false }
+        Self { id, video, window: None, avatar: false, name, original: None, anim: None, failed: false, tries: 0, retry_at: None, opening: false, player: None, playing: None, blind: false, debug: None, controls: Vec::new(), autoplay: None, autoplay_newer: false, side: SideScroll::default(), fill: false, fullscreen: false, #[cfg(test)] apple_controls: cfg!(any(target_os = "ios", target_os = "macos")), #[cfg(test)] mac_titlebar: cfg!(target_os = "macos"), #[cfg(target_os = "macos")] fullscreen_restore: None, share: false, zoom: 1., pan: egui::Vec2::ZERO, drag: egui::Vec2::ZERO, pinched: false, bare: false, fade: None, active_at: None, held: false, stopped: false }
     }
 
     /// A profile picture, shown at once from the texture the card already has.
@@ -626,6 +628,11 @@ impl Viewer {
                     self.gesture(ui, area, &resp, egui::Vec2::ZERO, false, phone, (previous, next), &mut action);
                     if self.video && !self.opening {
                         if shown { on_disc = self.play_disc(ui, media, &resp, &mut action); }
+                        // Sound with nothing to draw: the line stays, under the disc's place.
+                        if self.blind {
+                            let at = media.center() + egui::vec2(0., crate::mobile::target(PLAY_DISC));
+                            ui.put(egui::Rect::from_center_size(at, egui::vec2(media.width(), PLAY_DISC)), egui::Label::new(i18n::t("Video not supported")).selectable(false));
+                        }
                     } else {
                         ui.put(egui::Rect::from_center_size(media.center(), egui::Vec2::splat(24.)), egui::Spinner::new());
                     }

@@ -1,4 +1,4 @@
-//! WebM and Matroska on Apple: AVFoundation does not open the container, but its decoders take H.264/VP9/AV1, AAC and Opus. The tracks are unpacked
+//! WebM and Matroska on Apple: AVFoundation does not open the container, but its decoders take H.264/HEVC/VP9/AV1, AAC and Opus. The tracks are unpacked
 //! here (`matroska-demuxer`) and packed again, untouched, as an MP4 in memory (`mp4-atom`), so the player, seek, mute, the
 //! poster and the system controller are the ones of any MP4. The system has no Vorbis decoder: that sound is decoded here
 //! (`lewton`) into PCM. A sound that cannot be taken never refuses the pictures, and pictures that cannot be shown leave the
@@ -204,6 +204,7 @@ fn picture(video: &TrackEntry, pictures: &mut Vec<Sample>, start: u64, budget: u
     }
     let fourcc: &[u8; 4] = match video.codec_id() {
         "V_MPEG4/ISO/AVC" => b"avc1",
+        "V_MPEGH/ISO/HEVC" => b"hvc1",
         "V_VP9" => b"vp09",
         "V_AV1" => b"av01",
         "V_VP8" if VP8 => b"vp08",
@@ -220,6 +221,7 @@ fn picture(video: &TrackEntry, pictures: &mut Vec<Sample>, start: u64, budget: u
     let Some(head) = pictures.first() else { return Err("no pictures") };
     let codec = match fourcc {
         b"avc1" => h264(video, width as u16, height as u16)?,
+        b"hvc1" => h265(video, width as u16, height as u16)?,
         b"vp09" => vp9(&head.data, width as u16, height as u16)?,
         b"av01" => av1(video, width as u16, height as u16)?,
         #[cfg(all(feature = "vp8", any(target_os = "ios", target_os = "macos")))]
@@ -394,6 +396,19 @@ fn h264(track: &TrackEntry, width: u16, height: u16) -> Result<Codec, &'static s
         return Err("damaged file");
     }
     Ok(Codec::Avc1(Avc1 { visual: visual(width, height), avcc, ..Default::default() }))
+}
+
+/// Matroska keeps the `hvcC` payload as the codec private data. Written as `hvc1`, the only one AVFoundation plays, which
+/// needs the parameter sets (VPS 32, SPS 33, PPS 34) there; without them the sound plays alone.
+fn h265(track: &TrackEntry, width: u16, height: u16) -> Result<Codec, &'static str> {
+    const BAD: &str = "video format not supported";
+    let mut private = track.codec_private().ok_or(BAD)?;
+    let hvcc = Hvcc::decode_body(&mut private).map_err(|_| BAD)?;
+    let has = |kind| hvcc.arrays.iter().any(|a| a.nal_unit_type == kind && a.nalus.iter().any(|n| !n.is_empty()));
+    if hvcc.configuration_version != 1 || ![32, 33, 34].into_iter().all(has) {
+        return Err(BAD);
+    }
+    Ok(Codec::Hvc1(Hvc1 { visual: visual(width, height), hvcc, ..Default::default() }))
 }
 
 /// Matroska keeps the `av1C` payload as the codec private data.
@@ -885,6 +900,69 @@ mod tests {
         assert_eq!((moov(&mp4).trak.len(), left), (1, Some(Left::Sound)));
     }
 
+    // The same commands as above with `-c:v libx265 -x265-params bframes=2:b-adapt=0:info=0`: h265_{opus|aac}.mkv
+    const H265_OPUS: &[u8] = include_bytes!("../tests/fixtures/h265_opus.mkv");
+    const H265_AAC: &[u8] = include_bytes!("../tests/fixtures/h265_aac.mkv");
+
+    #[test]
+    fn an_h265_mkv_becomes_an_mp4_with_its_hvcc_and_both_tracks() {
+        for file in [H265_AAC, H265_OPUS] {
+            let (mp4, left) = to_mp4_until(file, |c| c == b"hvc1", &std::sync::atomic::AtomicBool::new(false), true).unwrap();
+            let moov = moov(&mp4);
+            assert_eq!((left, moov.trak.len()), (None, 2));
+            let tracks = tracks_of(file).unwrap();
+            let Codec::Hvc1(v) = &moov.trak[0].mdia.minf.stbl.stsd.codecs[0] else { panic!("{:?}", moov.trak[0].mdia.minf.stbl.stsd.codecs[0]) };
+            assert_eq!((v.visual.width, v.visual.height, v.hvcc.length_size_minus_one), (320, 240, 3));
+            assert_eq!(v.hvcc, Hvcc::decode_body(&mut tracks.video.codec_private().unwrap()).unwrap());
+            for (trak, expected) in moov.trak.iter().zip([&tracks.pictures, &tracks.sounds]) {
+                assert_eq!(samples(&mp4, trak), expected.iter().map(|s| &s.data[..]).collect::<Vec<_>>());
+            }
+            // B-frames: shown at the file's times.
+            let at: Vec<i64> = tracks.pictures.iter().map(|s| (s.at / 1000) as i64).collect();
+            assert!(!at.is_sorted(), "{at:?}");
+            let shown = shown(&moov.trak[0]);
+            assert_eq!(shown.iter().map(|t| t - shown[0]).collect::<Vec<_>>(), at.iter().map(|t| t - at[0]).collect::<Vec<_>>());
+        }
+        // No decoder here: the sound alone.
+        let (mp4, left) = to_mp4_until(H265_AAC, |_| false, &std::sync::atomic::AtomicBool::new(false), true).unwrap();
+        assert_eq!((left, moov(&mp4).trak.len()), (Some(Left::Picture), 1));
+    }
+
+    #[test]
+    fn a_malformed_hvcc_leaves_the_sound_and_hostile_h265_never_panics() {
+        let tracks = tracks_of(H265_AAC).unwrap();
+        let private = tracks.video.codec_private().unwrap();
+        let start = H265_AAC.windows(private.len()).position(|w| w == private).unwrap();
+        // Wrong version, more arrays than there are, a truncated record and one without parameter sets.
+        let sound = laced_block(1, &[&tracks.sounds[0].data, &tracks.sounds[1].data]);
+        for bytes in [
+            with(start, &[9]),
+            with(start + 22, &[255]),
+            mkv_of(H265_AAC, Some(&private[..30]), None, &[], &sound, &[]),
+            mkv_of(H265_AAC, Some(&[&private[..22], &[0]].concat()), None, &[], &sound, &[]),
+        ] {
+            let (mp4, left) = to_mp4_until(&bytes, |_| true, &std::sync::atomic::AtomicBool::new(false), true).unwrap();
+            assert_eq!((left, moov(&mp4).trak.len()), (Some(Left::Picture), 1));
+        }
+        for end in (0..H265_AAC.len()).step_by(13) {
+            let _ = to_mp4(&H265_AAC[..end], |_| true);
+        }
+        let mut bytes = H265_AAC.to_vec();
+        for i in (start..start + private.len()).chain((0..bytes.len()).step_by(17)) {
+            for mask in [0x01, 0x80, 0xff] {
+                bytes[i] ^= mask;
+                let _ = to_mp4(&bytes, |_| true);
+                bytes[i] ^= mask;
+            }
+        }
+
+        fn with(at: usize, patch: &[u8]) -> Vec<u8> {
+            let mut bytes = H265_AAC.to_vec();
+            bytes[at..at + patch.len()].copy_from_slice(patch);
+            bytes
+        }
+    }
+
     fn element(id: u32, body: &[u8]) -> Vec<u8> {
         let id: Vec<u8> = id.to_be_bytes().into_iter().skip_while(|&b| b == 0).collect();
         let size = (body.len() as u64 | 1 << 56).to_be_bytes();
@@ -897,7 +975,11 @@ mod tests {
 
     /// An MKV of one H.264 picture and an AAC track: `private` of the two, more elements before the only cluster and in it.
     fn mkv(video_private: Option<&[u8]>, audio_private: Option<&[u8]>, top: &[u8], blocks: &[u8], info_more: &[u8]) -> Vec<u8> {
-        let tracks = tracks_of(H264_AAC).unwrap();
+        mkv_of(H264_AAC, video_private, audio_private, top, blocks, info_more)
+    }
+
+    fn mkv_of(source: &[u8], video_private: Option<&[u8]>, audio_private: Option<&[u8]>, top: &[u8], blocks: &[u8], info_more: &[u8]) -> Vec<u8> {
+        let tracks = tracks_of(source).unwrap();
         let entry = |n, kind, track: &TrackEntry, private: Option<&[u8]>, extra: Vec<u8>| {
             let private = private.unwrap_or(track.codec_private().unwrap());
             element(0xae, &[number(0xd7, n), number(0x73c5, n), number(0x83, kind), element(0x86, track.codec_id().as_bytes()), element(0x63a2, private), extra].concat())

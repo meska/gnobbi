@@ -4971,6 +4971,8 @@ impl Session {
         }
         let seen = std::mem::take(&mut self.video_seen);
         if let Some(line) = self.video.frame(ctx, if crate::suspend::is_suspended() || covered { &[] } else { &seen }) {
+            // The line above passes; a viewer with no poster keeps saying it.
+            if line == "Video not supported" && let Some(viewer) = &mut self.viewer { viewer.blind = true; }
             self.notice = Some(i18n::t(line).to_owned());
         }
         // The player cannot play this clip: the error line with its button, never another app opening by itself.

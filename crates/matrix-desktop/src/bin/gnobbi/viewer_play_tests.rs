@@ -296,3 +296,23 @@ fn background_covers_the_safe_area_bands_in_every_state() {
         }
     }
 }
+
+#[test]
+fn a_video_heard_but_not_shown_is_never_an_empty_screen() {
+    for size in [(1280., 800.), (436., 900.)] {
+        let ctx = crate::icons::test_context();
+        let mut v = Viewer::new(EventId::new("$v"), true, "clip".into());
+        v.blind = true;
+        // Playing, no poster, controls put away: the line is all there is to see.
+        v.set_video(Some((None, matrix_desktop::video_player::FullscreenView { state: PlayerState::Playing, muted: false, position: 0., duration: 1. })));
+        v.bare = true;
+        let mut said = false;
+        for k in 0..3 {
+            let raw = egui::RawInput { time: Some(k as f64 / 60.), screen_rect: Some(egui::Rect::from_min_size(pos2(0., 0.), vec2(size.0, size.1))), ..Default::default() };
+            let mut out = ctx.run_ui(raw, |ui| { v.show(ui.ctx(), None, &[], None); });
+            out.textures_delta.clear();
+            said = out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == i18n::t("Video not supported")));
+        }
+        assert!(said, "{size:?}");
+    }
+}
