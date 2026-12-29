@@ -113,7 +113,8 @@ impl eframe::App for Bench {
         // The real mouse stays out: a run does not depend on where it is.
         input.events.clear();
         let Some(t) = self.started.map(|s| s.elapsed().as_secs_f64() - WARMUP) else { return };
-        if !(0. ..SCROLL).contains(&t) { return; }
+        // GNOBBI_BENCH_STILL: the list stays put, the videos play under it.
+        if !(0. ..SCROLL).contains(&t) || std::env::var_os("GNOBBI_BENCH_STILL").is_some() { return; }
         let back = ((t / LEG) as u64).is_multiple_of(2);
         let step = SPEED * input.predicted_dt * if back { 1. } else { -1. };
         let at = input.screen_rect.map_or(egui::pos2(500., 400.), |r| r.center());
