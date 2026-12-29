@@ -9,16 +9,54 @@ pub enum Lang { Auto, Tag(String) }
 /// The five languages of the first version: whisper code and Apple locale, in one place.
 pub const LANGUAGES: [(&str, &str); 5] = [("it", "it-IT"), ("en", "en-US"), ("fr", "fr-FR"), ("de", "de-DE"), ("es", "es-ES")];
 
-/// The translation pairs to run in order («it-en»): direct when one side is English, through English otherwise.
-/// `None` if a language is not served.
+/// The languages an own translation model can be for (those `translate::language` tells apart), by their own names.
+pub const MODEL_LANGUAGES: [(&str, &str); 16] = [("it", "Italiano"), ("en", "English"), ("fr", "Français"), ("de", "Deutsch"), ("es", "Español"),
+    ("ar", "العربية"), ("zh", "中文"), ("hi", "हिन्दी"), ("ja", "日本語"), ("ko", "한국어"), ("nl", "Nederlands"), ("pt", "Português"),
+    ("ru", "Русский"), ("sv", "Svenska"), ("tr", "Türkçe"), ("vi", "Tiếng Việt")];
+
+/// The user's own translation models on this device: pair («en-nl») → identity.
+static OWN: std::sync::RwLock<std::collections::BTreeMap<String, String>> = std::sync::RwLock::new(std::collections::BTreeMap::new());
+static OWN_REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn own() -> std::sync::RwLockReadGuard<'static, std::collections::BTreeMap<String, String>> { OWN.read().unwrap_or_else(|e| e.into_inner()) }
+
+pub fn set_own_models(models: std::collections::BTreeMap<String, String>) {
+    let mut own = OWN.write().unwrap_or_else(|e| e.into_inner());
+    if *own == models { return; }
+    *own = models;
+    OWN_REVISION.fetch_add(1, std::sync::atomic::Ordering::Release);
+}
+
+/// Changes when an own model is loaded or deleted: what was translated before it is stale.
+pub fn own_models_revision() -> u64 { OWN_REVISION.load(std::sync::atomic::Ordering::Acquire) }
+
+/// The identity of the own model of `pair`; `None` = the catalogued one.
+pub fn own_model(pair: &str) -> Option<String> { own().get(pair).cloned() }
+
+/// The languages that translate: the five of the catalogue, then those of the own models.
+pub fn served_languages() -> Vec<&'static str> {
+    let own = own();
+    let listed = |code: &str| LANGUAGES.iter().any(|(c, _)| *c == code) || own.keys().any(|p| p.split('-').any(|x| x == code));
+    MODEL_LANGUAGES.iter().map(|(c, _)| *c).filter(|c| listed(c)).collect()
+}
+
+pub fn served(code: &str) -> Option<&'static str> { served_languages().into_iter().find(|c| *c == code) }
+
+/// The translation pairs to run in order («it-en»): direct when there is a model for it, else through English.
+/// The catalogue has the four others to and from English. `None` if there is no way.
 pub fn translation_route(from: &str, to: &str) -> Option<Vec<String>> {
-    let served = |code: &str| LANGUAGES.iter().any(|(c, _)| *c == code);
-    if !served(from) || !served(to) { return None; }
-    Some(match (from, to) {
-        _ if from == to => Vec::new(),
-        ("en", _) | (_, "en") => vec![format!("{from}-{to}")],
-        _ => vec![format!("{from}-en"), format!("en-{to}")],
-    })
+    served(from)?;
+    served(to)?;
+    if from == to { return Some(Vec::new()); }
+    let catalogued = |code: &str| LANGUAGES.iter().any(|(c, _)| *c == code);
+    let has = |a: &str, b: &str| (a == "en" && catalogued(b)) || (b == "en" && catalogued(a)) || own_model(&format!("{a}-{b}")).is_some();
+    if has(from, to) { return Some(vec![format!("{from}-{to}")]); }
+    (has(from, "en") && has("en", to)).then(|| vec![format!("{from}-en"), format!("en-{to}")])
+}
+
+/// Which models translate `from` into `to`: a cached translation belongs to these.
+pub fn route_identity(from: &str, to: &str) -> String {
+    translation_route(from, to).unwrap_or_default().into_iter().map(|p| own_model(&p).unwrap_or(p)).collect::<Vec<_>>().join(",")
 }
 
 impl Lang {
@@ -739,6 +777,25 @@ mod tests {
             &cancelled,
             |_| {},
         ), Err(SttError::Cancelled)));
+    }
+
+    #[test]
+    fn an_own_model_adds_its_pair_and_changes_the_identity_of_the_route() {
+        let own = |pairs: &[(&str, &str)]| set_own_models(pairs.iter().map(|(p, id)| (p.to_string(), id.to_string())).collect());
+        // Pairs no other test of this crate routes through.
+        own(&[]);
+        assert_eq!((translation_route("en", "nl"), served("nl")), (None, None));
+        let before = own_models_revision();
+        own(&[("en-nl", "one"), ("nl-en", "two"), ("en-it", "three")]);
+        assert!(own_models_revision() > before);
+        assert_eq!(translation_route("it", "nl").unwrap(), ["it-en", "en-nl"]);
+        assert_eq!(translation_route("nl", "de").unwrap(), ["nl-en", "en-de"]);
+        assert_eq!(translation_route("nl", "ar"), None);
+        assert_eq!(route_identity("it", "nl"), "it-en,one");
+        assert_eq!(route_identity("en", "it"), "three", "in place of the catalogued one");
+        assert_eq!(crate::translate::language("we zien elkaar morgen om acht uur bij het station", &[], false), Some("nl"));
+        own(&[]);
+        assert_eq!(route_identity("en", "it"), "en-it", "deleted: the catalogued one again");
     }
 
     #[test]

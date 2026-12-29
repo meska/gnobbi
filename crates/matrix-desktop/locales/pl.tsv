@@ -823,6 +823,8 @@ emoji	Pin	Pinezka
 	Model	Model
 	From file	Z pliku
 	Load from file	Wczytaj z pliku
+	From language	Język źródłowy
+	To language	Język docelowy
 	Invalid model	Nieprawidłowy model
 	Model too large	Model jest za duży
 	Not enough memory	Za mało pamięci

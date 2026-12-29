@@ -884,6 +884,8 @@ emoji	Pin	Punaise
 	Model	Modèle
 	From file	Depuis un fichier
 	Load from file	Charger un fichier
+	From language	Langue source
+	To language	Langue cible
 	Invalid model	Modèle non valide
 	Model too large	Modèle trop volumineux
 	Not enough memory	Mémoire insuffisante

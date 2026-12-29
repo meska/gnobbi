@@ -909,6 +909,8 @@ emoji	Pin	Кабърче
 	Model	Модел
 	From file	От файл
 	Load from file	Зареждане от файл
+	From language	От език
+	To language	На език
 	Invalid model	Невалиден модел
 	Model too large	Моделът е твърде голям
 	Not enough memory	Недостатъчно памет

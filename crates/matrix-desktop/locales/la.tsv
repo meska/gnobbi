@@ -987,6 +987,8 @@ room_access	Public	Publicum
 	Model	Exemplar
 	From file	E tabella
 	Load from file	E tabella onerare
+	From language	Lingua fontis
+	To language	Lingua metae
 	Invalid model	Exemplar invalidum
 	Model too large	Exemplar nimis magnum
 	Not enough memory	Memoria non sufficit

@@ -1073,6 +1073,8 @@ room_access	Invite only	Только по приглашению
 	Model	Модель
 	From file	Из файла
 	Load from file	Загрузить из файла
+	From language	Исходный язык
+	To language	Язык перевода
 	Invalid model	Недопустимая модель
 	Model too large	Модель слишком большая
 	Not enough memory	Недостаточно памяти

@@ -758,6 +758,8 @@ tab	Join	הצטרפות
 	Model	מודל
 	From file	מקובץ
 	Load from file	טעינה מקובץ
+	From language	שפת מקור
+	To language	שפת יעד
 	Invalid model	מודל לא תקין
 	Model too large	המודל גדול מדי
 	Not enough memory	אין מספיק זיכרון

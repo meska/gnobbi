@@ -4198,6 +4198,7 @@ fn main() -> eframe::Result {
     #[cfg(feature = "stt-whisper")]
     if let Some(d) = &dirs {
         if let Err(e) = matrix_desktop::models::cleanup(d) { matrix_domain::qeprintln!("model cleanup: {e}"); }
+        matrix_desktop::translation_models::refresh(d);
     }
     let first = Theme::Classic.tokens();
     let icon_pref = dirs.as_ref().map(Preferences::load).unwrap_or_default().icon;

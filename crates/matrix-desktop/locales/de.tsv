@@ -1075,6 +1075,8 @@ message	Unpin	Lösen
 	Model	Modell
 	From file	Aus Datei
 	Load from file	Aus Datei laden
+	From language	Ausgangssprache
+	To language	Zielsprache
 	Invalid model	Ungültiges Modell
 	Model too large	Modell zu groß
 	Not enough memory	Nicht genügend Arbeitsspeicher

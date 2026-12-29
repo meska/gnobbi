@@ -1,4 +1,5 @@
 //! Opt-in speech model downloads; no request is started until `download` is called.
+use crate::speech_models::Refused;
 use std::{io::{Read, Seek, SeekFrom}, path::{Path, PathBuf}, sync::atomic::{AtomicBool, Ordering}, time::Duration};
 
 /// `Translation` is a zip of one language pair; `tree_sha256` is what `open_dir` checks once it is unpacked.
@@ -115,7 +116,7 @@ pub fn path(dirs: &crate::AppDirs, model: &Model) -> std::io::Result<PathBuf> {
 
 fn with_suffix(path: &Path, suffix: &str) -> PathBuf { let mut s = path.as_os_str().to_owned(); s.push(suffix); s.into() }
 
-fn tree_sha256(dir: &Path) -> std::io::Result<String> {
+pub(crate) fn tree_sha256(dir: &Path) -> std::io::Result<String> {
     use sha2::{Digest, Sha256};
     let mut hash = Sha256::new();
     for name in PACK_FILES {
@@ -141,18 +142,27 @@ pub fn delete(dirs: &crate::AppDirs, model: &Model) -> std::io::Result<()> {
     match removed { Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e), _ => Ok(()) }
 }
 
-/// Only the catalogued names are read from the archive, so no entry can write outside `into`.
-fn unpack(archive: &Path, into: &Path) -> Result<(), String> {
-    let mut zip = zip::ZipArchive::new(std::fs::File::open(archive).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-    crate::create_private_dir(into).map_err(|e| e.to_string())?;
+/// The files that are not the model itself are small: a larger one is not a model.
+const SIDE_LIMIT: u64 = 32 << 20;
+
+/// Only the catalogued names are read from the archive, so no entry can write outside `into`, and only plain files.
+/// `limit` counts the bytes actually written, whatever the archive declares.
+pub(crate) fn unpack(archive: &Path, into: &Path, limit: u64) -> Result<(), Refused> {
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(archive)?).map_err(|_| Refused::Invalid)?;
+    crate::create_private_dir(into)?;
+    let mut left = limit;
     for name in PACK_FILES {
-        let mut entry = zip.by_name(name).map_err(|e| e.to_string())?;
+        let entry = zip.by_name(name).map_err(|_| Refused::Invalid)?;
+        if !entry.is_file() { return Err(Refused::Invalid); }
+        let cap = if name == "model.bin" { left } else { left.min(SIDE_LIMIT) };
         let mut options = std::fs::OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        let mut out = options.open(into.join(name)).map_err(|e| e.to_string())?;
-        std::io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
+        let mut out = options.open(into.join(name))?;
+        let written = std::io::copy(&mut entry.take(cap.saturating_add(1)), &mut out)?;
+        if written > cap { return Err(Refused::TooLarge); }
+        left -= written;
     }
     Ok(())
 }
@@ -165,7 +175,8 @@ pub(crate) fn install(client: &reqwest::Client, url: &str, model: &Model, dest: 
     let (archive, tmp) = (with_suffix(dest, ".zip"), with_suffix(dest, ".tmp"));
     download_with_client(client, url, model.size, model.sha256, &archive, cancel, progress)?;
     let _ = std::fs::remove_dir_all(&tmp);
-    let unpacked = unpack(&archive, &tmp).and_then(|()| {
+    // The archive's hash is already verified; «StorageFull» is what the caller reads as a full disk.
+    let unpacked = unpack(&archive, &tmp, u64::MAX).map_err(|e| if e == Refused::Storage { "StorageFull".into() } else { format!("{e:?}") }).and_then(|()| {
         if tree_sha256(&tmp).map_err(|e| e.to_string())? != tree { return Err("Hash".into()); }
         if cancel.load(Ordering::Relaxed) { return Err("cancelled".into()); }
         let _ = std::fs::remove_dir_all(dest);
@@ -206,6 +217,7 @@ fn remove_part(dest: &Path) -> std::io::Result<()> {
 /// Remove orphan partials of catalogued models (those no live download holds), at startup.
 pub fn cleanup(dirs: &crate::AppDirs) -> std::io::Result<()> {
     crate::speech_models::cleanup(dirs);
+    crate::translation_models::cleanup(dirs);
     let translations = dirs.models()?.with_file_name("translation").is_dir();
     for model in MODELS {
         // `path` creates the folder: who never translated gets no files at startup.

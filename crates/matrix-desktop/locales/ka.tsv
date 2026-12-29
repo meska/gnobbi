@@ -843,6 +843,8 @@ tab	Join	შესვლა
 	Model	მოდელი
 	From file	ფაილიდან
 	Load from file	ფაილიდან ჩატვირთვა
+	From language	საწყისი ენა
+	To language	სამიზნე ენა
 	Invalid model	არასწორი მოდელი
 	Model too large	მოდელი ძალიან დიდია
 	Not enough memory	მეხსიერება არ არის საკმარისი

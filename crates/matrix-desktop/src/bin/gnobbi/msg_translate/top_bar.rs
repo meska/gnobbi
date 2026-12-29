@@ -6,7 +6,7 @@ use crate::speech_job::missing_models;
 use eframe::egui;
 use matrix_desktop::{AppDirs, DemoEvent, DesignTokens, Preferences, models::Model};
 use matrix_domain::RoomScope;
-use matrix_engine::{transcribe::{LANGUAGES, translation_route}, translate};
+use matrix_engine::{transcribe::{served_languages, translation_route}, translate};
 use std::{collections::BTreeSet, sync::atomic::Ordering};
 
 /// What the bar shows.
@@ -51,7 +51,7 @@ const RECENT: usize = 20;
 
 /// The languages «Translate into…» lists for messages in `from`.
 pub fn targets(from: &str) -> impl Iterator<Item = &'static str> {
-    LANGUAGES.iter().map(|(code, _)| *code).filter(move |code| *code != from && translation_route(from, code).is_some())
+    served_languages().into_iter().filter(move |code| *code != from && translation_route(from, code).is_some())
 }
 
 /// The language most of the recent messages of others are in, leaving out those never to translate.

@@ -758,6 +758,8 @@ tab	Join	Katıl
 	Model	Model
 	From file	Dosyadan
 	Load from file	Dosyadan yükle
+	From language	Kaynak dil
+	To language	Hedef dil
 	Invalid model	Geçersiz model
 	Model too large	Model çok büyük
 	Not enough memory	Yetersiz bellek

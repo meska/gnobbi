@@ -47,13 +47,20 @@ fn sentences(text: &str) -> Vec<&str> {
 }
 
 type Engine = ct2rs::Translator<ct2rs::tokenizers::sentencepiece::Tokenizer>;
-/// Loaded models by pair name.
+/// Loaded models by identity (`transcribe::own_model`, else the pair).
 type Engines = HashMap<String, Engine>;
 
 fn load(dir: PathBuf) -> Result<Engine, SttError> {
     use ct2rs::{Config, Translator, tokenizers::sentencepiece::Tokenizer};
     let tokenizer = Tokenizer::new(&dir).map_err(|_| SttError::ModelInvalid)?;
     Translator::with_tokenizer(&dir, tokenizer, &Config::default()).map_err(|_| SttError::ModelInvalid)
+}
+
+/// Loads the model in `dir` and translates a few words: some broken files only fail there. Blocking.
+pub fn probe(dir: PathBuf) -> Result<(), SttError> {
+    ct2rs::set_log_level(ct2rs::LogLevel::Off);
+    let engine = load(dir)?;
+    run_pair("Hello, how are you today? See you tomorrow.", &engine, &AtomicBool::new(false)).map(drop).map_err(|_| SttError::ModelInvalid)
 }
 
 fn run_pair(text: &str, engine: &Engine, cancel: &AtomicBool) -> Result<Zeroizing<String>, SttError> {
@@ -79,11 +86,13 @@ fn translate_all(mut texts: Vec<Zeroizing<String>>, from: &Lang, to: &Lang, open
     ct2rs::set_log_level(ct2rs::LogLevel::Off);
     for pair in route(from, to)? {
         if cancel.load(Ordering::Acquire) { return Err(SttError::Cancelled); }
-        if !loaded.contains_key(&pair) {
+        // By model, not by pair: a model loaded or deleted meanwhile is never the one that answers.
+        let model = crate::transcribe::own_model(&pair).unwrap_or_else(|| pair.clone());
+        if !loaded.contains_key(&model) {
             if loaded.len() >= LOADED { loaded.clear(); }
-            loaded.insert(pair.clone(), load(open(&pair)?)?);
+            loaded.insert(model.clone(), load(open(&pair)?)?);
         }
-        let engine = &loaded[&pair];
+        let engine = &loaded[&model];
         for text in &mut texts {
             *text = run_pair(text, engine, cancel)?;
         }
@@ -98,7 +107,7 @@ pub fn translate(transcript: Transcript, from: &Lang, to: &Lang, open: &dyn Fn(&
     texts.pop().ok_or(SttError::Engine)
 }
 
-/// The language of a message among the five served ones, `None` for any other or when there is too little to tell.
+/// The language of a message among those served (`transcribe::served`), `None` for any other or when there is too little to tell.
 /// `short` accepts a couple of words: for a message the user asked to translate.
 pub fn language(text: &str, keep: &[Range<usize>], short: bool) -> Option<&'static str> {
     use whichlang::Lang as L;
@@ -106,10 +115,10 @@ pub fn language(text: &str, keep: &[Range<usize>], short: bool) -> Option<&'stat
     let sample = Zeroizing::new(words.join(" "));
     let letters = sample.chars().filter(|c| c.is_alphabetic()).count();
     if letters == 0 || (!short && (letters < 6 || sample.split_whitespace().count() < 2)) { return None; }
-    match whichlang::detect_language(&sample) {
-        L::Ita => Some("it"), L::Eng => Some("en"), L::Fra => Some("fr"), L::Deu => Some("de"), L::Spa => Some("es"),
-        _ => None,
-    }
+    crate::transcribe::served(match whichlang::detect_language(&sample) {
+        L::Ita => "it", L::Eng => "en", L::Fra => "fr", L::Deu => "de", L::Spa => "es", L::Ara => "ar", L::Cmn => "zh", L::Hin => "hi",
+        L::Jpn => "ja", L::Kor => "ko", L::Nld => "nl", L::Por => "pt", L::Rus => "ru", L::Swe => "sv", L::Tur => "tr", L::Vie => "vi",
+    })
 }
 
 fn emoji(c: char) -> bool { matches!(c, '\u{1F000}'.. | '\u{2600}'..='\u{27BF}' | '\u{2B00}'..='\u{2BFF}' | '\u{200D}' | '\u{FE0F}' | '\u{20E3}') }
@@ -318,5 +327,28 @@ mod tests {
             assert_eq!(language(text, &[], false), None, "{text}");
         }
         assert!(language("grazie", &[], true).is_some());
+    }
+
+    /// With a real pack: `QA_PACK=<unpacked en-nl folder>`.
+    #[test]
+    #[ignore = "needs a real model"]
+    fn a_real_own_model_is_loaded_once_per_identity() {
+        let dir = PathBuf::from(std::env::var("QA_PACK").unwrap());
+        probe(dir.clone()).unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+        rt.block_on(async {
+            let opens = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let count = opens.clone();
+            let open: Arc<OpenPair> = Arc::new(move |_: &str| { count.fetch_add(1, Ordering::SeqCst); Ok(dir.clone()) });
+            let (commands, mut events) = start_translation_worker();
+            for (id, model, want) in [(1, "first", 1), (2, "first", 1), (3, "second", 2)] {
+                crate::transcribe::set_own_models([("en-nl".to_owned(), model.to_owned())].into());
+                let command = TranslateCommand { id, texts: note("The weather is nice today."), from: tag("en"), to: tag("nl"), open: open.clone(), cancel: Default::default() };
+                assert!(commands.try_send(command).is_ok());
+                let Some(TranslateEvent::Done { texts, .. }) = events.recv().await else { panic!("no translation") };
+                println!("{}", texts[0].as_str());
+                assert_eq!(opens.load(Ordering::SeqCst), want, "{model}");
+            }
+        });
     }
 }

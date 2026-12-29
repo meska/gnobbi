@@ -758,6 +758,8 @@ tab	Join	참여
 	Model	모델
 	From file	파일에서
 	Load from file	파일에서 불러오기
+	From language	원본 언어
+	To language	대상 언어
 	Invalid model	잘못된 모델
 	Model too large	모델이 너무 큼
 	Not enough memory	메모리 부족

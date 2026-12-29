@@ -1083,6 +1083,8 @@ room_access	Invite only	Solo su invito
 	Model	Modello
 	From file	Da file
 	Load from file	Carica da file
+	From language	Lingua di partenza
+	To language	Lingua di arrivo
 	Invalid model	Modello non valido
 	Model too large	Modello troppo grande
 	Not enough memory	Memoria insufficiente

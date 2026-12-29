@@ -985,6 +985,8 @@ room_access	Public	HochvaD
 	Model	mIw
 	From file	teywI'vo'
 	Load from file	teywI'vo' yIlI'
+	From language	Hol mung
+	To language	Hol ghoch
 	Invalid model	mIw lughbe'
 	Model too large	tInqu' mIw
 	Not enough memory	qawHaq yapbe'

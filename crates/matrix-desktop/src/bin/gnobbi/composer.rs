@@ -2268,7 +2268,7 @@ fn translate_button(ui: &mut egui::Ui, rect: egui::Rect, id: &str, state: &Trans
     egui::Popup::menu(&button).show(|ui| {
         crate::list::menu_style(ui);
         if state.translated && ui.button(i18n::t("Show original")).clicked() { act = Some(TranslateAct::Original); }
-        let codes = state.last.into_iter().chain(crate::transcription::LANGS.iter().copied().filter(|c| Some(*c) != state.last));
+        let codes = state.last.into_iter().chain(matrix_engine::transcribe::served_languages().into_iter().filter(|c| Some(*c) != state.last));
         for code in codes {
             if ui.button(crate::transcription::language_name(code)).clicked() { act = Some(TranslateAct::To(code)); }
         }

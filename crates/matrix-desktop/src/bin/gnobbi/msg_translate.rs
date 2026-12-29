@@ -22,7 +22,7 @@ const QUEUE: usize = 32;
 
 /// The served language of `code`.
 pub fn served(code: &str) -> Option<&'static str> {
-    transcribe::LANGUAGES.iter().map(|(c, _)| *c).find(|c| *c == code)
+    transcribe::served(code)
 }
 
 /// What can be translated: the words a person wrote, on a message the server has.
@@ -261,11 +261,19 @@ pub struct Run {
     chosen: Vec<(RoomScope, Option<(top_bar::TopBar, top_bar::Action)>)>,
     pub draft_done: Option<(RoomScope, Draft)>,
     next: u64,
+    /// The own models the translations were made with (`transcribe::own_models_revision`).
+    models_seen: u64,
 }
 
 impl Run {
     /// Set by the app each frame: the rooms that translate and the language read.
     pub fn configure(&mut self, prefs: &matrix_desktop::Preferences, to: Option<&'static str>) {
+        // A model loaded or deleted: nothing translated by the previous one stays.
+        let models = transcribe::own_models_revision();
+        if self.models_seen != models {
+            self.reset();
+            self.models_seen = models;
+        }
         let changed = self.frame.to != to || *self.frame.auto != prefs.translate_rooms
             || *self.frame.into != prefs.translate_into || *self.frame.skip != prefs.translate_skip || *self.frame.hidden != prefs.translate_hidden;
         if !changed { return; }
@@ -333,7 +341,7 @@ impl Run {
         let keep = keep(&event);
         let language = translate::language(&event.text, &keep, asked);
         let skipped = !asked && self.frame.skips(language);
-        let from = language.filter(|from| *from != to && !skipped);
+        let from = language.filter(|from| *from != to && !skipped && transcribe::translation_route(from, to).is_some());
         if !self.frame.rows.contains_key(&id) {
             self.order.push_back(id.clone());
             self.evict();
@@ -369,7 +377,7 @@ impl Run {
         self.drop_draft();
         if draft.trim().is_empty() { return; }
         let keep: Vec<Range<usize>> = mentions.iter().flat_map(|m| draft.match_indices(&m.label).map(|(at, s)| at..at + s.len())).collect();
-        let from = translate::language(draft, &keep, false).or_else(|| served(own)).filter(|from| *from != to);
+        let from = translate::language(draft, &keep, false).or_else(|| served(own)).filter(|from| *from != to && transcribe::translation_route(from, to).is_some());
         let status = if from.is_some() { Status::Waiting } else { Status::Nothing };
         self.writing = Some(Writing { scope: scope.clone(), status });
         if let Some(from) = from {
@@ -624,6 +632,28 @@ mod tests {
         assert_eq!(shown.text, "@bob guarda `cargo build` https://x.org per favore");
         assert_eq!(&shown.text[shown.mentions[0].range.clone()], "@bob");
         assert_eq!(&shown.text[shown.styles[0].range.clone()], "`cargo build`");
+    }
+
+    #[test]
+    fn loading_or_deleting_a_model_drops_what_the_previous_one_translated() {
+        use crate::speech_job::tests::{OWN_MODELS, own_dutch};
+        let _lock = OWN_MODELS.lock().unwrap_or_else(|e| e.into_inner());
+        own_dutch(Some("first"));
+        let mut run = Run::default();
+        let prefs = matrix_desktop::Preferences::default();
+        run.configure(&prefs, Some("en"));
+        let e = event(1, "we zien elkaar morgen om acht uur bij het station");
+        run.choose(e.clone());
+        let job = run.active.as_ref().expect("Dutch has a model").job;
+        run.on_update(TranslationUpdate::Done { job, texts: vec![Zeroizing::new("see you".into())] });
+        assert_eq!(run.frame().shown(&e).unwrap().text, "see you");
+        own_dutch(Some("second"));
+        run.configure(&prefs, Some("en"));
+        assert!(run.frame().shown(&e).is_none());
+        own_dutch(None);
+        run.configure(&prefs, Some("en"));
+        run.choose(e.clone());
+        assert!(run.active.is_none() && run.frame().line(&e) == Some(Line::Nothing), "no model for Dutch any more");
     }
 
     #[test]

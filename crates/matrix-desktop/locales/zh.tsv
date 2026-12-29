@@ -909,6 +909,8 @@ emoji	Pin	图钉
 	Model	模型
 	From file	来自文件
 	Load from file	从文件载入
+	From language	源语言
+	To language	目标语言
 	Invalid model	模型无效
 	Model too large	模型过大
 	Not enough memory	内存不足

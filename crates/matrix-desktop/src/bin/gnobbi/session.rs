@@ -1853,7 +1853,14 @@ impl Session {
         if visible { state.custom = self.speech_back.custom(); }
         let pick = i18n::t("Load from file");
         if let Some(path) = crate::pick::done(pick) { self.speech_run.import(path); }
+        self.translation.poll(ctx);
         state.translation = (cfg!(feature = "mt-local") && visible).then(|| self.translation.rows(ctx));
+        if let Some(press) = state.own_action.take() {
+            self.translation.own_press(press, ctx);
+            ctx.request_repaint();
+        }
+        if visible { state.own = self.translation.own(); }
+        (state.own_busy, state.own_error) = (self.translation.importing(), self.translation.error());
         if let Some((lang, press)) = state.translation_action.take() {
             self.translation.press(lang, press, ctx);
             ctx.request_repaint();
@@ -1873,6 +1880,7 @@ impl Session {
         use crate::speech_job::{Order, Update};
         self.speech_back.set_ctx(ctx);
         let mut changed = false;
+        self.speech_run.check_translation_models(&mut self.speech);
         if let Some((id, press)) = self.speech.action.take() { self.speech_act(id, press, ctx); }
         if let Some((event, audio)) = self.media.take_speech() {
             self.speech_run.on_audio(&mut self.speech, &mut self.transcripts, &event, audio);
@@ -9929,7 +9937,7 @@ mod restore_tests {
     #[cfg(feature = "stt-whisper")]
     fn cached(s: &mut Session, room: &str, event: &str) -> matrix_desktop::transcript_cache::Key {
         use matrix_engine::transcribe::{EngineId, Lang, Transcript};
-        let key = matrix_desktop::transcript_cache::Key { account: 1, room: room.into(), event: event.into(), media_hash: [1; 32], engine: EngineId::Apple, lang: Lang::Auto, target: None };
+        let key = matrix_desktop::transcript_cache::Key { account: 1, room: room.into(), event: event.into(), media_hash: [1; 32], engine: EngineId::Apple, lang: Lang::Auto, target: None, via: String::new() };
         s.transcripts.put_if_current(s.transcripts.generation(), key.clone(), Transcript { text: zeroize::Zeroizing::new("synthetic".into()), lang: None, engine: EngineId::Apple });
         key
     }

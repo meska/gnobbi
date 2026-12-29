@@ -1,8 +1,8 @@
 //! Runs the transcription controls. `Run` is a plain state machine (rows, queue, cache) that emits `Order`s;
 //! `Back` carries out the ones that are not the engine's media lane: the worker thread, the model download,
 //! the model removal. Nothing but the model is ever written to disk; text and audio live in `Zeroizing` memory.
-use crate::transcription::{Error, LANGS, LangRow, Model, Press, Row, View};
-use matrix_desktop::{AppDirs, models, speech_models, transcript_cache::{Generation, Key, TranscriptCache}};
+use crate::transcription::{Error, LANGS, LangRow, Model, OwnPress, Press, Row, View};
+use matrix_desktop::{AppDirs, models, speech_models, translation_models, transcript_cache::{Generation, Key, TranscriptCache}};
 use matrix_domain::{EventId, ScopedTimelineId, TimelineId};
 #[cfg(feature = "mt-local")]
 use matrix_engine::translate::{TranslateCommand, TranslateEvent};
@@ -90,17 +90,19 @@ pub struct Run {
     settings_download: bool,
     next_job: u64,
     translating: HashMap<ScopedTimelineId, Translating>,
+    /// The own translation models the shown translations were made with (`transcribe::own_models_revision`).
+    models_seen: u64,
 }
 
 impl Default for Run {
     fn default() -> Self {
-        Self { orders: Vec::new(), lang: Lang::Auto, engine: transcribe::engine_id(), model: Model::Absent, selected: speech_models::DEFAULT.into(), switch: None, importing: false, import_error: None, checked: false, unchecked: Vec::new(), queue: VecDeque::new(), active: None, waiting: Vec::new(), hashes: HashMap::new(), delete_after: None, settings_download: false, next_job: 0, translating: HashMap::new() }
+        Self { orders: Vec::new(), lang: Lang::Auto, engine: transcribe::engine_id(), model: Model::Absent, selected: speech_models::DEFAULT.into(), switch: None, importing: false, import_error: None, checked: false, unchecked: Vec::new(), queue: VecDeque::new(), active: None, waiting: Vec::new(), hashes: HashMap::new(), delete_after: None, settings_download: false, next_job: 0, translating: HashMap::new(), models_seen: transcribe::own_models_revision() }
     }
 }
 
 fn key(id: &ScopedTimelineId, hash: [u8; 32], engine: &EngineId, lang: &Lang) -> Option<Key> {
     let TimelineId::Server(event) = &id.id else { return None };
-    Some(Key { account: id.scope.account_id.as_u64(), room: id.scope.room_id.as_str().to_owned(), event: event.as_str().to_owned(), media_hash: hash, engine: engine.clone(), lang: lang.clone(), target: None })
+    Some(Key { account: id.scope.account_id.as_u64(), room: id.scope.room_id.as_str().to_owned(), event: event.as_str().to_owned(), media_hash: hash, engine: engine.clone(), lang: lang.clone(), target: None, via: String::new() })
 }
 
 /// shortcut: hashed on the UI thread, about 0.1 s for the 10 minute limit; move to the fetch task if it shows in frame times.
@@ -168,12 +170,16 @@ impl Run {
         self.importing = false;
         match outcome {
             Ok(id) => self.switch = Some(id),
-            Err(e) => self.import_error = Some(match e {
-                speech_models::Refused::Invalid => Error::InvalidModel,
-                speech_models::Refused::TooLarge => Error::ModelTooLarge,
-                speech_models::Refused::Storage => Error::Storage,
-            }),
+            Err(e) => self.import_error = Some(refused(e)),
         }
+    }
+
+    /// An own translation model was loaded or deleted: the translations shown or in flight came from another.
+    pub fn check_translation_models(&mut self, view: &mut View) {
+        let now = transcribe::own_models_revision();
+        if std::mem::replace(&mut self.models_seen, now) == now { return; }
+        translations(view).clear();
+        for (_, t) in self.translating.drain() { t.cancel.store(true, Ordering::Release); }
     }
 
     pub fn set_language(&mut self, code: Option<&'static str>) {
@@ -408,6 +414,7 @@ impl Run {
         let Some(hash) = self.hashes.get(&id).copied() else { return };
         let Some(mut key) = key(&id, hash, &self.engine, &Lang::Tag(from.clone())) else { return };
         key.target = Some(Lang::Tag(to.to_owned()));
+        key.via = transcribe::route_identity(&from, to);
         if let Some(hit) = cache.get(&key) {
             translations(view).insert(id, result(&hit.text, None));
             return;
@@ -575,15 +582,8 @@ impl Back {
                 if let Some(path) = speech_models::path(&self.dirs, &id) { let _ = std::fs::remove_file(path); }
             }
             Order::Import(source) => {
-                let (dirs, ctx, (tx, rx)) = (self.dirs.clone(), self.ctx.clone(), mpsc::channel());
-                self.import = Some(rx);
-                std::thread::spawn(move || {
-                    let outcome = speech_models::import(&dirs, &source, speech_models::LIMIT);
-                    // On a phone the picked file is the app's own copy: no second one stays.
-                    if cfg!(any(target_os = "android", target_os = "ios")) { let _ = std::fs::remove_file(source); }
-                    let _ = tx.send(outcome);
-                    if let Some(ctx) = ctx { ctx.request_repaint(); }
-                });
+                let dirs = self.dirs.clone();
+                self.import = Some(import_on_thread(self.ctx.clone(), source, move |source| speech_models::import(&dirs, source, speech_models::LIMIT)));
             }
             Order::Translate { job, texts, from, to, cancel } => self.translate(job, texts, from, to, cancel),
             Order::FetchModels { job, models, cancel } => self.fetch_pair(job, models, cancel),
@@ -626,6 +626,10 @@ impl Back {
         {
             let dirs = self.dirs.clone();
             let open = Arc::new(move |pair: &str| {
+                if transcribe::own_model(pair).is_some() {
+                    // Damaged: removed, and the pair goes back to the catalogued model.
+                    return translation_models::open(&dirs, pair).map_err(|_| { let _ = translation_models::delete(&dirs, pair); translation_models::refresh(&dirs); SttError::ModelInvalid });
+                }
                 let model = pair_model(pair).ok_or(SttError::Unsupported)?;
                 // A damaged model is removed, so that «Retry» asks to download it again.
                 models::open_dir(&dirs, model).map_err(|_| { let _ = models::delete(&dirs, model); SttError::ModelInvalid })
@@ -734,13 +738,35 @@ impl Back {
     }
 }
 
+/// Runs an own file's import off the UI thread.
+fn import_on_thread<T: Send + 'static>(ctx: Option<eframe::egui::Context>, source: std::path::PathBuf, import: impl FnOnce(&std::path::Path) -> T + Send + 'static) -> mpsc::Receiver<T> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let outcome = import(&source);
+        // On a phone the picked file is the app's own copy: no second one stays.
+        if cfg!(any(target_os = "android", target_os = "ios")) { let _ = std::fs::remove_file(source); }
+        let _ = tx.send(outcome);
+        if let Some(ctx) = ctx { ctx.request_repaint(); }
+    });
+    rx
+}
+
+fn refused(e: speech_models::Refused) -> Error {
+    match e {
+        speech_models::Refused::Invalid => Error::InvalidModel,
+        speech_models::Refused::TooLarge => Error::ModelTooLarge,
+        speech_models::Refused::Storage => Error::Storage,
+        speech_models::Refused::Memory => Error::Memory,
+    }
+}
+
 fn pair_model(pair: &str) -> Option<&'static models::Model> {
     models::MODELS.iter().find(|m| m.id.strip_prefix("opus-mt-") == Some(pair))
 }
 
-/// The models a translation needs: one, or two through English.
+/// The catalogued models a translation needs: none, one, or two through English.
 fn pair_models(from: &str, to: &str) -> Vec<&'static models::Model> {
-    matrix_engine::transcribe::translation_route(from, to).unwrap_or_default().iter().filter_map(|pair| pair_model(pair)).collect()
+    transcribe::translation_route(from, to).unwrap_or_default().iter().filter(|pair| transcribe::own_model(pair).is_none()).filter_map(|pair| pair_model(pair)).collect()
 }
 
 #[cfg(feature = "mt-local")]
@@ -781,10 +807,65 @@ pub fn lang_models(lang: &str) -> impl Iterator<Item = &'static models::Model> {
 pub struct Translation {
     dirs: AppDirs,
     downloads: Vec<(&'static str, Arc<AtomicBool>, Arc<AtomicU8>, std::thread::JoinHandle<()>)>,
+    /// The pair the file dialog is open for.
+    picking: Option<(&'static str, &'static str)>,
+    import: Option<mpsc::Receiver<Result<(), speech_models::Refused>>>,
+    error: Option<Error>,
 }
 
 impl Translation {
-    pub fn new(dirs: AppDirs) -> Self { Self { dirs, downloads: Vec::new() } }
+    pub fn new(dirs: AppDirs) -> Self { Self { dirs, downloads: Vec::new(), picking: None, import: None, error: None } }
+
+    /// The own models on this device: pair and bytes.
+    pub fn own(&self) -> Vec<(String, u64)> {
+        translation_models::list(&self.dirs).into_keys().map(|pair| { let size = translation_models::size(&self.dirs, &pair); (pair, size) }).collect()
+    }
+
+    pub fn importing(&self) -> bool { self.import.is_some() }
+    pub fn error(&self) -> Option<Error> { self.error }
+
+    /// The dialog's title names the pair, which also tells its answer from the other file buttons'.
+    fn dialog(from: &str, to: &str) -> String { format!("{} → {}", crate::transcription::language_name(from), crate::transcription::language_name(to)) }
+
+    pub fn own_press(&mut self, press: OwnPress, ctx: &eframe::egui::Context) {
+        match press {
+            OwnPress::Load(from, to) if self.import.is_none() => {
+                (self.picking, self.error) = (Some((from, to)), None);
+                crate::pick::start_up_to(ctx, &Self::dialog(from, to), speech_models::LIMIT);
+            }
+            OwnPress::Load(..) => {}
+            OwnPress::Delete(pair) => {
+                if let Err(e) = translation_models::delete(&self.dirs, &pair) { matrix_domain::qeprintln!("translation model removal: {e}"); }
+                translation_models::refresh(&self.dirs);
+            }
+        }
+    }
+
+    /// Takes the chosen file and the answer of its import; called each frame, settings open or not.
+    pub fn poll(&mut self, ctx: &eframe::egui::Context) {
+        if let Some((from, to)) = self.picking && let Some(path) = crate::pick::done(&Self::dialog(from, to)) {
+            self.picking = None;
+            self.load(from, to, path, ctx);
+        }
+        if let Some(Ok(outcome)) = self.import.as_ref().map(|r| r.try_recv()) {
+            self.import = None;
+            self.error = outcome.err().map(refused);
+        }
+    }
+
+    #[cfg(feature = "mt-local")]
+    fn load(&mut self, from: &'static str, to: &'static str, path: std::path::PathBuf, ctx: &eframe::egui::Context) {
+        let dirs = self.dirs.clone();
+        self.import = Some(import_on_thread(Some(ctx.clone()), path, move |source| {
+            let done = translation_models::import(&dirs, from, to, source, speech_models::LIMIT, translation_models::probe);
+            translation_models::refresh(&dirs);
+            done
+        }));
+    }
+
+    /// Without the engine the settings offer no file.
+    #[cfg(not(feature = "mt-local"))]
+    fn load(&mut self, _: &str, _: &str, _: std::path::PathBuf, _: &eframe::egui::Context) {}
 
     fn on_disk(&self, model: &models::Model) -> bool { models::path(&self.dirs, model).is_ok_and(|p| p.is_dir()) }
 
@@ -835,7 +916,7 @@ impl Translation {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use matrix_domain::{AccountId, RoomId, RoomScope};
 
@@ -1006,6 +1087,45 @@ mod tests {
         assert_eq!(shown(&mut row), [("it", Model::Absent, vec!["it-en"]), ("fr", Model::Installed, vec!["fr-en", "en-fr"]), absent("de"), absent("es")]);
         row.press("it", Press::Delete, &ctx);
         assert_eq!(shown(&mut row), [absent("it"), ("fr", Model::Installed, vec!["fr-en", "en-fr"]), absent("de"), absent("es")]);
+    }
+
+    /// The own-model registry is one for the process: the tests that write it take turns, and use only Dutch.
+    pub(crate) static OWN_MODELS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    pub(crate) fn own_dutch(id: Option<&str>) {
+        transcribe::set_own_models(id.map(|id| ("nl-en".to_owned(), id.to_owned())).into_iter().collect());
+    }
+
+    #[test]
+    fn a_cached_translation_belongs_to_the_model_that_made_it() {
+        let _lock = OWN_MODELS.lock().unwrap_or_else(|e| e.into_inner());
+        own_dutch(Some("first"));
+        let (mut run, mut view, mut cache) = rig(true);
+        let note = id("$a");
+        let job = running(&mut run, &mut view, &mut cache, &note);
+        run.on_event(&mut view, &mut cache, TranscribeEvent::Done { id: job, transcript: Transcript { text: Zeroizing::new("hallo".into()), lang: Some("nl".into()), engine: EngineId::Apple } });
+        // What «Translate» gets after a change of model: the job for the worker, or the text already there.
+        let ask = |run: &mut Run, view: &mut View, cache: &mut TranscriptCache| {
+            run.check_translation_models(view);
+            run.press(view, cache, NEEDS, note.clone(), Press::Translate("en"));
+            take(run).into_iter().find_map(|o| if let Order::Translate { job, .. } = o { Some(job) } else { None })
+        };
+        let answer = |run: &mut Run, view: &mut View, cache: &mut TranscriptCache, job, text: &str| {
+            run.on_translation(view, cache, TranslationUpdate::Done { job, texts: vec![Zeroizing::new(text.into())] });
+        };
+        let shown = |view: &View| match view.translations.get(&note) { Some(Row::Result(t, _)) => t.to_string(), _ => String::new() };
+        let job = ask(&mut run, &mut view, &mut cache).unwrap();
+        answer(&mut run, &mut view, &mut cache, job, "one");
+        assert_eq!(shown(&view), "one");
+        own_dutch(Some("second"));
+        let job = ask(&mut run, &mut view, &mut cache).expect("another model: asked again");
+        answer(&mut run, &mut view, &mut cache, job, "two");
+        assert_eq!(shown(&view), "two");
+        own_dutch(Some("first"));
+        assert!(ask(&mut run, &mut view, &mut cache).is_none(), "cached for that model");
+        assert_eq!(shown(&view), "one");
+        own_dutch(None);
+        run.check_translation_models(&mut view);
+        assert!(view.translations.is_empty(), "deleted: its translation leaves the screen");
     }
 
     /// Every pair of the catalogue belongs to exactly one row, so the rows' downloads cover them all and overlap nowhere.

@@ -326,7 +326,8 @@ pub fn language_name(code: &str) -> &str {
         "fr" => i18n::t("French"),
         "de" => i18n::t("German"),
         "es" => i18n::t("Spanish"),
-        _ => code,
+        // The others are only of own models: said in their own name.
+        _ => transcribe::MODEL_LANGUAGES.iter().find(|(c, _)| *c == code).map_or(code, |(_, name)| name),
     }
 }
 
@@ -348,6 +349,21 @@ pub struct Settings {
     pub translation: Option<Vec<LangRow>>,
     /// The language of the row pressed.
     pub translation_action: Option<(&'static str, Press)>,
+    /// The own translation models: pair («en-nl») and bytes.
+    pub own: Vec<(String, u64)>,
+    /// The pair a file is loaded for.
+    pub own_from: Option<&'static str>,
+    pub own_to: Option<&'static str>,
+    pub own_busy: bool,
+    pub own_error: Option<Error>,
+    pub own_action: Option<OwnPress>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OwnPress {
+    /// Choose the file of the model from one language into another.
+    Load(&'static str, &'static str),
+    Delete(String),
 }
 
 /// A language ↔ English: its two models.
@@ -388,6 +404,35 @@ pub fn translation_rows(ui: &mut Ui, state: &mut Settings) {
             state.translation_action = Some((row.lang, press));
         }
     }
+}
+
+/// The own models, each with «Delete», then the pair to load a file for.
+pub fn own_rows(ui: &mut Ui, state: &mut Settings, t: &DesignTokens) {
+    if support() == Availability::Unsupported || state.translation.is_none() { return; }
+    for (pair, bytes) in &state.own {
+        let Some((from, to)) = pair.split_once('-') else { continue };
+        ui.add_space(crate::metrics::get().gap);
+        let name = format!("{} → {}", language_name(from), language_name(to));
+        ui.push_id(pair, |ui| status_row(ui, |ui| {
+            ui.label(RichText::new(name).strong());
+            ui.label(format!("{} · {} MB", i18n::t("From file"), mb(*bytes)));
+            if button(ui, i18n::t("Delete")) { state.own_action = Some(OwnPress::Delete(pair.clone())); }
+        }));
+    }
+    ui.add_space(crate::metrics::get().gap);
+    let (mut from, mut to) = (state.own_from.unwrap_or("en"), state.own_to.unwrap_or("it"));
+    for (id, label, code) in [("own-from", i18n::t("From language"), &mut from), ("own-to", i18n::t("To language"), &mut to)] {
+        crate::settings::choice_in(ui, id, label, language_name(code), |ui| {
+            for (c, _) in transcribe::MODEL_LANGUAGES { ui.selectable_value(code, c, language_name(c)); }
+        });
+    }
+    (state.own_from, state.own_to) = (Some(from), Some(to));
+    if state.own_busy {
+        ui.label(i18n::t("In progress"));
+        return;
+    }
+    if ui.add_enabled_ui(from != to, |ui| button(ui, i18n::t("Load from file"))).inner { state.own_action = Some(OwnPress::Load(from, to)); }
+    if let Some(error) = state.own_error { ui.colored_label(rgb(t.error), error.label()); }
 }
 
 /// The body of a page under the settings: same scroll and margins.
@@ -440,13 +485,14 @@ pub fn pages(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &matrix_
             if !translation { return; }
             crate::settings::section(ui, i18n::t("Translation"), t);
             translation_rows(ui, &mut rail.transcription);
+            own_rows(ui, &mut rail.transcription, t);
             ui.add_space(crate::metrics::get().gap);
             let auto = i18n::t("Auto");
             let current = p.translate_to.as_deref().map_or(auto, language_name);
             let mut chosen = p.translate_to.clone();
             crate::settings::choice_in(ui, "translate-to", i18n::t("Translate to"), current, |ui| {
                 ui.selectable_value(&mut chosen, None, auto);
-                for &code in LANGS { ui.selectable_value(&mut chosen, Some(code.to_owned()), language_name(code)); }
+                for code in transcribe::served_languages() { ui.selectable_value(&mut chosen, Some(code.to_owned()), language_name(code)); }
             });
             p.translate_to = chosen;
             skip_rows(ui, &mut p.translate_skip);
@@ -978,6 +1024,21 @@ mod tests {
         for line in ["Installed · 139 MB", "Download translation model (62 MB)", "Download translation models (129 MB)", "Download translation models (136 MB)"] {
             assert!(labels.iter().any(|l| l == line), "{line}: {labels:?}");
         }
+    }
+
+    #[test]
+    fn own_models_are_listed_with_delete_and_a_file_is_loaded_for_two_different_languages() {
+        if support() == Availability::Unsupported { return; }
+        let state = |to| Settings { translation: Some(Vec::new()), own: vec![("en-nl".into(), 80_000_000)], own_to: to, ..Default::default() };
+        let press = |name: &str, mut s: Settings| tap(name, &mut |ui| { own_rows(ui, &mut s, &matrix_desktop::LIGHT); s.own_action.take().map(|a| match a { OwnPress::Load(f, t) => (f, t), OwnPress::Delete(p) => ("delete", if p == "en-nl" { "en-nl" } else { "?" }) }) });
+        assert_eq!(press("Delete", state(None)), Some(("delete", "en-nl")));
+        assert_eq!(press("Load from file", state(None)), Some(("en", "it")));
+        assert_eq!(press("Load from file", state(Some("en"))), None, "the same language twice");
+        let mut busy = state(None);
+        (busy.own_busy, busy.own_error) = (true, Some(Error::InvalidModel));
+        let ctx = context();
+        let labels: Vec<String> = frame(&ctx, vec![], &mut |ui| own_rows(ui, &mut busy, &matrix_desktop::LIGHT)).into_iter().map(|n| n.0).collect();
+        assert!(labels.iter().any(|l| l == "In progress") && labels.iter().any(|l| l.contains("Nederlands")) && !labels.iter().any(|l| l == "Load from file"), "{labels:?}");
     }
 
     #[test]

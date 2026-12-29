@@ -824,6 +824,8 @@ emoji	Pin	دَبُّوس
 	Model	النموذج
 	From file	من ملف
 	Load from file	تحميل من ملف
+	From language	لغة المصدر
+	To language	لغة الهدف
 	Invalid model	نموذج غير صالح
 	Model too large	النموذج كبير جدًا
 	Not enough memory	الذاكرة غير كافية

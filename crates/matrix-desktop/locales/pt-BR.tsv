@@ -824,6 +824,8 @@ emoji	Pin	Alfinete
 	Model	Modelo
 	From file	De arquivo
 	Load from file	Carregar do arquivo
+	From language	Idioma de origem
+	To language	Idioma de destino
 	Invalid model	Modelo inválido
 	Model too large	Modelo grande demais
 	Not enough memory	Memória insuficiente

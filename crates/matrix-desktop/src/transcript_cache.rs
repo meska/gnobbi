@@ -12,6 +12,8 @@ pub struct Key {
     pub lang: Lang,
     /// `None`: the transcript itself; otherwise its translation into this language.
     pub target: Option<Lang>,
+    /// The translation models used (`transcribe::route_identity`); empty for the transcript itself.
+    pub via: String,
 }
 
 pub struct TranscriptCache {
@@ -92,7 +94,7 @@ mod tests {
     use zeroize::Zeroizing;
 
     fn key(event: &str) -> Key {
-        Key { account: 1, room: "!room".into(), event: event.into(), media_hash: [1; 32], engine: EngineId::Whisper("v1".into()), lang: Lang::Auto, target: None }
+        Key { account: 1, room: "!room".into(), event: event.into(), media_hash: [1; 32], engine: EngineId::Whisper("v1".into()), lang: Lang::Auto, target: None, via: String::new() }
     }
     fn value(text: &str) -> Transcript {
         Transcript { text: Zeroizing::new(text.into()), lang: None, engine: EngineId::Whisper("v1".into()) }
@@ -124,6 +126,7 @@ mod tests {
         changed = original.clone(); changed.engine = EngineId::Whisper("v2".into()); assert!(c.get(&changed).is_none());
         changed = original.clone(); changed.lang = Lang::Tag("it".into()); assert!(c.get(&changed).is_none());
         changed = original.clone(); changed.target = Some(Lang::Tag("en".into())); assert!(c.get(&changed).is_none());
+        changed = original.clone(); changed.via = "custom-it-en".into(); assert!(c.get(&changed).is_none());
         assert!(c.get(&original).is_some());
     }
 

@@ -10,7 +10,7 @@ const SELECTED: &str = "speech-model";
 const PART: &str = "custom.part";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Refused { Invalid, TooLarge, Storage }
+pub enum Refused { Invalid, TooLarge, Storage, Memory }
 
 impl From<std::io::Error> for Refused {
     fn from(e: std::io::Error) -> Self {
@@ -111,6 +111,11 @@ pub fn available_memory() -> Option<u64> { None }
 /// shortcut: two accounts transcribing at once are each checked alone; count the running jobs if that shows up.
 pub fn fits(dirs: &AppDirs, id: &str, free: Option<u64>) -> bool {
     let Some(size) = path(dirs, id).and_then(|p| p.metadata().ok()).map(|m| m.len()) else { return true };
+    room(size, free)
+}
+
+/// Room to load a model of `size` bytes (both engines keep it all in memory).
+pub(crate) fn room(size: u64, free: Option<u64>) -> bool {
     free.is_none_or(|free| free >= (250 << 20) + size + size / 2)
 }
 

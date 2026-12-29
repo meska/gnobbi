@@ -909,6 +909,8 @@ emoji	Pin	Πινέζα
 	Model	Μοντέλο
 	From file	Από αρχείο
 	Load from file	Φόρτωση από αρχείο
+	From language	Γλώσσα προέλευσης
+	To language	Γλώσσα προορισμού
 	Invalid model	Μη έγκυρο μοντέλο
 	Model too large	Το μοντέλο είναι πολύ μεγάλο
 	Not enough memory	Ανεπαρκής μνήμη

@@ -823,6 +823,8 @@ emoji	Pin	Špendlík
 	Model	Model
 	From file	Ze souboru
 	Load from file	Načíst ze souboru
+	From language	Zdrojový jazyk
+	To language	Cílový jazyk
 	Invalid model	Neplatný model
 	Model too large	Model je příliš velký
 	Not enough memory	Nedostatek paměti

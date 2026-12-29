@@ -884,6 +884,8 @@ emoji	Pin	Alfiler
 	Model	Modelo
 	From file	De archivo
 	Load from file	Cargar desde archivo
+	From language	Idioma de origen
+	To language	Idioma de destino
 	Invalid model	Modelo no válido
 	Model too large	Modelo demasiado grande
 	Not enough memory	Memoria insuficiente
