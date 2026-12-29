@@ -46,6 +46,8 @@ icons! {
     SpeakerSlash = 0xe45a "speaker-slash",
     CornersIn = 0xe1ce "corners-in",
     CornersOut = 0xe1d0 "corners-out",
+    ArrowsInLineHorizontal = 0xe530 "arrows-in-line-horizontal",
+    ArrowsOutLineHorizontal = 0xe534 "arrows-out-line-horizontal",
     Keyboard = 0xe2d8 "keyboard",
     ChartBarHorizontal = 0xe152 "chart-bar-horizontal",
     Paperclip = 0xe39a "paperclip",

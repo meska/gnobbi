@@ -531,3 +531,52 @@ fn on_the_desktop_the_video_controls_reach_the_right_margin_unless_they_share_th
         assert!(end.right() <= save.left() - 7.5, "{size:?} apple={apple}: {end:?} over the download {save:?}");
     }
 }
+
+/// The picture of a `w`x`h` video as painted on a `size` screen: (its rect, the clip that crops it).
+fn painted(touch: bool, size: (f32, f32), (w, h): (usize, usize), video: bool, fill: bool) -> (Rect, Rect) {
+    crate::mobile::FORCE_TOUCH.set(touch);
+    let ctx = crate::icons::test_context();
+    let tex = ctx.load_texture("crop-fixture", egui::ColorImage::filled([w, h], egui::Color32::GRAY), Default::default());
+    let mut v = Viewer::new(EventId::new("$v"), video, "clip".into());
+    v.set_fill(fill);
+    let mut found = None;
+    for _ in 0..3 {
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(size.0, size.1))), ..Default::default() };
+        let mut out = ctx.run_ui(raw, |ui| { v.show(ui.ctx(), Some(&tex), &[], None); });
+        out.textures_delta.clear();
+        found = out.shapes.iter().find_map(|c| match &c.shape { Shape::Mesh(m) if m.texture_id == tex.id() => Some((m.calc_bounds(), c.clip_rect)), _ => None });
+    }
+    crate::mobile::FORCE_TOUCH.set(false);
+    found.expect("the picture is painted")
+}
+
+/// Upright phone, sideways phone, desktop window; a wide and a tall video.
+const CROPS: [(bool, (f32, f32)); 3] = [(true, (436., 900.)), (true, (900., 436.)), (false, (1280., 800.))];
+
+#[test]
+fn fill_covers_the_whole_area_with_a_centred_crop_and_no_distortion() {
+    for (touch, size) in CROPS {
+        for video in [(160, 90), (90, 160)] {
+            let (rect, clip) = painted(touch, size, video, true, true);
+            let case = format!("{size:?} {video:?}: picture {rect:?} in {clip:?}");
+            assert!(rect.expand(0.5).contains_rect(clip), "bands left: {case}");
+            assert!((rect.width() - clip.width()).abs() < 0.5 || (rect.height() - clip.height()).abs() < 0.5, "larger than needed: {case}");
+            assert!((rect.center() - clip.center()).length() < 0.5, "crop not centred: {case}");
+            assert!((rect.width() / rect.height() - video.0 as f32 / video.1 as f32).abs() < 0.001, "distorted: {case}");
+            // A phone covers the screen itself, safe areas included.
+            if touch { assert_eq!(clip, Rect::from_min_size(pos2(0., 0.), vec2(size.0, size.1)), "{case}"); }
+        }
+    }
+}
+
+#[test]
+fn fit_keeps_the_whole_video_and_a_photo_is_never_cropped() {
+    for (touch, size) in CROPS {
+        for (video, fill) in [(true, false), (false, true), (false, false)] {
+            for shape in [(160, 90), (90, 160)] {
+                let (rect, clip) = painted(touch, size, shape, video, fill);
+                assert!(clip.expand(0.5).contains_rect(rect), "{size:?} {shape:?} video={video} fill={fill}: {rect:?} cut by {clip:?}");
+            }
+        }
+    }
+}

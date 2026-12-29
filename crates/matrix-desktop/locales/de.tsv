@@ -1051,6 +1051,8 @@ message	Unpin	Lösen
 	Link timed out	Zeitüberschreitung beim Link
 	Fullscreen	Vollbild
 	Exit fullscreen	Vollbild beenden
+	Fill screen	Bildschirm ausfüllen
+	Fit screen	An Bildschirm anpassen
 	Italian	Italienisch
 	English	Englisch
 	French	Französisch

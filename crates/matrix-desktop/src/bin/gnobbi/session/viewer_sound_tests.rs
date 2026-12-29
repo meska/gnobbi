@@ -183,6 +183,29 @@ fn a_video_that_is_gone_is_not_a_choice() {
     assert_eq!(app.preference, Some(true));
 }
 
+/// Fit/fill is one choice for every video, from the chat or from the grid, saved like the sound.
+#[test]
+fn the_fill_button_saves_the_choice_and_every_video_starts_from_it() {
+    on_each_platform(|_| {
+        let mut app = App::new(None);
+        let mut saved = false;
+        app.from_chat();
+        for (label, want) in [("Fill screen", true), ("Fit screen", false), ("Fill screen", true)] {
+            let s = &mut app.s;
+            crate::media_cards::probe::press(eframe::egui::vec2(1280., 800.), Some(i18n::t(label)), |ui| s.show_viewer(ui.ctx()));
+            assert!(app.s.sync_viewer_fill(&mut saved), "{label}: to be saved");
+            assert_eq!(saved, want, "{label}");
+        }
+        // A fresh session with the saved choice: the grid viewer offers the way back at once.
+        let mut app = App::new(None);
+        app.s.sync_viewer_fill(&mut saved);
+        app.from_grid();
+        let s = &mut app.s;
+        let names = crate::media_cards::probe::bounds(eframe::egui::vec2(1280., 800.), |ui| s.show_viewer(ui.ctx()));
+        assert!(names.iter().any(|n| n.1 == i18n::t("Fit screen")), "{names:?}");
+    });
+}
+
 /// The whole app: a shown account and a parked one, each with the grid of videos; what `logic` does with the saved choice.
 struct Accounts { app: crate::App, ctx: eframe::egui::Context, window: eframe::Frame, dirs: AppDirs, _only: std::sync::MutexGuard<'static, ()> }
 
@@ -232,6 +255,18 @@ fn the_choice_of_the_shown_account_is_written_to_the_settings() {
     let mut a = Accounts::new("saved");
     a.choose(false);
     assert_eq!(a.saved(), Some(true));
+}
+
+#[test]
+fn the_fill_choice_of_a_parked_accounts_window_is_saved_and_shared() {
+    let mut a = Accounts::new("parked-fill");
+    a.frame();
+    let s = &mut a.app.parked[0].session;
+    (s.viewer_fill, s.viewer_fill_changed) = (true, Some(true));
+    a.frame();
+    matrix_desktop::flush_writes();
+    assert!(matrix_desktop::Preferences::load(&a.dirs).video_viewer_fill);
+    assert!(a.app.session.as_ref().unwrap().viewer_fill && a.app.parked[0].session.viewer_fill);
 }
 
 #[test]

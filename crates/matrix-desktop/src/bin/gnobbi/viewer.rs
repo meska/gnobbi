@@ -145,6 +145,11 @@ fn fit(image: egui::Vec2, available: egui::Vec2) -> egui::Vec2 {
     image * (available.x / image.x).min(available.y / image.y)
 }
 
+/// The smallest size of `image`, same proportions, that leaves nothing of `available` bare: what sticks out is cropped.
+fn cover(image: egui::Vec2, available: egui::Vec2) -> egui::Vec2 {
+    image * (available.x / image.x).max(available.y / image.y)
+}
+
 /// Farthest a finger or pointer travels before a drag counts as a swipe, in points.
 const SWIPE: f32 = 60.;
 const SWIPE_CLOSE: f32 = 90.;
@@ -193,6 +198,8 @@ pub enum Control {
     NativeFullscreen,
     /// The Autoplay switch was flipped.
     Autoplay(bool),
+    /// The fit/fill button: `true` = cover the screen.
+    Fill(bool),
 }
 
 #[cfg(target_os = "macos")]
@@ -228,6 +235,8 @@ pub struct Viewer {
     controls: Vec<Control>,
     /// The Autoplay switch and whether it is on; `None` where there is none. Set by the session before `show`.
     autoplay: Option<bool>,
+    /// Videos cover the screen, cropped, instead of fitting inside it. Set by the session before `show`.
+    fill: bool,
     fullscreen: bool,
     #[cfg(test)]
     apple_controls: bool,
@@ -258,7 +267,7 @@ pub struct Viewer {
 
 impl Viewer {
     pub fn new(id: EventId, video: bool, name: String) -> Self {
-        Self { id, video, window: None, avatar: false, name, original: None, anim: None, failed: false, tries: 0, retry_at: None, opening: false, player: None, playing: None, debug: None, controls: Vec::new(), autoplay: None, fullscreen: false, #[cfg(test)] apple_controls: cfg!(any(target_os = "ios", target_os = "macos")), #[cfg(target_os = "macos")] fullscreen_restore: None, share: false, zoom: 1., pan: egui::Vec2::ZERO, drag: egui::Vec2::ZERO, pinched: false, bare: false, fade: None, active_at: None, held: false, stopped: false }
+        Self { id, video, window: None, avatar: false, name, original: None, anim: None, failed: false, tries: 0, retry_at: None, opening: false, player: None, playing: None, debug: None, controls: Vec::new(), autoplay: None, fill: false, fullscreen: false, #[cfg(test)] apple_controls: cfg!(any(target_os = "ios", target_os = "macos")), #[cfg(target_os = "macos")] fullscreen_restore: None, share: false, zoom: 1., pan: egui::Vec2::ZERO, drag: egui::Vec2::ZERO, pinched: false, bare: false, fade: None, active_at: None, held: false, stopped: false }
     }
 
     /// A profile picture, shown at once from the texture the card already has.
@@ -354,6 +363,10 @@ impl Viewer {
         self.autoplay = autoplay;
     }
 
+    pub fn set_fill(&mut self, fill: bool) {
+        self.fill = fill;
+    }
+
     /// The Fullscreen icon: AVKit on iOS (`native`), else the viewer's own fullscreen.
     fn fullscreen_pressed(&mut self, native: bool) {
         if native { self.controls.push(Control::NativeFullscreen); } else { self.fullscreen = !self.fullscreen; }
@@ -399,7 +412,7 @@ impl Viewer {
         tapped
     }
 
-    /// Play/pause, the position bar and mute along the bottom of the picture; a tap on the picture itself pauses and resumes too
+    /// Play/pause, the position bar, fit/fill and mute along the bottom of the picture; a tap on the picture itself pauses and resumes too
     /// (not on a phone, where that tap hides the controls).
     fn controls(&mut self, ui: &mut egui::Ui, area: egui::Rect, resp: &egui::Response, by_download: bool, full: bool) {
         let Some((_, view)) = self.playing.as_ref().filter(|(_, v)| matches!(v.state, PlayerState::Playing | PlayerState::Paused)) else { return };
@@ -410,8 +423,9 @@ impl Viewer {
         let button = egui::Rect::from_min_size(egui::pos2(area.left() + OVERLAY_INSET, area.bottom() - OVERLAY_INSET - side), egui::Vec2::splat(side));
         let expand = egui::Rect::from_min_size(egui::pos2(right - side, button.top()), egui::Vec2::splat(side));
         let mute_right = if self.apple_controls() { expand.left() - OVERLAY_INSET } else { right };
-        let mute = egui::Rect::from_min_size(egui::pos2((mute_right - side).max(button.right() + 56.), button.top()), egui::Vec2::splat(side));
-        let bar = egui::Rect::from_min_max(egui::pos2(button.right() + OVERLAY_INSET, button.center().y - side / 2.), egui::pos2((mute.left() - OVERLAY_INSET).max(button.right() + 48.), button.center().y + side / 2.));
+        let mute = egui::Rect::from_min_size(egui::pos2((mute_right - side).max(button.right() + 56. + side + OVERLAY_INSET), button.top()), egui::Vec2::splat(side));
+        let fill = mute.translate(egui::vec2(-side - OVERLAY_INSET, 0.));
+        let bar = egui::Rect::from_min_max(egui::pos2(button.right() + OVERLAY_INSET, button.center().y - side / 2.), egui::pos2((fill.left() - OVERLAY_INSET).max(button.right() + 48.), button.center().y + side / 2.));
         mark(ui, bar);
         let bar_resp = ui.interact(bar, ui.id().with("video-bar"), egui::Sense::click_and_drag());
         if let Some(at) = bar_resp.interact_pointer_pos().filter(|_| bar_resp.is_pointer_button_down_on() || bar_resp.clicked()) {
@@ -427,6 +441,9 @@ impl Viewer {
         let done = view.duration.max(f32::EPSILON);
         let filled = egui::Rect::from_min_max(track.min, egui::pos2(track.left() + track.width() * (view.position / done).clamp(0., 1.), track.bottom()));
         ui.painter().rect_filled(filled, 3., egui::Color32::WHITE);
+        if fill_button(ui, fill, self.fill) {
+            self.controls.push(Control::Fill(!self.fill));
+        }
         if mute_button(ui, mute, view.muted) {
             self.controls.push(Control::ToggleMute);
         }
@@ -441,7 +458,7 @@ impl Viewer {
                 self.fullscreen_restore = None;
             }
         }
-        if pressed || (!full && resp.clicked() && !bar_resp.hovered() && resp.interact_pointer_pos().is_some_and(|p| !button.contains(p) && !bar.contains(p) && !mute.contains(p) && (!self.apple_controls() || !expand.contains(p)))) {
+        if pressed || (!full && resp.clicked() && !bar_resp.hovered() && resp.interact_pointer_pos().is_some_and(|p| !button.contains(p) && !bar.contains(p) && !fill.contains(p) && !mute.contains(p) && (!self.apple_controls() || !expand.contains(p)))) {
             self.controls.push(Control::TogglePlay);
         }
     }
@@ -727,8 +744,11 @@ impl Viewer {
     /// The picture with zoom, pan and the drag that steps or closes.
     #[allow(clippy::too_many_arguments)]
     fn picture(&mut self, ui: &mut egui::Ui, (area, media): (egui::Rect, egui::Rect), resp: &egui::Response, tex: &egui::TextureHandle, phone: bool, neighbours: (Option<&Item>, Option<&Item>), action: &mut Action) {
-        // `media`: where it is fitted; zoomed in it may use all of `area`.
-        let fitted = fit(tex.size_vec2(), media.size().max(egui::Vec2::splat(1.)));
+        // `media`: where it is fitted; zoomed in it may use all of `area`. A filled video covers all of `area`, safe areas included.
+        let fill = self.video && self.fill;
+        let media = if fill { area } else { media };
+        let scale = if fill { cover } else { fit };
+        let fitted = scale(tex.size_vec2(), media.size().max(egui::Vec2::splat(1.)));
         let shown = self.gesture(ui, area, resp, fitted, true, phone, neighbours, action);
         let centre = if self.zoom > 1. { area.center() } else { media.center() };
         let rect = egui::Rect::from_center_size(centre + self.offset(phone), shown);
@@ -823,6 +843,11 @@ fn autoplay_switch(ui: &mut egui::Ui, corner: egui::Pos2, room: f32, on: bool) -
 fn fullscreen_button(ui: &mut egui::Ui, rect: egui::Rect, fullscreen: bool) -> bool {
     let (icon, label) = if fullscreen { (crate::icons::Icon::CornersIn, i18n::t("Exit fullscreen")) } else { (crate::icons::Icon::CornersOut, i18n::t("Fullscreen")) };
     disc_button(ui, rect, ui.id().with("video-fullscreen"), icon, false, label).clicked()
+}
+
+fn fill_button(ui: &mut egui::Ui, rect: egui::Rect, fill: bool) -> bool {
+    let (icon, label) = if fill { (crate::icons::Icon::ArrowsInLineHorizontal, i18n::t("Fit screen")) } else { (crate::icons::Icon::ArrowsOutLineHorizontal, i18n::t("Fill screen")) };
+    disc_button(ui, rect, ui.id().with("video-fill"), icon, false, label).clicked()
 }
 
 fn mute_button(ui: &mut egui::Ui, rect: egui::Rect, muted: bool) -> bool {

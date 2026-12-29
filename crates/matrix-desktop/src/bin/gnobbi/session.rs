@@ -483,6 +483,10 @@ pub struct Session {
     autoplay: bool,
     /// The switch was flipped in the viewer and the preference does not know yet.
     autoplay_changed: Option<bool>,
+    /// `Preferences::video_viewer_fill`, mirrored by [`Session::sync_viewer_fill`].
+    viewer_fill: bool,
+    /// What the viewer's button chose, until the settings take it.
+    viewer_fill_changed: Option<bool>,
     /// The viewer's item was reached by autoplay, not by the user: the sound it carries on with (`true` = muted).
     autoplayed: Option<bool>,
     /// Videos in a row autoplay has skipped because they did not load.
@@ -897,6 +901,8 @@ impl Session {
             viewer_muted_unsaved: false,
             autoplay: false,
             autoplay_changed: None,
+            viewer_fill: false,
+            viewer_fill_changed: None,
             autoplayed: None,
             autoplay_skips: 0,
             precache: None,
@@ -4532,6 +4538,14 @@ impl Session {
 
     fn viewer_muted_now(&self) -> Option<bool> { self.video.fullscreen().map(|(_, view)| view.muted) }
 
+    /// The saved fit/fill choice of the viewer, both ways, once per frame; true when the user just changed it (to be saved).
+    pub fn sync_viewer_fill(&mut self, preference: &mut bool) -> bool {
+        match self.viewer_fill_changed.take() {
+            Some(on) => { *preference = on; true }
+            None => { self.viewer_fill = *preference; false }
+        }
+    }
+
     /// The Autoplay preference, both ways, once per frame; true when the viewer's switch changed it (to be saved).
     pub fn sync_autoplay(&mut self, preference: &mut bool) -> bool {
         match self.autoplay_changed.take() {
@@ -4847,6 +4861,7 @@ impl Session {
         let autoplay = self.autoplay_offered().then_some(self.autoplay);
         let Some(viewer) = &mut self.viewer else { return };
         viewer.set_autoplay(autoplay);
+        viewer.set_fill(self.viewer_fill);
         viewer.set_debug((self.developer && viewer.is_event()).then(|| self.media.format(&viewer.id).cloned()));
         viewer.set_video(self.video.fullscreen().filter(|(key, _)| *key == viewer.id.as_str()).map(|(_, view)| (self.video.fullscreen_texture().cloned(), view)));
         let action = viewer.show(ctx, self.pictures.get(&viewer.id), &items, transfer);
@@ -4863,6 +4878,10 @@ impl Session {
                 crate::viewer::Control::ToggleMute => self.viewer_toggle_mute(),
                 crate::viewer::Control::Seek(secs) => self.video.seek(secs),
                 crate::viewer::Control::NativeFullscreen => to_native = true,
+                crate::viewer::Control::Fill(on) => {
+                    (self.viewer_fill, self.viewer_fill_changed) = (on, Some(on));
+                    ctx.request_repaint();
+                }
                 crate::viewer::Control::Autoplay(on) => {
                     (self.autoplay, self.autoplay_changed) = (on, Some(on));
                     ctx.request_repaint();

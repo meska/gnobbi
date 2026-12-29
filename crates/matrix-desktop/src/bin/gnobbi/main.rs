@@ -399,23 +399,25 @@ impl App {
             auto_login: matrix_desktop::hooks::var_os("GNOBBI_EGUI_LOGIN").and_then(|p| serde_json::from_slice(&std::fs::read(p).ok()?).ok()), session, start_error, login_sent: false, startup, startup_notice: None, account_notice: None, link_notice: None, reopening: None, remembered_root: None, signing_in_again: false, recovery_switch: false, add_from: None, discarding: Vec::new(), share: None, shortcuts: Default::default() }
     }
 
-    /// One sound and one Autoplay choice of the viewer for every account: a change made in any of them reaches the others and the settings.
+    /// One sound, fit/fill and Autoplay choice of the viewer for every account: a change made in any of them reaches the others and the settings.
     fn sync_viewer_choices(&mut self) {
-        let (muted, autoplay) = (&mut self.prefs.video_viewer_muted, &mut self.prefs.video_autoplay);
-        let (mut sound, mut flipped) = (false, false);
+        let (muted, fill, autoplay) = (&mut self.prefs.video_viewer_muted, &mut self.prefs.video_viewer_fill, &mut self.prefs.video_autoplay);
+        let (mut sound, mut filled, mut flipped) = (false, false, false);
         for s in self.session.iter_mut().chain(self.parked.iter_mut().map(|p| &mut p.session)) {
             sound |= s.sync_viewer_muted(muted);
+            filled |= s.sync_viewer_fill(fill);
             flipped |= s.sync_autoplay(autoplay);
         }
-        if !sound && !flipped { return; }
+        if !sound && !filled && !flipped { return; }
         // Those already visited above still hold the old value.
         for s in self.session.iter_mut().chain(self.parked.iter_mut().map(|p| &mut p.session)) {
             s.sync_viewer_muted(muted);
+            s.sync_viewer_fill(fill);
             s.sync_autoplay(autoplay);
         }
         if let Some(dirs) = &self.dirs {
-            let (muted, autoplay) = (*muted, *autoplay);
-            Preferences::update_later(dirs, move |p| (p.video_viewer_muted, p.video_autoplay) = (muted, autoplay), |e| matrix_domain::qeprintln!("video viewer choice not saved: {e}"));
+            let (muted, fill, autoplay) = (*muted, *fill, *autoplay);
+            Preferences::update_later(dirs, move |p| (p.video_viewer_muted, p.video_viewer_fill, p.video_autoplay) = (muted, fill, autoplay), |e| matrix_domain::qeprintln!("video viewer choice not saved: {e}"));
         }
     }
 

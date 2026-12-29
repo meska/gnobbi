@@ -1034,6 +1034,8 @@ room_access	Invite only	Solo su invito
 	(you)	(tu)
 	Fullscreen	Schermo intero
 	Exit fullscreen	Esci da schermo intero
+	Fill screen	Riempi schermo
+	Fit screen	Adatta allo schermo
 	Mute	Disattiva audio
 	Unmute	Attiva audio
 	Email	Email

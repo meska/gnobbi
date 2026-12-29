@@ -953,6 +953,8 @@ room_access	Public	Publicum
 	Queued messages	Nuntii in ordine
 	{pending} pending · {failed} failed	{pending} exspectant · {failed} defecerunt
 	Exit fullscreen	Ex plena imagine exi
+	Fill screen	Scrinium imple
+	Fit screen	Scrinio apta
 	Mute	Obmutesce
 	Unmute	Sonum restitue
 	Email	Epistula electronica

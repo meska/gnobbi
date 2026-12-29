@@ -137,7 +137,8 @@ fn non_apple_player_keeps_original_controls() {
         out.textures_delta.clear();
         assert!(!out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Circle(c) if c.radius >= 27. && c.center == area.center())), "paused non-Apple player must not paint the central disc");
         let ctx = crate::icons::test_context();
-        let at = pos2(mute.left() - 15., mute.center().y);
+        let fill = found.iter().find(|b| b.1 == i18n::t("Fill screen")).unwrap().2;
+        let at = pos2(fill.left() - 15., mute.center().y);
         let button = |pressed| Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
         for (step, events) in [vec![], vec![], vec![Event::PointerMoved(at)], vec![button(true)], vec![button(false)]].into_iter().enumerate() {
             let raw = egui::RawInput { screen_rect: Some(area), time: Some(step as f64 * 0.1), events, ..Default::default() };

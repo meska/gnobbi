@@ -483,6 +483,8 @@ pub struct Preferences {
     pub link_previews: bool,
     /// The sound chosen in the viewer opened from the media grid (`true` = muted); `None` until the user picks one.
     pub video_viewer_muted: Option<bool>,
+    /// The viewer's videos cover the screen (cropped) instead of fitting inside it.
+    pub video_viewer_fill: bool,
     /// Every map bubble loads its tiles by itself (off: after a tap).
     pub auto_maps: bool,
     /// Linux: videos open in the system's player on Play instead of the in-app one.
@@ -554,6 +556,7 @@ impl Default for Preferences {
             message_preview: true,
             link_previews: true,
             video_viewer_muted: None,
+            video_viewer_fill: false,
             auto_maps: false,
             system_video: false,
             video_autoplay: false,
@@ -741,6 +744,7 @@ impl Preferences {
             message_preview: map.get("message_preview").and_then(Value::as_bool).unwrap_or(true),
             link_previews: map.get("link_previews").and_then(Value::as_bool).unwrap_or(true),
             video_viewer_muted: map.get("video_viewer_muted").and_then(Value::as_bool),
+            video_viewer_fill: map.get("video_viewer_fill").and_then(Value::as_bool).unwrap_or(false),
             auto_maps: map.get("auto_maps").and_then(Value::as_bool).unwrap_or(false),
             system_video: map.get("system_video").and_then(Value::as_bool).unwrap_or(false),
             video_autoplay: map.get("video_autoplay").and_then(Value::as_bool).unwrap_or(false),
@@ -837,6 +841,8 @@ impl Preferences {
         if let Value::Object(own) = body {
             map.extend(own);
         }
+        // Outside the literal above: one more key there passes the macro's recursion limit.
+        map.insert("video_viewer_fill".into(), json!(self.video_viewer_fill));
     }
 }
 
@@ -1168,6 +1174,17 @@ mod scale_tests {
             let mut map = serde_json::Map::new();
             Preferences { video_viewer_muted: choice, ..Preferences::default() }.encode(&mut map);
             assert_eq!(Preferences::from_map(&map).video_viewer_muted, choice);
+        }
+    }
+
+    #[test]
+    fn the_viewer_fill_choice_round_trips_and_is_off_by_default() {
+        assert!(!Preferences::default().video_viewer_fill);
+        assert!(!Preferences::from_map(&serde_json::Map::new()).video_viewer_fill);
+        for choice in [false, true] {
+            let mut map = serde_json::Map::new();
+            Preferences { video_viewer_fill: choice, ..Preferences::default() }.encode(&mut map);
+            assert_eq!(Preferences::from_map(&map).video_viewer_fill, choice);
         }
     }
 
