@@ -54,6 +54,8 @@ pub mod new_chat;
 pub mod notification_avatar;
 pub mod notifications;
 pub mod taskbar_badge;
+#[cfg(target_os = "linux")]
+pub mod launcher_badge;
 pub mod push;
 pub mod room_chain;
 pub mod share_intake;

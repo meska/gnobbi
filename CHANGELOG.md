@@ -10,6 +10,7 @@
 - iPhone: con l'app chiusa la notifica di una chiamata dice «Chiamata da…», suona con uno squillo lungo e, se arriva tardi, dice «Chiamata persa».
 - Chiamate: ogni chiamata è una riga nella chat, con l'ora: finché è in corso «Rispondi», dopo «Richiama». Toccare la notifica porta a quella riga (e alla risposta se la chiamata è in corso) invece di restare su «caricamento messaggi».
 - Chiamate: il tasto «Chiama» compare anche dopo un aggiornamento del server, senza rifare l'accesso; l'app rilegge le capacità del server invece di fidarsi di quelle salvate.
+- Linux: il numero dei non letti compare sull'icona nel dock o nella barra delle applicazioni (KDE Plasma, dock di Ubuntu, Dash to Dock).
 - Schermo stretto (telefono): toccare un membro nelle info di una chat apre la sua scheda; prima l'app si chiudeva.
 
 - Galleria, schede media, file e link: un tasto calendario porta a un giorno scelto senza scaricare la cronologia in mezzo; da lì si scorre sia verso il passato sia verso oggi.

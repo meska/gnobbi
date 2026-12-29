@@ -413,27 +413,27 @@ pub mod detect {
         }
     }
 
-    /// An AppImage manager already integrated the app: `$DESKTOPINTEGRATION` is set, or a user
-    /// `.desktop` other than ours has an `Exec` line containing `$APPIMAGE`.
+    /// An AppImage manager already integrated the app: `$DESKTOPINTEGRATION` is set, or there is a [`manager_entry`].
     pub fn managed_externally(env: &Env) -> bool {
-        if env.desktop_integration {
-            return true;
-        }
-        let (Some(share), Some(appimage)) = (env.user_share(), env.appimage.as_deref()) else {
-            return false;
-        };
+        env.desktop_integration || manager_entry(env).is_some()
+    }
+
+    /// File name of a user `.desktop` other than ours whose `Exec` line contains `$APPIMAGE` (the manager's entry).
+    pub fn manager_entry(env: &Env) -> Option<String> {
+        let (share, appimage) = (env.user_share()?, env.appimage.as_deref()?);
         let own = format!("{APP_ID}.desktop");
-        let Ok(dir) = std::fs::read_dir(share.join("applications")) else {
-            return false;
-        };
-        dir.flatten().any(|e| {
-            let path = e.path();
-            path.extension().is_some_and(|x| x == "desktop")
-                && path.file_name().is_some_and(|n| *n != *own)
-                && std::fs::read_to_string(&path).is_ok_and(|t| {
-                    t.lines().any(|l| l.starts_with("Exec=") && l.contains(appimage))
-                })
-        })
+        let dir = std::fs::read_dir(share.join("applications")).ok()?;
+        dir.flatten()
+            .filter(|e| {
+                let path = e.path();
+                path.extension().is_some_and(|x| x == "desktop")
+                    && path.file_name().is_some_and(|n| *n != *own)
+                    && std::fs::read_to_string(&path).is_ok_and(|t| {
+                        t.lines().any(|l| l.starts_with("Exec=") && l.contains(appimage))
+                    })
+            })
+            .filter_map(|e| e.file_name().into_string().ok())
+            .min()
     }
 
     /// Removes only our own `.desktop` (never the manager's); a missing file is fine.

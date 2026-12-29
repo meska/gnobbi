@@ -281,6 +281,9 @@ struct App {
     window_visible: bool,
     /// Last total sent to the Windows taskbar overlay.
     overlay_total: Option<u32>,
+    /// Linux: the same total on the launcher icon (dock, task manager).
+    #[cfg(target_os = "linux")]
+    launcher: matrix_desktop::launcher_badge::LauncherBadge,
     new_form: newchat::Form,
     device_fields: devices::Fields,
     password_fields: password::Fields,
@@ -396,7 +399,7 @@ impl App {
             }
         }
         let frame_times = (prefs.debug && prefs.frame_times).then(frame_times::FrameTimes::new);
-        App { prefs, dirs: dirs.cloned(), list_open: false, nav: mobile::Nav::from_env(), rail: rail::State { layouts: dirs.map(matrix_desktop::RailLayouts::load).unwrap_or_default(), ..Default::default() }, rail_account: None, root: root.clone(), recorded: false, parked, merged: Default::default(), merged_open: None, merged_hit: None, share_key: Vec::new(), trust: trust.clone(), wake: None, tray: TrayHandle::start(), #[cfg(target_os = "macos")] menubar: None, insets: mobile::Insets::from_env(), quitting: false, window_visible: true, overlay_total: None, new_form: Default::default(), device_fields: Default::default(), password_fields: Default::default(), password_sent: false, email_fields: Default::default(), account_form: Default::default(), poll_form: Default::default(), confirm: None, sign_out: None, theme, tokens: theme.tokens_with(matrix_desktop::current_accent()), applied: None, system_scale: metrics::system_scale(), was_focused: true, viewer_bars: None, was_away: false, shot: matrix_desktop::hooks::var_os("GNOBBI_EGUI_SHOT").map(|p| (p.into(), std::time::Instant::now())),
+        App { prefs, dirs: dirs.cloned(), list_open: false, nav: mobile::Nav::from_env(), rail: rail::State { layouts: dirs.map(matrix_desktop::RailLayouts::load).unwrap_or_default(), ..Default::default() }, rail_account: None, root: root.clone(), recorded: false, parked, merged: Default::default(), merged_open: None, merged_hit: None, share_key: Vec::new(), trust: trust.clone(), wake: None, tray: TrayHandle::start(), #[cfg(target_os = "macos")] menubar: None, insets: mobile::Insets::from_env(), quitting: false, window_visible: true, overlay_total: None, #[cfg(target_os = "linux")] launcher: matrix_desktop::launcher_badge::LauncherBadge::new(matrix_desktop::desktop_entry::detect::Env::from_process(), zbus::blocking::Connection::session().ok()), new_form: Default::default(), device_fields: Default::default(), password_fields: Default::default(), password_sent: false, email_fields: Default::default(), account_form: Default::default(), poll_form: Default::default(), confirm: None, sign_out: None, theme, tokens: theme.tokens_with(matrix_desktop::current_accent()), applied: None, system_scale: metrics::system_scale(), was_focused: true, viewer_bars: None, was_away: false, shot: matrix_desktop::hooks::var_os("GNOBBI_EGUI_SHOT").map(|p| (p.into(), std::time::Instant::now())),
             pending_link: link.map(|l| (l, std::time::Instant::now())), pending_web: None, opening_web: None, failed_web: None, shot_sent: false, frame_times, hook_sent: false, hook_added: false, auto_login2: matrix_desktop::hooks::var_os("GNOBBI_EGUI_LOGIN2").and_then(|p| serde_json::from_slice(&std::fs::read(p).ok()?).ok()), hook_type: false, hook_alias: false, hook_member: false, hook_hit: false, alias_input: String::new(), hook_keys: false, hook_menu_at: None, hook_viewer: None,
             auto_login: matrix_desktop::hooks::var_os("GNOBBI_EGUI_LOGIN").and_then(|p| serde_json::from_slice(&std::fs::read(p).ok()?).ok()), session, start_error, login_sent: false, startup, startup_notice: None, account_notice: None, link_notice: None, reopening: None, remembered_root: None, signing_in_again: false, recovery_switch: false, add_from: None, discarding: Vec::new(), share: None, shortcuts: Default::default() }
     }
@@ -933,6 +936,8 @@ impl eframe::App for App {
         self.tray(ctx);
         let total = matrix_desktop::notifications::badge_total(self.session.iter().chain(self.parked.iter().map(|p| &p.session)).map(|s| s.unread_total()));
         matrix_desktop::taskbar_badge::sync_overlay(&mut self.overlay_total, frame, total);
+        #[cfg(target_os = "linux")]
+        self.launcher.sync(total);
         // Before the polls: parked accounts draw their own windows, so they share the viewer's choices too.
         self.sync_viewer_choices();
         let Some(session) = &mut self.session else {
@@ -1475,6 +1480,9 @@ impl App {
             s.remember_room();
         }
         matrix_desktop::flush_writes();
+        // A closed app has nothing unread to show on its launcher (the tray icon goes away with the process).
+        #[cfg(target_os = "linux")]
+        self.launcher.sync(0);
         // Each worker tells the server «offline» when it stops; the close waits for that one second at most.
         let controls: Vec<_> = self.session.iter().chain(self.parked.iter().map(|p| &p.session)).map(|s| s.control()).collect();
         controls.iter().for_each(|c| c.stop());
