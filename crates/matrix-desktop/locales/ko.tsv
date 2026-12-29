@@ -729,6 +729,8 @@ call	Missed	부재중
 tab	Direct	1:1
 tab	Join	참여
 	Autoplay	자동 재생
+	Autoplay towards newer videos	최신 동영상 쪽으로 자동 재생
+	Autoplay towards older videos	이전 동영상 쪽으로 자동 재생
 	Transcribe	받아쓰기
 	Hide transcription	받아쓰기 숨기기
 	Download speech model ({n} MB)	음성 모델 다운로드({n} MB)

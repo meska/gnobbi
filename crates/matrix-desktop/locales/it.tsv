@@ -1177,6 +1177,8 @@ emoji	Headphones	Cuffie
 emoji	Folder	Cartella
 emoji	Pin	Puntina
 	Autoplay	Autoplay
+	Autoplay towards newer videos	Autoplay verso i video più nuovi
+	Autoplay towards older videos	Autoplay verso i video più vecchi
 
 # calls
 	Calling…	Sto chiamando…

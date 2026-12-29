@@ -729,6 +729,8 @@ call	Missed	Propušten
 tab	Direct	Direktno
 tab	Join	Pridruži
 	Autoplay	Automatska reprodukcija
+	Autoplay towards newer videos	Automatska reprodukcija prema novijim videima
+	Autoplay towards older videos	Automatska reprodukcija prema starijim videima
 	Transcribe	Transkribiraj
 	Hide transcription	Sakrij transkripciju
 	Download speech model ({n} MB)	Preuzmi govorni model ({n} MB)

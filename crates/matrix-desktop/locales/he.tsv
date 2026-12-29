@@ -729,6 +729,8 @@ call	Missed	לא נענתה
 tab	Direct	ישיר
 tab	Join	הצטרפות
 	Autoplay	הפעלה אוטומטית
+	Autoplay towards newer videos	הפעלה אוטומטית לעבר סרטונים חדשים יותר
+	Autoplay towards older videos	הפעלה אוטומטית לעבר סרטונים ישנים יותר
 	Transcribe	תמלול
 	Hide transcription	הסתרת התמלול
 	Download speech model ({n} MB)	הורדת מודל דיבור ({n} MB)

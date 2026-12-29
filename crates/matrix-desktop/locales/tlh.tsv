@@ -1013,6 +1013,8 @@ room_access	Public	HochvaD
 tab	Direct	nIteb
 tab	Join	yI'el
 	Autoplay	much vang
+	Autoplay towards newer videos	much vang: much chu’
+	Autoplay towards older videos	much vang: much ngo’
 
 # calls
 	Calling…	rI'lI'…

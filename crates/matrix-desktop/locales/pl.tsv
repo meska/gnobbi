@@ -794,6 +794,8 @@ emoji	Headphones	Słuchawki
 emoji	Folder	Folder
 emoji	Pin	Pinezka
 	Autoplay	Autoodtwarzanie
+	Autoplay towards newer videos	Autoodtwarzanie w stronę nowszych filmów
+	Autoplay towards older videos	Autoodtwarzanie w stronę starszych filmów
 	Transcribe	Transkrybuj
 	Hide transcription	Ukryj transkrypcję
 	Download speech model ({n} MB)	Pobierz model mowy ({n} MB)

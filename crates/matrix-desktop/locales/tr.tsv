@@ -729,6 +729,8 @@ call	Missed	Cevapsız
 tab	Direct	Doğrudan
 tab	Join	Katıl
 	Autoplay	Otomatik oynat
+	Autoplay towards newer videos	Daha yeni videolara doğru otomatik oynat
+	Autoplay towards older videos	Daha eski videolara doğru otomatik oynat
 	Transcribe	Yazıya dök
 	Hide transcription	Dökümü gizle
 	Download speech model ({n} MB)	Konuşma modelini indir ({n} MB)

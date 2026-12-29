@@ -794,6 +794,8 @@ emoji	Headphones	ヘッドホン
 emoji	Folder	フォルダー
 emoji	Pin	ピン
 	Autoplay	自動再生
+	Autoplay towards newer videos	新しい動画へ自動再生
+	Autoplay towards older videos	古い動画へ自動再生
 	Transcribe	文字起こし
 	Hide transcription	文字起こしを非表示
 	Download speech model ({n} MB)	音声モデルをダウンロード（{n} MB）

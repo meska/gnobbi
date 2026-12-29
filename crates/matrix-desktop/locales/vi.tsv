@@ -881,6 +881,8 @@ emoji	Headphones	Tai nghe
 emoji	Folder	Thư mục
 emoji	Pin	Ghim
 	Autoplay	Tự động phát
+	Autoplay towards newer videos	Tự động phát về phía video mới hơn
+	Autoplay towards older videos	Tự động phát về phía video cũ hơn
 	Transcribe	Chép lời
 	Hide transcription	Ẩn bản chép lời
 	Download speech model ({n} MB)	Tải mô hình giọng nói ({n} MB)

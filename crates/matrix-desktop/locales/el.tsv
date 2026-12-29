@@ -880,6 +880,8 @@ emoji	Headphones	Ακουστικά
 emoji	Folder	Φάκελος
 emoji	Pin	Πινέζα
 	Autoplay	Αυτόματη αναπαραγωγή
+	Autoplay towards newer videos	Αυτόματη αναπαραγωγή προς τα νεότερα βίντεο
+	Autoplay towards older videos	Αυτόματη αναπαραγωγή προς τα παλαιότερα βίντεο
 	Transcribe	Μεταγραφή
 	Hide transcription	Απόκρυψη μεταγραφής
 	Download speech model ({n} MB)	Λήψη μοντέλου ομιλίας ({n} MB)

@@ -880,6 +880,8 @@ emoji	Headphones	Hörlurar
 emoji	Folder	Mapp
 emoji	Pin	Häftstift
 	Autoplay	Spela automatiskt
+	Autoplay towards newer videos	Spela automatiskt mot nyare videor
+	Autoplay towards older videos	Spela automatiskt mot äldre videor
 	Transcribe	Transkribera
 	Hide transcription	Dölj transkriptionen
 	Download speech model ({n} MB)	Ladda ner talmodell ({n} MB)

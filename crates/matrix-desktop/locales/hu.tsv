@@ -795,6 +795,8 @@ emoji	Headphones	Fejhallgató
 emoji	Folder	Mappa
 emoji	Pin	Rajszeg
 	Autoplay	Automatikus lejátszás
+	Autoplay towards newer videos	Automatikus lejátszás az újabb videók felé
+	Autoplay towards older videos	Automatikus lejátszás a régebbi videók felé
 	Transcribe	Átírás
 	Hide transcription	Átirat elrejtése
 	Download speech model ({n} MB)	Beszédmodell letöltése ({n} MB)

@@ -188,6 +188,23 @@ const RETRY_AFTER: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(
 #[derive(Debug, PartialEq, Eq)]
 enum Swipe { None, Next, Previous, Close }
 
+/// A sideways scroll (two fingers on a trackpad, a tilted wheel) stops being one gesture after this long with nothing.
+const SIDE_GAP: f64 = 0.25;
+
+#[derive(Clone, Copy, Default)]
+struct SideScroll { sum: f32, at: f64, stepped: bool }
+
+impl SideScroll {
+    /// One step per gesture, its momentum included: `dx` > 0 goes to the previous item, like a drag to the right.
+    fn add(&mut self, dx: f32, now: f64) -> Swipe {
+        if now - self.at > SIDE_GAP || self.sum * dx < 0. { *self = Self::default(); }
+        (self.sum, self.at) = (self.sum + dx, now);
+        if self.stepped || self.sum.abs() < SWIPE { return Swipe::None; }
+        self.stepped = true;
+        if self.sum < 0. { Swipe::Next } else { Swipe::Previous }
+    }
+}
+
 /// What a finished drag of `d` (moving at `vx` pt/s when let go) means at normal size: sideways steps to the next or previous
 /// picture (left = next), far enough or a quick flick in that direction (touch only); a long vertical one closes (touch only: a mouse drag
 /// is not a gesture to dismiss with).
@@ -208,6 +225,11 @@ fn around<'a>(items: &'a [Item], id: &EventId) -> (Option<&'a Item>, Option<&'a 
         Some(at) => (at.checked_sub(1).map(|p| &items[p]), items.get(at + 1)),
         None => (None, None),
     }
+}
+
+/// The video autoplay goes to from `items[at]` (newest first).
+pub fn following(items: &[Item], at: usize, newer: bool) -> Option<&Item> {
+    if newer { items[..at].iter().rev().find(|i| i.video) } else { items[at + 1..].iter().find(|i| i.video) }
 }
 
 /// The app's player for the video of the viewer, as the session reports it before each `show`: its latest picture and where it stands.
@@ -260,6 +282,9 @@ pub struct Viewer {
     controls: Vec<Control>,
     /// The Autoplay switch and whether it is on; `None` where there is none. Set by the session before `show`.
     autoplay: Option<bool>,
+    /// Autoplay goes towards the newer videos. Set by the session with `autoplay`.
+    pub autoplay_newer: bool,
+    side: SideScroll,
     /// Videos cover the screen, cropped, instead of fitting inside it. Set by the session before `show`.
     fill: bool,
     fullscreen: bool,
@@ -294,7 +319,7 @@ pub struct Viewer {
 
 impl Viewer {
     pub fn new(id: EventId, video: bool, name: String) -> Self {
-        Self { id, video, window: None, avatar: false, name, original: None, anim: None, failed: false, tries: 0, retry_at: None, opening: false, player: None, playing: None, debug: None, controls: Vec::new(), autoplay: None, fill: false, fullscreen: false, #[cfg(test)] apple_controls: cfg!(any(target_os = "ios", target_os = "macos")), #[cfg(test)] mac_titlebar: cfg!(target_os = "macos"), #[cfg(target_os = "macos")] fullscreen_restore: None, share: false, zoom: 1., pan: egui::Vec2::ZERO, drag: egui::Vec2::ZERO, pinched: false, bare: false, fade: None, active_at: None, held: false, stopped: false }
+        Self { id, video, window: None, avatar: false, name, original: None, anim: None, failed: false, tries: 0, retry_at: None, opening: false, player: None, playing: None, debug: None, controls: Vec::new(), autoplay: None, autoplay_newer: false, side: SideScroll::default(), fill: false, fullscreen: false, #[cfg(test)] apple_controls: cfg!(any(target_os = "ios", target_os = "macos")), #[cfg(test)] mac_titlebar: cfg!(target_os = "macos"), #[cfg(target_os = "macos")] fullscreen_restore: None, share: false, zoom: 1., pan: egui::Vec2::ZERO, drag: egui::Vec2::ZERO, pinched: false, bare: false, fade: None, active_at: None, held: false, stopped: false }
     }
 
     /// A profile picture, shown at once from the texture the card already has.
@@ -304,7 +329,7 @@ impl Viewer {
 
     /// Shows another picture of the chat from the start: normal size, its own original on the way.
     pub fn go(&mut self, to: &Item) {
-        *self = Self { window: self.window.take(), bare: self.bare, fade: self.fade, active_at: self.active_at, ..Self::new(to.id.clone(), to.video, to.name.clone()) };
+        *self = Self { window: self.window.take(), bare: self.bare, fade: self.fade, active_at: self.active_at, side: self.side, ..Self::new(to.id.clone(), to.video, to.name.clone()) };
     }
 
     /// The viewer is on one of the first pictures of what the chat has loaded: older ones may be asked for (a picture not in the list, e.g. opened from a thread, never asks).
@@ -393,6 +418,12 @@ impl Viewer {
     pub fn set_fill(&mut self, fill: bool) {
         self.fill = fill;
     }
+
+    #[cfg(test)]
+    pub fn put_controls_away(&mut self) { self.bare = true; }
+
+    #[cfg(test)]
+    pub fn controls_away(&self) -> bool { self.bare }
 
     /// The Fullscreen icon: AVKit on iOS (`native`), else the viewer's own fullscreen.
     fn fullscreen_pressed(&mut self, native: bool) {
@@ -539,7 +570,7 @@ impl Viewer {
             (moved, used, typed || i.key_pressed(egui::Key::Tab))
         });
         // A video that stops (paused, finished, broken) shows them again; an end that autoplay is about to leave does not.
-        let leaving = self.autoplay == Some(true) && items.iter().skip_while(|i| i.id != self.id).skip(1).any(|i| i.video);
+        let leaving = self.autoplay == Some(true) && items.iter().position(|i| i.id == self.id).is_some_and(|at| following(items, at, self.autoplay_newer).is_some());
         let stopped = self.failed || self.playing.as_ref().is_some_and(|(_, v)| v.state == PlayerState::Error || (v.state == PlayerState::Paused && !leaving));
         // On a phone a tap decides for itself, below.
         if moved || woke || (stopped && !self.stopped) { self.bare = false; }
@@ -670,7 +701,7 @@ impl Viewer {
                     // Bottom right, on the counter's line; beside the download disc where there is one.
                     let taken = if floating && saves { crate::metrics::button() + OVERLAY_INSET } else { 0. };
                     let corner = screen.right_bottom() - egui::vec2(OVERLAY_INSET + taken, OVERLAY_INSET);
-                    if autoplay_switch(ui, corner, corner.x - counter_right - OVERLAY_INSET, on) {
+                    if autoplay_switch(ui, corner, corner.x - counter_right - OVERLAY_INSET, on, self.autoplay_newer) {
                         self.controls.push(Control::Autoplay(!on));
                     }
                 }
@@ -821,6 +852,20 @@ impl Viewer {
     fn gesture(&mut self, ui: &mut egui::Ui, area: egui::Rect, resp: &egui::Response, fitted: egui::Vec2, zoomable: bool, phone: bool, (previous, next): (Option<&Item>, Option<&Item>), action: &mut Action) -> egui::Vec2 {
         // Pinch, and the wheel over the picture: zoom about the centre.
         let (pinch, wheel) = ui.input(|i| (i.zoom_delta(), if resp.hovered() { i.smooth_scroll_delta.y } else { 0. }));
+        // Sideways it steps instead, and does not zoom with what little it moves up or down.
+        let (side, now) = ui.input(|i| (i.events.iter().filter_map(|e| match e {
+            egui::Event::MouseWheel { unit, delta, modifiers, .. } if delta.x.abs() > delta.y.abs() && !modifiers.command => Some(if *unit == egui::MouseWheelUnit::Point { delta.x } else { delta.x * SWIPE }),
+            _ => None,
+        }).sum::<f32>(), i.time));
+        let step = if side != 0. && resp.hovered() { self.side.add(side, now) } else { Swipe::None };
+        let wheel = if now - self.side.at <= SIDE_GAP && self.side.sum != 0. { 0. } else { wheel };
+        if self.zoom == 1. {
+            match step {
+                Swipe::Next => if let Some(n) = next { *action = Action::Go(n.clone()); },
+                Swipe::Previous => if let Some(p) = previous { *action = Action::Go(p.clone()); },
+                _ => {}
+            }
+        }
         self.zoom = (self.zoom * pinch * (wheel * 0.0025).exp()).clamp(1., MAX_ZOOM);
         if resp.double_clicked() {
             self.zoom = if self.zoom > 1.01 { 1. } else { 2.5 };
@@ -861,26 +906,32 @@ impl Viewer {
     }
 }
 
-/// «Autoplay» and its switch on a dark pill whose bottom right corner is `corner`, at most `room` wide: a long label is cut
+/// «Autoplay», the arrow of the way it goes and its switch on a dark pill whose bottom right corner is `corner`, at most `room` wide: a long label is cut
 /// short, or left out where not even a few letters fit (a screen reader always says it whole). The whole pill is the target.
-fn autoplay_switch(ui: &mut egui::Ui, corner: egui::Pos2, room: f32, on: bool) -> bool {
+fn autoplay_switch(ui: &mut egui::Ui, corner: egui::Pos2, room: f32, on: bool, newer: bool) -> bool {
     let (side, label) = (crate::metrics::button(), i18n::t("Autoplay"));
-    let (pad, gap, track) = (12., 8., crate::settings::TOGGLE);
+    let (pad, gap, track, arrow) = (12., 8., crate::settings::TOGGLE, 16.);
     let mut job = egui::text::LayoutJob::simple_singleline(label.into(), egui::TextStyle::Body.resolve(ui.style()), egui::Color32::WHITE);
-    let text_room = room - (pad + gap + track.x + pad);
+    let text_room = room - (pad + gap + arrow + gap + track.x + pad);
     job.wrap = egui::text::TextWrapping::truncate_at_width(text_room);
     let text = (text_room >= 32.).then(|| ui.painter().layout_job(job));
-    let size = egui::vec2(pad + text.as_ref().map_or(0., |t| t.size().x + gap) + track.x + pad, side);
+    let size = egui::vec2(pad + text.as_ref().map_or(0., |t| t.size().x + gap) + arrow + gap + track.x + pad, side);
     let rect = egui::Rect::from_min_size(corner - size, size);
     mark(ui, rect);
+    // Text first, then the arrow and the switch; they all trade sides in a right-to-left language.
+    let mirrored = |r: egui::Rect| egui::Rect::from_center_size(crate::dir::flip_pos(rect, r.center()), r.size());
+    // The newer videos are the «previous» ones, on the left.
+    let (icon, way) = if newer { (crate::icons::Icon::ArrowLeft, i18n::t("Autoplay towards newer videos")) } else { (crate::icons::Icon::ArrowRight, i18n::t("Autoplay towards older videos")) };
+    let at = mirrored(egui::Rect::from_center_size(egui::pos2(rect.right() - pad - track.x - gap - arrow / 2., rect.center().y), egui::Vec2::splat(arrow)));
+    // Under the pill, so that it takes no click: it is only there to be read.
+    ui.interact(at, ui.id().with("video-autoplay-way"), egui::Sense::hover()).widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, way));
     let resp = ui.interact(rect, ui.id().with("video-autoplay"), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
     resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Switch, true, on, label));
     let hot = resp.hovered() || resp.has_focus();
     let painter = ui.painter();
     painter.rect_filled(rect, side / 2., egui::Color32::from_black_alpha(if hot { OVERLAY_HOT_ALPHA } else { OVERLAY_ALPHA }));
     if resp.has_focus() { painter.rect_stroke(rect, side / 2., egui::Stroke::new(1.5, egui::Color32::WHITE), egui::StrokeKind::Inside); }
-    // Text first, switch after it; the two trade sides in a right-to-left language.
-    let mirrored = |r: egui::Rect| egui::Rect::from_center_size(crate::dir::flip_pos(rect, r.center()), r.size());
+    crate::icons::paint(painter, at.center(), icon, false, arrow, egui::Color32::WHITE);
     if let Some(text) = text {
         let at = egui::Rect::from_min_size(egui::pos2(rect.left() + pad, rect.center().y - text.size().y / 2.), text.size());
         painter.galley(mirrored(at).min, text, egui::Color32::WHITE);

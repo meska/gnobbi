@@ -1015,6 +1015,8 @@ room_access	Public	Pùblica
 tab	Direct	Direta
 tab	Join	Vien drento
 	Autoplay	Riproduzion automàtica
+	Autoplay towards newer videos	Riproduzion automàtica verso i video pì novi
+	Autoplay towards older videos	Riproduzion automàtica verso i video pì veci
 
 # calls
 	Calling…	So drio ciamar…

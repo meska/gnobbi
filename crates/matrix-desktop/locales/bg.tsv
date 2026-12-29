@@ -880,6 +880,8 @@ emoji	Headphones	Слушалки
 emoji	Folder	Папка
 emoji	Pin	Кабърче
 	Autoplay	Автоматично пускане
+	Autoplay towards newer videos	Автоматично пускане към по-новите видеа
+	Autoplay towards older videos	Автоматично пускане към по-старите видеа
 	Transcribe	Транскрибиране
 	Hide transcription	Скриване на транскрипцията
 	Download speech model ({n} MB)	Изтегляне на гласов модел ({n} MB)

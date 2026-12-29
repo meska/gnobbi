@@ -880,6 +880,8 @@ emoji	Headphones	Навушники
 emoji	Folder	Тека
 emoji	Pin	Кнопка
 	Autoplay	Автовідтворення
+	Autoplay towards newer videos	Автовідтворення до новіших відео
+	Autoplay towards older videos	Автовідтворення до старіших відео
 	Transcribe	Розшифрувати
 	Hide transcription	Сховати розшифровку
 	Download speech model ({n} MB)	Завантажити мовну модель ({n} МБ)

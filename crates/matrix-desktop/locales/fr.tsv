@@ -840,6 +840,8 @@ emoji	Headphones	Casque audio
 emoji	Folder	Dossier
 emoji	Pin	Punaise
 	Autoplay	Lecture auto
+	Autoplay towards newer videos	Lecture auto vers les vidéos plus récentes
+	Autoplay towards older videos	Lecture auto vers les vidéos plus anciennes
 	Transcribe	Transcrire
 	Hide transcription	Masquer la transcription
 	Translate	Traduire

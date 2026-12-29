@@ -21,6 +21,7 @@ macro_rules! icons {
 icons! {
     ChatCircleDots = 0xe16c "chat-circle-dots",
     ArrowRight = 0xe06c "arrow-right",
+    ArrowLeft = 0xe058 "arrow-left",
     VoiceToText = 0xe48a "text-t",
     Chats = 0xe17c "chats",
     SlidersHorizontal = 0xe434 "sliders-horizontal",
@@ -169,7 +170,7 @@ pub fn paint(p: &egui::Painter, c: Pos2, icon: Icon, fill: bool, size: f32, colo
         return;
     }
     let font = FontId::new(size, family(fill));
-    if !(crate::dir::rtl() && matches!(icon, Icon::CaretLeft | Icon::CaretRight | Icon::PaperPlaneRight | Icon::ShareFat | Icon::ArrowUUpLeft | Icon::SignOut | Icon::ArrowRight)) {
+    if !(crate::dir::rtl() && matches!(icon, Icon::CaretLeft | Icon::CaretRight | Icon::PaperPlaneRight | Icon::ShareFat | Icon::ArrowUUpLeft | Icon::SignOut | Icon::ArrowRight | Icon::ArrowLeft)) {
         p.text(c, egui::Align2::CENTER_CENTER, icon.ch(), font, color);
         return;
     }

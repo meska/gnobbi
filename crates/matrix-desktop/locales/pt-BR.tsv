@@ -795,6 +795,8 @@ emoji	Headphones	Fones de ouvido
 emoji	Folder	Pasta
 emoji	Pin	Alfinete
 	Autoplay	Reprodução automática
+	Autoplay towards newer videos	Reprodução automática rumo aos vídeos mais novos
+	Autoplay towards older videos	Reprodução automática rumo aos vídeos mais antigos
 	Transcribe	Transcrever
 	Hide transcription	Ocultar transcrição
 	Download speech model ({n} MB)	Baixar modelo de voz ({n} MB)

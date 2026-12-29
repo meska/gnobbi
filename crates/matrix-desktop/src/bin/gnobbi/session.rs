@@ -4743,11 +4743,11 @@ impl Session {
     /// The video autoplay goes to from `items[at]`: the way of the user's last step; before any, towards the older ones,
     /// or towards the newer ones in a list opened on a date.
     fn autoplay_following<'a>(&self, items: &'a [crate::viewer::Item], at: usize) -> Option<&'a crate::viewer::Item> {
-        if self.stepped_newer.unwrap_or_else(|| self.shared.as_ref().is_some_and(|s| s.jump.is_some())) {
-            items[..at].iter().rev().find(|i| i.video)
-        } else {
-            items[at + 1..].iter().find(|i| i.video)
-        }
+        crate::viewer::following(items, at, self.autoplay_newer())
+    }
+
+    fn autoplay_newer(&self) -> bool {
+        self.stepped_newer.unwrap_or_else(|| self.shared.as_ref().is_some_and(|s| s.jump.is_some()))
     }
 
     /// The video right after the one that plays, read ahead while autoplay is on. After the last loaded one the next pages are
@@ -5062,8 +5062,10 @@ impl Session {
         let progress = self.media.transfer().filter(matches_viewer);
         let transfer = self.media.video_transfer().filter(matches_viewer).or(progress).map(|(_, got, total)| (*got, *total));
         let autoplay = self.autoplay_offered().then_some(self.autoplay);
+        let newer = self.autoplay_newer();
         let Some(viewer) = &mut self.viewer else { return };
         viewer.set_autoplay(autoplay);
+        viewer.autoplay_newer = newer;
         viewer.set_fill(self.viewer_fill);
         viewer.set_debug((self.developer && viewer.is_event()).then(|| self.media.format(&viewer.id).cloned()));
         viewer.set_video(self.video.fullscreen().filter(|(key, _)| *key == viewer.id.as_str()).map(|(_, view)| (self.video.fullscreen_texture().cloned(), view)));
@@ -5093,7 +5095,11 @@ impl Session {
         }
         let Some(viewer) = &mut self.viewer else { return };
         match action {
-            crate::viewer::Action::Go(item) => self.viewer_go(&item),
+            crate::viewer::Action::Go(item) => {
+                self.viewer_go(&item);
+                // The arrow of the way autoplay goes turns with it.
+                ctx.request_repaint();
+            }
             crate::viewer::Action::Close => { self.close_viewer(); }
             crate::viewer::Action::Retry => {
                 viewer.again();
@@ -6982,6 +6988,152 @@ mod leave_tests {
         a.deliver(true);
         a.end();
         assert_eq!(a.at(), "$a");
+    }
+
+    /// The real viewer on screen, driven by input events; what a screen reader finds after each pass.
+    #[derive(Default)]
+    struct Screen { time: f64, nodes: Vec<(String, egui::Rect)> }
+
+    impl Screen {
+        fn frame(&mut self, a: &mut Autoplay, events: Vec<egui::Event>) {
+            self.time += 0.05;
+            a.ctx.enable_accesskit();
+            let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280., 800.))), time: Some(self.time), events, ..Default::default() };
+            let mut out = a.ctx.run_ui(raw, |ui| a.s.show_viewer(ui.ctx()));
+            out.textures_delta.clear();
+            if let Some(update) = out.platform_output.accesskit_update {
+                self.nodes = update.nodes.into_iter().filter_map(|(_, n)| {
+                    let b = n.bounds()?;
+                    Some((n.label().or(n.value())?.to_owned(), egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32))))
+                }).collect();
+            }
+        }
+
+        fn settle(&mut self, a: &mut Autoplay) { for _ in 0..3 { self.frame(a, vec![]); } }
+
+        fn find(&self, label: &str) -> Option<egui::Rect> { self.nodes.iter().find(|(l, _)| l == label).map(|(_, r)| *r) }
+
+        /// The way the arrow says: `true` = towards the newer videos.
+        fn newer(&self) -> bool {
+            let (newer, older) = (self.find(i18n::t("Autoplay towards newer videos")), self.find(i18n::t("Autoplay towards older videos")));
+            assert!(newer.is_some() != older.is_some(), "one arrow, one way: {:?}", self.nodes.iter().map(|n| &n.0).collect::<Vec<_>>());
+            newer.is_some()
+        }
+
+        fn drag(&mut self, a: &mut Autoplay, from: egui::Pos2, to: egui::Pos2) {
+            let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            self.frame(a, vec![egui::Event::PointerMoved(from)]);
+            self.frame(a, vec![button(from, true)]);
+            self.frame(a, vec![egui::Event::PointerMoved(to)]);
+            self.frame(a, vec![button(to, false)]);
+            self.settle(a);
+        }
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum Way { Arrows, Keys, Trackpad, Drag }
+
+    /// One step of the user on a desktop, then the video that follows has been read and plays.
+    fn step(a: &mut Autoplay, screen: &mut Screen, way: Way, newer: bool) {
+        let middle = egui::pos2(640., 300.);
+        match way {
+            Way::Arrows => {
+                let at = screen.find(i18n::t(if newer { "Previous" } else { "Next" })).expect("the arrow on screen").center();
+                screen.drag(a, at, at);
+            }
+            Way::Keys => {
+                let key = if newer { egui::Key::ArrowLeft } else { egui::Key::ArrowRight };
+                screen.frame(a, vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
+                screen.settle(a);
+            }
+            Way::Trackpad => {
+                screen.frame(a, vec![egui::Event::PointerMoved(middle)]);
+                // Two fingers: a run of small moves, then the momentum that follows them: one step in all.
+                for _ in 0..20 {
+                    let delta = egui::vec2(if newer { 12. } else { -12. }, 1.);
+                    screen.frame(a, vec![egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta, phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: Default::default() }]);
+                }
+                // The fingers are off: the next gesture is a new one.
+                for _ in 0..8 { screen.frame(a, vec![]); }
+            }
+            Way::Drag => screen.drag(a, middle, middle + egui::vec2(if newer { 200. } else { -200. }, 0.)),
+        }
+        a.deliver(true);
+        screen.settle(a);
+    }
+
+    #[test]
+    fn every_desktop_step_turns_autoplay_and_its_arrow() {
+        for window in [false, true] {
+            for way in [Way::Arrows, Way::Keys, Way::Trackpad, Way::Drag] {
+                let case = format!("{way:?}, separate window {window}");
+                let mut a = autoplay_on(&["$a", "$b", "$c", "$d", "$e"], 2, false);
+                if window {
+                    a.s.shared.as_mut().unwrap().in_window = true;
+                    a.s.open_shared_viewer(EventId::new("$c"), true, "a.mp4".into());
+                    assert!(a.s.viewer_in_window());
+                    a.deliver(true);
+                }
+                let mut screen = Screen::default();
+                screen.settle(&mut a);
+                assert!(!screen.newer(), "{case}: older until a step");
+                step(&mut a, &mut screen, way, true);
+                assert_eq!((a.at(), screen.newer()), ("$b", true), "{case}");
+                a.end();
+                assert_eq!(a.at(), "$a", "{case}: autoplay goes back up");
+                a.deliver(true);
+                screen.settle(&mut a);
+                step(&mut a, &mut screen, way, false);
+                assert_eq!((a.at(), screen.newer()), ("$b", false), "{case}");
+                a.end();
+                assert_eq!(a.at(), "$c", "{case}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_vertical_wheel_still_zooms_and_does_not_step() {
+        let mut a = autoplay_on(&["$a", "$b", "$c"], 1, false);
+        let mut screen = Screen::default();
+        screen.settle(&mut a);
+        screen.frame(&mut a, vec![egui::Event::PointerMoved(egui::pos2(640., 300.))]);
+        for _ in 0..10 {
+            screen.frame(&mut a, vec![egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(2., 40.), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: Default::default() }]);
+        }
+        assert_eq!(a.at(), "$b");
+    }
+
+    #[test]
+    fn the_arrow_sits_between_the_label_and_the_switch_in_both_directions() {
+        for (language, rtl) in [("en", false), ("he", true)] {
+            i18n::apply(i18n::Preference::Fixed(language), None);
+            let mut a = autoplay_on(&["$a", "$b"], 0, false);
+            let mut screen = Screen::default();
+            screen.settle(&mut a);
+            let pill = screen.find(i18n::t("Autoplay")).expect("the switch");
+            let arrow = screen.find(i18n::t("Autoplay towards older videos")).expect("the arrow");
+            assert!(pill.contains_rect(arrow), "{language}: {arrow:?} in {pill:?}");
+            // 56 pt of the far side are the switch and its margin; the arrow comes right before it.
+            let gap = if rtl { arrow.left() - pill.left() } else { pill.right() - arrow.right() };
+            assert!((gap - (12. + crate::settings::TOGGLE.x + 8.)).abs() < 1., "{language}: {gap}");
+        }
+        i18n::apply(i18n::Preference::Fixed("en"), None);
+    }
+
+    #[test]
+    fn at_the_end_of_the_way_autoplay_goes_the_controls_come_back() {
+        // Towards the newer ones: at the oldest video there is one to go to, at the newest there is not.
+        for (at, goes_on) in [(2, true), (0, false)] {
+            let mut a = autoplay_on(&["$a", "$b", "$c"], at, true);
+            let mut screen = Screen::default();
+            screen.settle(&mut a);
+            a.s.viewer.as_mut().unwrap().put_controls_away();
+            a.ended.set(true);
+            // The frame that sees the video ended, before autoplay moves on.
+            a.s.video.frame(&a.ctx, &[]);
+            screen.frame(&mut a, vec![]);
+            assert_eq!(a.s.viewer.as_ref().unwrap().controls_away(), goes_on, "at {at}");
+        }
     }
 
     #[test]

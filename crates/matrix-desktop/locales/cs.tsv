@@ -794,6 +794,8 @@ emoji	Headphones	Sluchátka
 emoji	Folder	Složka
 emoji	Pin	Špendlík
 	Autoplay	Automatické přehrávání
+	Autoplay towards newer videos	Automatické přehrávání směrem k novějším videím
+	Autoplay towards older videos	Automatické přehrávání směrem ke starším videím
 	Transcribe	Přepsat
 	Hide transcription	Skrýt přepis
 	Download speech model ({n} MB)	Stáhnout hlasový model ({n} MB)

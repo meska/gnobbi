@@ -814,6 +814,8 @@ call	Missed	გამოტოვებული
 tab	Direct	პირადი
 tab	Join	შესვლა
 	Autoplay	ავტომატური დაკვრა
+	Autoplay towards newer videos	ავტომატური დაკვრა უფრო ახალი ვიდეოებისკენ
+	Autoplay towards older videos	ავტომატური დაკვრა უფრო ძველი ვიდეოებისკენ
 	Transcribe	ტრანსკრიფცია
 	Hide transcription	ტრანსკრიფციის დამალვა
 	Download speech model ({n} MB)	მეტყველების მოდელის ჩამოტვირთვა ({n} MB)

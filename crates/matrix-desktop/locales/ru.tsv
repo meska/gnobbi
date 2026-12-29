@@ -1170,6 +1170,8 @@ emoji	Headphones	Наушники
 emoji	Folder	Папка
 emoji	Pin	Булавка
 	Autoplay	Автовоспроизведение
+	Autoplay towards newer videos	Автовоспроизведение к более новым видео
+	Autoplay towards older videos	Автовоспроизведение к более старым видео
 
 # calls
 	Calling…	Вызов…

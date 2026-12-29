@@ -1015,6 +1015,8 @@ room_access	Public	Publicum
 tab	Direct	Directus
 tab	Join	Intra
 	Autoplay	Lusus automaticus
+	Autoplay towards newer videos	Lusus automaticus ad pelliculas recentiores
+	Autoplay towards older videos	Lusus automaticus ad pelliculas vetustiores
 
 # calls
 	Calling…	Vocatur…

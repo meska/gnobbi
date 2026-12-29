@@ -840,6 +840,8 @@ emoji	Headphones	Cascos
 emoji	Folder	Carpeta
 emoji	Pin	Alfiler
 	Autoplay	Reproducción automática
+	Autoplay towards newer videos	Reproducción automática hacia los vídeos más recientes
+	Autoplay towards older videos	Reproducción automática hacia los vídeos más antiguos
 	Transcribe	Transcribir
 	Hide transcription	Ocultar transcripción
 	Translate	Traducir

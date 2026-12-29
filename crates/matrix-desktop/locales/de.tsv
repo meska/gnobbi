@@ -1170,6 +1170,8 @@ emoji	Headphones	Kopfhörer
 emoji	Folder	Ordner
 emoji	Pin	Stecknadel
 	Autoplay	Autoplay
+	Autoplay towards newer videos	Autoplay zu neueren Videos
+	Autoplay towards older videos	Autoplay zu älteren Videos
 
 # calls
 	Calling…	Rufe an…
