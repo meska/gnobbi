@@ -49,6 +49,7 @@ impl GoDate {
 struct View {
     at_start: bool,
     at_end: bool,
+    thread: bool,
     /// The page asked and not answered: `true` = newer.
     paging: Option<bool>,
 }
@@ -61,7 +62,7 @@ impl Session {
 
     /// The end of a day's view is the live end of the room.
     pub(super) fn date_view_at_end(&self) -> bool {
-        self.date.view.is_some_and(|v| v.at_end)
+        self.date.view.is_some_and(|v| v.at_end && !v.thread)
     }
 
     pub(super) fn date_view_fetch(&self) -> Option<crate::loading::Fetch> {
@@ -291,7 +292,7 @@ impl Session {
         }
         self.messages = Some(messages);
         // shortcut: the view is as the last page saw it (no live edits or reactions until it is left).
-        self.date.view = Some(View { at_start: view.at_start, at_end: view.at_end, paging: None });
+        self.date.view = Some(View { at_start: view.at_start, at_end: view.at_end, thread: view.thread, paging: None });
     }
 }
 
@@ -319,7 +320,7 @@ mod tests {
 
     /// The answer to the latest thing `s` asked.
     fn view(s: &Session, ids: &[&str], target: &str, at_end: bool) -> OperationResult {
-        let view = DateView { target: EventId::new(target), events: ids.iter().map(|id| row(id)).collect(), reactions: Vec::new(), at_start: false, at_end };
+        let view = DateView { target: EventId::new(target), events: ids.iter().map(|id| row(id)).collect(), reactions: Vec::new(), at_start: false, at_end, thread: false };
         OperationResult::DateView { scope: scope(), request: s.date.request, result: Ok(view) }
     }
 
@@ -398,6 +399,33 @@ mod tests {
         assert!(!s.date_view());
         s.drive_history();
         assert!(requests.try_recv().is_ok_and(|r| r.open), "the room is read again");
+    }
+
+    #[test]
+    fn the_end_of_a_thread_asks_nothing_more_and_is_not_the_present() {
+        let (mut s, ..) = open();
+        s.date.opening = Some(scope());
+        let mut answer = view(&s, &["$root", "$reply"], "$reply", true);
+        if let OperationResult::DateView { result: Ok(v), .. } = &mut answer {
+            v.thread = true;
+        }
+        s.handle_result(answer);
+        s.date_scrolled(false, true);
+        s.date_scrolled(false, true);
+        assert!(!s.op_queue.iter().any(|c| matches!(c, OperationCommand::DatePage { newer: true, .. })));
+        assert!(!s.date_view_at_end());
+    }
+
+    #[test]
+    fn a_jump_waits_for_the_history_still_loading() {
+        let (mut s, ..) = open();
+        s.history.select(None);
+        s.pending = s.history.select(Some(scope()));
+        assert!(s.history.status() == matrix_desktop::HistoryStatus::Loading);
+        s.jump_to("$old");
+        s.drive_history();
+        assert!(event_opens(&s).is_empty(), "the message may be in the page on its way");
+        assert!(s.search_jump.is_some() && s.date.opening.is_none());
     }
 
     #[test]
@@ -611,7 +639,7 @@ mod tests {
             s.drive_history();
             assert_eq!(event_opens(&s), [event]);
         }
-        let old = OperationResult::DateView { scope: scope(), request: s.date.request - 1, result: Ok(DateView { target: EventId::new("$old"), events: vec![row("$old")], reactions: Vec::new(), at_start: false, at_end: false }) };
+        let old = OperationResult::DateView { scope: scope(), request: s.date.request - 1, result: Ok(DateView { target: EventId::new("$old"), events: vec![row("$old")], reactions: Vec::new(), at_start: false, at_end: false, thread: false }) };
         s.handle_result(old);
         assert!(!s.date_view() && s.date.opening.is_some());
     }

@@ -4,6 +4,7 @@
 
 - iPhone e Mac: i video MKV con H.264 e audio Opus o AAC si vedono e si sentono; se le immagini non sono supportate si sente l'audio («Video non supportato»). «Audio non supportato» ora si vede anche a schermo grande. Un file costruito apposta non fa più chiudere né blocca l'app.
 - Video a schermo grande: un tasto accanto al muto passa da «adatta» (video intero) a «riempi» (copre lo schermo, tagliando i bordi); la scelta resta per tutti i video, anche dopo il riavvio.
+- Messaggio aperto da lontano: se la sua chiave manca, l'attesa è solo all'apertura e non a ogni scorrimento; in fondo a un thread non si continua più a chiedere messaggi.
 - Fissati, risposte citate, risultati di ricerca, link e galleria: un messaggio molto vecchio si apre subito con quello che ha attorno, senza scaricare tutta la cronologia in mezzo (anche se è la risposta di un thread).
 - Videochiamate 1:1: si può condividere lo schermo o una finestra da Linux (Wayland), Mac (macOS 14 o più recente) e Windows, scelti dal selettore di sistema; «Interrompi» resta sempre nella barra della chiamata. Lo schermo condiviso dagli altri si vede su tutti i dispositivi.
 - Windows a 64 bit: trascrizione e traduzione molto meno lente (le librerie erano compilate senza ottimizzazione).

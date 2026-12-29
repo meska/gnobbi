@@ -318,7 +318,8 @@ fn disposable_date_jump_to_a_reply_in_a_thread() {
         let bodies = date_bodies(&view);
         assert_eq!(view.target.as_str(), replies[2].0);
         assert!(view.events.iter().any(|e| e.event_id.as_str() == replies[2].0), "the reply is a row: {bodies:?}");
-        assert!(!view.at_end, "the end of a thread is not the live end of the room");
+        // All five replies fit: nothing newer is left to ask for.
+        assert!(view.at_end, "the end of the thread is reached: {bodies:?}");
     });
 }
 
@@ -346,5 +347,43 @@ fn disposable_date_jump_to_an_encrypted_message_with_the_key_from_the_backup() {
         f.scope.account_id = AccountId::new(700);
         let view = f.open_event(target.as_str()).await.expect("open");
         assert!(date_bodies(&view).contains(&"old secret".to_owned()), "{:?}", date_bodies(&view));
+    });
+}
+
+/// The key is nowhere (not even in the backup): the open waits for it once, a further page does not wait again.
+#[test]
+#[ignore = "requires disposable homeserver; needs the external test harness (not in this repo)"]
+fn disposable_date_jump_waits_for_a_missing_key_only_on_opening() {
+    runtime().block_on(async {
+        let mut f = DateFixture::new(710, serde_json::json!([{"type":"m.room.encryption","state_key":"","content":{"algorithm":"m.megolm.v1.aes-sha2"}}])).await;
+        f.client.encryption().wait_for_e2ee_initialization_tasks().await;
+        f.client.sync_once(matrix_sdk::config::SyncSettings::default()).await.unwrap();
+        let key = f.client.encryption().recovery().enable().wait_for_backups_to_upload().await.unwrap();
+        let room = f.client.get_room(&matrix_sdk::ruma::RoomId::parse(&f.room).unwrap()).unwrap();
+        use matrix_sdk::ruma::events::room::message::RoomMessageEventContent as Msg;
+        let target = room.send(Msg::text_plain("lost secret")).await.unwrap().response.event_id;
+        f.client.encryption().backups().wait_for_steady_state().await.unwrap();
+        let version = room_request(&f.config, "alice", reqwest::Method::GET, "room_keys/version", serde_json::json!({})).await["version"].as_str().unwrap().to_owned();
+        room_request(&f.config, "alice", reqwest::Method::DELETE, &format!("room_keys/keys/{}?version={version}", f.room), serde_json::json!({})).await;
+        f.client = login(&f.config, "alice", 711).await.client.unwrap();
+        f.client.encryption().wait_for_e2ee_initialization_tasks().await;
+        f.client.sync_once(matrix_sdk::config::SyncSettings::default()).await.unwrap();
+        f.client.encryption().recovery().recover(&key).await.unwrap();
+        assert!(f.client.encryption().backups().are_enabled().await);
+        f.scope.account_id = AccountId::new(710);
+        let asked = std::time::Instant::now();
+        let view = f.open_event(target.as_str()).await.expect("open");
+        let opened = asked.elapsed();
+        assert!(view.events.iter().any(|e| e.utd && e.event_id == view.target), "the key must be missing: {:?}", date_bodies(&view));
+        let asked = std::time::Instant::now();
+        f.page(false).await;
+        let older = asked.elapsed();
+        let asked = std::time::Instant::now();
+        f.page(true).await;
+        let newer = asked.elapsed();
+        println!("LOST_KEY open={opened:?} older={older:?} newer={newer:?}");
+        let wait = std::time::Duration::from_secs(5);
+        assert!(opened >= wait, "the open gives the backup its time: {opened:?}");
+        assert!(older < wait && newer < wait, "a page does not wait again: {older:?} {newer:?}");
     });
 }

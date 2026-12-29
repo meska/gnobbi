@@ -46,9 +46,11 @@ pub struct DateView {
     pub target: EventId,
     pub events: Vec<HistoryEvent>,
     pub reactions: Vec<ReactionCount>,
-    /// Nothing older / newer to page. At `at_end` the live chat continues from here.
+    /// Nothing older / newer to page. At `at_end` the live chat continues from here, unless this is a `thread`.
     pub at_start: bool,
     pub at_end: bool,
+    /// The rows are a thread's: its end is not the live end of the room.
+    pub thread: bool,
 }
 
 /// One picture already on the device for a day of the asked bounds.
@@ -203,15 +205,15 @@ async fn open(room: &Room, scope: RoomScope, target: EventId, thread: bool) -> R
     // A first page forwards: the day is read downwards, and it tells whether the live end is already here.
     let at_end = first.paginate_forwards(PAGE).await.map_err(|_| DateError::Unavailable)?;
     let timeline = focused(room, &target).await?;
-    Ok(Open { scope, timeline, target, thread, at_start: false, at_end: at_end && !thread })
+    Ok(Open { scope, timeline, target, thread, at_start: false, at_end })
 }
 
-/// The rows, giving an unreadable target the time of its key to come from the backup (the SDK asks for it by itself,
-/// then redecrypts what the focused cache holds).
-async fn readable(room: &Room, open: &Open) -> crate::room_sync::Loaded {
+/// The rows. With `wait_key` (the opening only) an unreadable target gets the time of its key to come from the backup
+/// (the SDK asks for it by itself, then redecrypts what the focused cache holds).
+async fn readable(room: &Room, open: &Open, wait_key: bool) -> crate::room_sync::Loaded {
     let mut now = crate::room_sync::loaded(room, &open.timeline).await;
     let unread = |now: &crate::room_sync::Loaded| now.rows.iter().any(|e| e.utd && e.event_id == open.target);
-    if unread(&now) && room.client().encryption().backups().are_enabled().await {
+    if wait_key && unread(&now) && room.client().encryption().backups().are_enabled().await {
         for _ in 0..20 {
             tokio::time::sleep(Duration::from_millis(250)).await;
             let Ok(timeline) = focused(room, &open.target).await else { break };
@@ -224,8 +226,8 @@ async fn readable(room: &Room, open: &Open) -> crate::room_sync::Loaded {
     now
 }
 
-async fn view(timelines: &Timelines, room: &Room, open: &Open) -> DateView {
-    let mut now = readable(room, open).await;
+async fn view(timelines: &Timelines, room: &Room, open: &Open, wait_key: bool) -> DateView {
+    let mut now = readable(room, open, wait_key).await;
     crate::threads::annotate_unread(timelines, room, &mut now.rows, true).await;
     DateView {
         target: open.target.clone(),
@@ -233,6 +235,7 @@ async fn view(timelines: &Timelines, room: &Room, open: &Open) -> DateView {
         reactions: now.reactions,
         at_start: open.at_start || now.at_start,
         at_end: open.at_end,
+        thread: open.thread,
     }
 }
 
@@ -326,7 +329,7 @@ async fn show(client: Client, timelines: Timelines, slot: Slot, account: Account
             };
             match tokio::time::timeout(DEADLINE, opening).await {
                 Ok(Ok(opened)) => {
-                    let view = view(&timelines, &room, &opened).await;
+                    let view = view(&timelines, &room, &opened, true).await;
                     // A reaction, an edit: nothing to scroll to.
                     if view.events.iter().any(|e| e.event_id == view.target) {
                         *held = Some(opened);
@@ -378,9 +381,9 @@ pub(crate) async fn run(client: Client, timelines: Timelines, slot: Slot, accoun
                     .await;
                     match paged {
                         Ok(Ok(reached)) => {
-                            open.at_end |= newer && reached && !open.thread;
+                            open.at_end |= newer && reached;
                             open.at_start |= !newer && reached;
-                            Ok(view(&timelines, &room, open).await)
+                            Ok(view(&timelines, &room, open, false).await)
                         }
                         _ => Err(DateError::Unavailable),
                     }
