@@ -81,14 +81,19 @@ pub fn integrated_titlebar(b: egui::ViewportBuilder) -> egui::ViewportBuilder {
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn titlebar_strip(ui: &mut egui::Ui, fill: egui::Color32) {
     egui::Panel::top("titlebar").exact_size(TITLEBAR).resizable(false).show_separator_line(false).frame(egui::Frame::NONE.fill(fill)).show(ui, |ui| {
-        let bar = ui.interact(ui.max_rect(), ui.id().with("drag"), egui::Sense::click_and_drag());
-        if bar.double_clicked() {
-            let max = ui.input(|i| i.viewport().maximized.unwrap_or(false));
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!max));
-        } else if bar.drag_started_by(egui::PointerButton::Primary) {
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
-        }
+        titlebar_drag(ui, ui.max_rect());
     });
+}
+
+/// `rect` moves the window when dragged and zooms it on a double click, as a titlebar does.
+fn titlebar_drag(ui: &mut egui::Ui, rect: egui::Rect) {
+    let bar = ui.interact(rect, ui.id().with("drag"), egui::Sense::click_and_drag());
+    if bar.double_clicked() {
+        let max = ui.input(|i| i.viewport().maximized.unwrap_or(false));
+        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!max));
+    } else if bar.drag_started_by(egui::PointerButton::Primary) {
+        ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+    }
 }
 
 /// The error line of a failed item, centred, with its button (`action`: the label); true when pressed.
@@ -260,6 +265,8 @@ pub struct Viewer {
     fullscreen: bool,
     #[cfg(test)]
     apple_controls: bool,
+    #[cfg(test)]
+    mac_titlebar: bool,
     #[cfg(target_os = "macos")]
     fullscreen_restore: Option<FullscreenRestore>,
     /// The file being fetched goes to the share sheet (the Share icon) instead of being played.
@@ -287,7 +294,7 @@ pub struct Viewer {
 
 impl Viewer {
     pub fn new(id: EventId, video: bool, name: String) -> Self {
-        Self { id, video, window: None, avatar: false, name, original: None, anim: None, failed: false, tries: 0, retry_at: None, opening: false, player: None, playing: None, debug: None, controls: Vec::new(), autoplay: None, fill: false, fullscreen: false, #[cfg(test)] apple_controls: cfg!(any(target_os = "ios", target_os = "macos")), #[cfg(target_os = "macos")] fullscreen_restore: None, share: false, zoom: 1., pan: egui::Vec2::ZERO, drag: egui::Vec2::ZERO, pinched: false, bare: false, fade: None, active_at: None, held: false, stopped: false }
+        Self { id, video, window: None, avatar: false, name, original: None, anim: None, failed: false, tries: 0, retry_at: None, opening: false, player: None, playing: None, debug: None, controls: Vec::new(), autoplay: None, fill: false, fullscreen: false, #[cfg(test)] apple_controls: cfg!(any(target_os = "ios", target_os = "macos")), #[cfg(test)] mac_titlebar: cfg!(target_os = "macos"), #[cfg(target_os = "macos")] fullscreen_restore: None, share: false, zoom: 1., pan: egui::Vec2::ZERO, drag: egui::Vec2::ZERO, pinched: false, bare: false, fade: None, active_at: None, held: false, stopped: false }
     }
 
     /// A profile picture, shown at once from the texture the card already has.
@@ -409,6 +416,14 @@ impl Viewer {
         { cfg!(any(target_os = "ios", target_os = "macos")) }
     }
 
+    /// The app's content runs under the transparent macOS titlebar (not in fullscreen).
+    fn titlebar(&self) -> bool {
+        #[cfg(test)]
+        { self.mac_titlebar && !self.fullscreen }
+        #[cfg(not(test))]
+        { cfg!(target_os = "macos") && !self.fullscreen }
+    }
+
     /// The paused video shows Play; without an in-app player the same disc offers the system fallback.
     /// True when the picture was tapped on the disc: that tap is taken.
     fn play_disc(&mut self, ui: &mut egui::Ui, area: egui::Rect, resp: &egui::Response, action: &mut Action) -> bool {
@@ -501,7 +516,7 @@ impl Viewer {
         if key(egui::Key::ArrowRight) && let Some(n) = next { action = Action::Go(n.clone()); }
         // The left-edge back swipe of the chat below does not start under an open viewer: there it steps back.
         crate::mobile::cancel_back_drag(ctx);
-        let titlebar = cfg!(target_os = "macos") && !self.fullscreen;
+        let titlebar = self.titlebar();
         let screen = frame(ctx.content_rect(), titlebar);
         let phone = crate::mobile::touch();
         // Desktop (mouse): close and download float over the picture; a touch screen keeps them in the top row.
@@ -509,8 +524,10 @@ impl Viewer {
         // A phone, either way up: the media takes all the room and the controls float over it, inside the safe area.
         let window = ctx.viewport_rect();
         let full = phone && window.width().min(window.height()) <= 600.;
-        // The whole window (on a tablet the safe area), above everything, the panel colour runs under the bands to the screen edges.
-        let canvas = if full { window } else { screen };
+        // A filled video takes all the room too, on any screen: the top row floats over it, inside `screen`.
+        let float = full || (self.video && self.fill);
+        // The whole window (else, on a tablet, the safe area), above everything, the panel colour runs under the bands to the screen edges.
+        let canvas = if float { window } else { screen };
         let fill = ctx.global_style().visuals.panel_fill;
         let saves = !self.avatar;
         let sharing = shares();
@@ -530,7 +547,7 @@ impl Viewer {
         egui::Area::new(egui::Id::new("viewer-full")).fade_in(!crate::mobile::reduce_motion()).order(egui::Order::Foreground).fixed_pos(canvas.min).constrain(false)
             .show(ctx, |ui| {
                 // An Area clips to the safe area: on a phone the media and the backdrop go beyond it.
-                if full { ui.set_clip_rect(canvas); }
+                if float { ui.set_clip_rect(canvas); }
                 let mut background = ui.painter().clone();
                 background.set_clip_rect(ctx.viewport_rect());
                 background.rect_filled(frame(ctx.viewport_rect(), titlebar), 0., fill);
@@ -542,11 +559,13 @@ impl Viewer {
                 let tag_box = tag.as_ref().map(|g| (screen, g.size() + 2. * TAG_PAD));
                 let mut tag_at = None;
                 // On a tablet and on the desktop the bar takes its own strip above the picture.
-                if !full { tag_at = self.top(ui, false, floating, (saves, sharing), transfer, tag_box, &mut action); }
-                let area = if full { canvas } else { ui.available_rect_before_wrap().intersect(screen) }; // the Area's own rect is not bounded by the window
+                if !float { tag_at = self.top(ui, false, floating, (saves, sharing), transfer, tag_box, &mut action); }
+                let area = if float { canvas } else { ui.available_rect_before_wrap().intersect(screen) }; // the Area's own rect is not bounded by the window
                 // Where the media is fitted: the whole window upright; sideways between the notch sides so that nothing of it is hidden.
                 let media = if !full { area } else if window.width() > window.height() { egui::Rect::from_x_y_ranges(screen.x_range(), window.y_range()) } else { window };
                 let resp = ui.interact(area, ui.id().with("viewer-area"), egui::Sense::click_and_drag());
+                // The viewer covers the titlebar strip: it takes the window drag over.
+                if float && titlebar { titlebar_drag(ui, egui::Rect::from_min_size(canvas.min, egui::vec2(canvas.width(), TITLEBAR))); }
                 let shown = !self.bare || self.failed;
                 let still = crate::mobile::reduce_motion();
                 let opening = self.fade.is_none() && !still;
@@ -597,16 +616,16 @@ impl Viewer {
                 // With the controls put away the download still shows, as a thin line (their own bar is in `top`, never both).
                 if self.bare && let Some(done) = transfer.and_then(|(got, total)| crate::media_cards::fraction(got, total)) {
                     let picture = tex.as_ref().and_then(|_| ui.data(|d| d.get_temp(painted_key()))).unwrap_or(media);
-                    download_line(ui, if full { screen } else { area }, picture, done);
+                    download_line(ui, if float { screen } else { area }, picture, done);
                 }
                 // Everything drawn from here on fades with the controls.
                 ui.multiply_opacity(alpha);
-                if full {
-                    // After the picture, so that it is painted over it.
-                    if shown_now {
-                        let mut over = ui.new_child(egui::UiBuilder::new().max_rect(screen));
-                        tag_at = self.top(&mut over, true, floating, (saves, sharing), transfer, tag_box, &mut action);
-                    }
+                // After the picture, so that it is painted over it.
+                if float && shown_now {
+                    // With a mouse the row is level with the close disc.
+                    let inset = if full { 0. } else { OVERLAY_INSET };
+                    let mut over = ui.new_child(egui::UiBuilder::new().max_rect(screen.with_min_y(screen.top() + inset)));
+                    tag_at = self.top(&mut over, true, floating, (saves, sharing), transfer, tag_box, &mut action);
                 }
                 if shown_now {
                 // Stepping buttons over the picture's sides (the swipe does the same on a phone).
@@ -616,13 +635,13 @@ impl Viewer {
                         let rect = egui::Rect::from_center_size(side, egui::Vec2::splat(reach));
                         mark(ui, rect);
                         let id = ui.id().with(("step", label));
-                        let step = if full { disc_button(ui, rect, id, icon, false, label) } else { crate::icons::button_at(ui, rect, id, icon, false, crate::metrics::get().icon, label, None, true, 1.) };
+                        let step = if float { disc_button(ui, rect, id, icon, false, label) } else { crate::icons::button_at(ui, rect, id, icon, false, crate::metrics::get().icon, label, None, true, 1.) };
                         if step.clicked() {
                             action = Action::Go(item.clone());
                         }
                     }
                 }
-                let bottom = if full { screen } else { area };
+                let bottom = if float { screen } else { area };
                 // In the list the row is lifted above the counter's and the download's line.
                 let lifted = !self.avatar && items.iter().any(|i| i.id == self.id);
                 let controls_area = if lifted {

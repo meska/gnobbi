@@ -563,8 +563,8 @@ fn fill_covers_the_whole_area_with_a_centred_crop_and_no_distortion() {
             assert!((rect.width() - clip.width()).abs() < 0.5 || (rect.height() - clip.height()).abs() < 0.5, "larger than needed: {case}");
             assert!((rect.center() - clip.center()).length() < 0.5, "crop not centred: {case}");
             assert!((rect.width() / rect.height() - video.0 as f32 / video.1 as f32).abs() < 0.001, "distorted: {case}");
-            // A phone covers the screen itself, safe areas included.
-            if touch { assert_eq!(clip, Rect::from_min_size(pos2(0., 0.), vec2(size.0, size.1)), "{case}"); }
+            // Edge to edge: no bar above the picture, no safe area around it.
+            assert_eq!(clip, Rect::from_min_size(pos2(0., 0.), vec2(size.0, size.1)), "{case}");
         }
     }
 }
@@ -577,6 +577,37 @@ fn fit_keeps_the_whole_video_and_a_photo_is_never_cropped() {
                 let (rect, clip) = painted(touch, size, shape, video, fill);
                 assert!(clip.expand(0.5).contains_rect(rect), "{size:?} {shape:?} video={video} fill={fill}: {rect:?} cut by {clip:?}");
             }
+        }
+    }
+}
+
+#[test]
+fn a_filled_video_runs_under_the_buttons_and_the_macos_titlebar_still_moves_the_window() {
+    let window = Rect::from_min_size(pos2(0., 0.), vec2(1280., 800.));
+    for mac in [false, true] {
+        let mut p = Phone::new((1280., 800.), 1, [64, 36]).playing();
+        crate::mobile::FORCE_TOUCH.set(false);
+        p.v.mac_titlebar = mac;
+        p.v.set_fill(true);
+        p.frame(vec![]);
+        let nodes = p.frame(vec![]).0;
+        assert!((p.picture().height() - window.height()).abs() < 0.5, "mac={mac}: {:?}", p.picture());
+        let message = named(&nodes, i18n::t("Message")).expect("top row").2;
+        let top = if mac { TITLEBAR } else { 0. };
+        assert!(message.top() >= top + OVERLAY_INSET && message.bottom() < 100., "mac={mac}: {message:?}");
+        // A drag on the titlebar moves the window, with the controls shown or put away.
+        for bare in [false, true] {
+            p.v.bare = bare;
+            let at = pos2(640., TITLEBAR / 2.);
+            let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            let mut sent = false;
+            for events in [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![egui::Event::PointerMoved(at + vec2(40., 0.))], vec![egui::Event::PointerButton { pos: at + vec2(40., 0.), button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() }]] {
+                let raw = egui::RawInput { screen_rect: Some(window), events, ..Default::default() };
+                let mut out = p.ctx.run_ui(raw, |ui| { p.v.show(ui.ctx(), None, &items(), None); });
+                out.textures_delta.clear();
+                sent |= out.viewport_output.values().any(|v| v.commands.contains(&egui::ViewportCommand::StartDrag));
+            }
+            assert_eq!(sent, mac, "mac={mac} bare={bare}");
         }
     }
 }

@@ -2,6 +2,7 @@
 
 ## Non ancora rilasciato
 - Chiamata in arrivo: «Rifiuta» e «Rispondi» compaiono anche aprendo l'app dalla notifica prima che il server abbia risposto, e sopra le finestre aperte (come la richiesta della chiave di recupero); prima poteva restare solo la notifica.
+- Video in «riempi schermo»: copre tutta la finestra anche su computer, senza la fascia in alto; i tasti stanno sopra il video e spariscono con gli altri controlli.
 - iPhone: con l'app chiusa la notifica di una chiamata dice «Chiamata da…», suona con uno squillo lungo e, se arriva tardi, dice «Chiamata persa».
 - Chiamate: il tasto «Chiama» compare anche dopo un aggiornamento del server, senza rifare l'accesso; l'app rilegge le capacità del server invece di fidarsi di quelle salvate.
 - Schermo stretto (telefono): toccare un membro nelle info di una chat apre la sua scheda; prima l'app si chiudeva.
