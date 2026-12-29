@@ -334,7 +334,8 @@ fn vorbis(private: &[u8], packets: &[Sample], budget: usize, stop: &std::sync::a
     let (_comment, setup) = rest.split_at_checked(lengths[1]).ok_or(BAD)?;
     let ident = lewton::header::read_header_ident(ident).map_err(|_| BAD)?;
     let (rate, channels) = (u16::try_from(ident.audio_sample_rate), ident.audio_channels);
-    let (Ok(rate @ 1..), 1..=2) = (rate, channels) else { return Err("sound layout not supported") };
+    // The PCM is cut every half second of the declared rate: too low a one would make millions of pieces.
+    let (Ok(rate @ 8000..), 1..=2) = (rate, channels) else { return Err("sound layout not supported") };
     let setup = lewton::header::read_header_setup(setup, channels, (ident.blocksize_0, ident.blocksize_1)).map_err(|_| BAD)?;
     let frame = 2 * usize::from(channels);
     let mut window = lewton::audio::PreviousWindowRight::new();
@@ -835,6 +836,17 @@ mod tests {
     fn a_sound_that_cannot_be_decoded_leaves_the_pictures_mute() {
         for bytes in [damaged(VP9_VORBIS, b"\x01vorbis"), damaged(VP9_VORBIS, b"\x05vorbis"), damaged(VP9_VORBIS, b"A_VORBIS"), damaged(VP9_OPUS, b"OpusHead")] {
             assert_eq!(moov(&to_mp4(&bytes, |_| true).expect("the video is never refused")).trak.len(), 1);
+        }
+    }
+
+    /// The sound is cut into pieces of half its declared rate: a tiny rate would make one of every frame.
+    #[test]
+    fn a_vorbis_rate_too_low_leaves_the_pictures_mute() {
+        let at = VP9_VORBIS.windows(7).position(|w| w == b"\x01vorbis").unwrap() + 12;
+        for (rate, traks) in [(1u32, 1), (7_999, 1), (8_000, 2)] {
+            let mut bytes = VP9_VORBIS.to_vec();
+            bytes[at..at + 4].copy_from_slice(&rate.to_le_bytes());
+            assert_eq!(moov(&to_mp4(&bytes, |_| true).unwrap()).trak.len(), traks, "{rate} Hz");
         }
     }
 
