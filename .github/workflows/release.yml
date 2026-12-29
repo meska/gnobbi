@@ -158,7 +158,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends pkg-config libssl-dev libdbus-1-dev libsecret-1-dev \
             libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libx11-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev \
-            libxcb-xfixes0-dev libgtk-3-dev libasound2-dev squashfs-tools
+            libxcb-xfixes0-dev libgtk-3-dev libasound2-dev squashfs-tools \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
       - name: libwebrtc (voice calls)
         if: matrix.calls
         uses: actions/cache/restore@v5
@@ -181,20 +182,31 @@ jobs:
           echo "LK_CUSTOM_WEBRTC=$GITHUB_WORKSPACE/libwebrtc/linux-x64-release" >> "$GITHUB_ENV"
       - name: Build
         run: |
+          # The video helper first: gnobbi only runs one whose length and SHA-256 were built into it, so nothing may rewrite it afterwards.
+          cargo build --locked --profile dist -p gnobbi-video-gst
+          helper=target/dist/gnobbi-video-gst
+          GNOBBI_VIDEO_HELPER_LEN="$(stat -c %s "$helper")"
+          GNOBBI_VIDEO_HELPER_SHA256="$(sha256sum "$helper" | cut -d ' ' -f1)"
+          export GNOBBI_VIDEO_HELPER_LEN GNOBBI_VIDEO_HELPER_SHA256
           cargo build --locked --profile dist -p matrix-desktop --features linux-vault,stt-whisper,mt-local${{ matrix.calls }}
-          file target/dist/gnobbi | grep -F "${{ matrix.machine }}" # a wrong-architecture binary must not be published under this name
+          for bin in target/dist/gnobbi "$helper"; do
+            file "$bin" | grep -F "${{ matrix.machine }}" # a wrong-architecture binary must not be published under this name
+          done
       - name: Package
         run: |
           v="${{ needs.version.outputs.version }}"
           packaging/linux/build-appimage.sh out
           mkdir -p dist
           mv "out/Gnobbi-${{ matrix.arch }}.AppImage" "dist/Gnobbi-$v-${{ matrix.arch }}.AppImage"
-          files=(gnobbi)
+          cp THIRD_PARTY_NOTICES.md LICENSE-MIT LICENSE-APACHE target/dist/
+          files=(gnobbi gnobbi-video-gst THIRD_PARTY_NOTICES.md LICENSE-MIT LICENSE-APACHE)
           if [ -n "${LK_CUSTOM_WEBRTC:-}" ]; then
             cp "$LK_CUSTOM_WEBRTC/LICENSE.md" target/dist/LICENSE-libwebrtc.md
             files+=(LICENSE-libwebrtc.md)
           fi
           tar -C target/dist -czf "dist/gnobbi-$v-linux-${{ matrix.arch }}.tar.gz" "${files[@]}"
+      - name: Check packages (video helper pin, contents)
+        run: packaging/linux/check-package.sh dist/*.AppImage dist/*.tar.gz
       - uses: actions/upload-artifact@v7
         with:
           name: linux-${{ matrix.arch }}
