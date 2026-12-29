@@ -44,6 +44,7 @@ impl VideoPlayer {
     pub fn seek(&self, seconds: f64) { self.mf.seek(seconds) }
     /// The pictures carry no sound yet.
     pub fn mute(&self, _muted: bool) {}
+    pub fn silent(&self) -> bool { false }
     pub fn frame(&self) -> Option<Frame> { self.mf.frame() }
 }
 
@@ -69,6 +70,8 @@ impl VideoPlayer {
     pub fn position(&self) -> f64 { self.av.position() }
     pub fn seek(&self, seconds: f64) { self.av.seek(seconds) }
     pub fn mute(&self, muted: bool) { self.av.mute(muted) }
+    /// The file has a sound that could not be taken: the pictures play without it. Known once `duration` is.
+    pub fn silent(&self) -> bool { self.av.silent() }
     pub fn muted(&self) -> bool { self.av.muted() }
     /// The AVPlayer itself, for AVKit's controller to show (the same player: the video stays in memory).
     pub fn av_player(&self) -> objc2::rc::Retained<objc2::runtime::AnyObject> { self.av.player_object() }
@@ -89,6 +92,7 @@ impl VideoPlayer {
     pub fn position(&self) -> f64 { 0. }
     pub fn seek(&self, _seconds: f64) {}
     pub fn mute(&self, _muted: bool) {}
+    pub fn silent(&self) -> bool { false }
     pub fn frame(&self) -> Option<Frame> { None }
 }
 
@@ -122,7 +126,7 @@ mod av {
     use objc2_foundation::{NSData, NSDictionary, NSNumber, NSObjectProtocol, NSString, NSURL};
     use std::{cell::Cell, path::Path, sync::{atomic::{AtomicBool, Ordering}, Arc, LazyLock}};
 
-    /// The bytes AVFoundation reads; for a VP8 clip they are made on the first request, on the loader's own queue.
+    /// The bytes AVFoundation reads; for a slow conversion they are made on the first request, on the loader's own queue.
     type Media = LazyLock<Option<Arc<[u8]>>, Box<dyn FnOnce() -> Option<Arc<[u8]>> + Send>>;
 
     /// kCVPixelFormatType_32BGRA.
@@ -182,6 +186,8 @@ mod av {
         _loader: Option<Retained<Loader>>,
         /// Set when the player goes away, so a conversion still running gives up.
         stop: Arc<AtomicBool>,
+        /// Set by the conversion that had to leave the sound out.
+        silent: Arc<AtomicBool>,
     }
 
     fn seconds(t: CMTime) -> f64 {
@@ -200,13 +206,19 @@ mod av {
         pub fn open_memory(bytes: Arc<[u8]>) -> Option<Self> {
             let mtm = MainThreadMarker::new()?;
             let stop = Arc::new(AtomicBool::new(false));
-            // VP8 is converted off the main thread and the player waits for it; anything else is ready now.
-            let slow = crate::video_webm::is_vp8(&bytes);
+            let silent = Arc::new(AtomicBool::new(false));
+            // VP8 and Vorbis are converted off the main thread and the player waits for it; anything else is ready now.
+            let slow = crate::video_webm::is_slow(&bytes);
             let (ext, how, media): (_, _, Media) = if slow {
-                let stop = stop.clone();
-                ("mp4", Orientation::default(), LazyLock::new(Box::new(move || crate::video_webm::playable(bytes, &stop))))
+                let (stop, silent) = (stop.clone(), silent.clone());
+                ("mp4", Orientation::default(), LazyLock::new(Box::new(move || {
+                    let (bytes, mute) = crate::video_webm::playable(bytes, &stop)?;
+                    silent.store(mute, Ordering::Relaxed);
+                    Some(bytes)
+                })))
             } else {
-                let bytes = crate::video_webm::playable(bytes, &stop)?;
+                let (bytes, mute) = crate::video_webm::playable(bytes, &stop)?;
+                silent.store(mute, Ordering::Relaxed);
                 (container(&bytes).0, orientation(&bytes), LazyLock::new(Box::new(move || Some(bytes))))
             };
             unsafe {
@@ -217,7 +229,7 @@ mod av {
                 let queue = own.as_deref().unwrap_or_else(|| DispatchQueue::main());
                 asset.resourceLoader().setDelegate_queue(Some(ProtocolObject::from_ref(&*loader)), Some(queue));
                 let mut player = Self::start(AVPlayerItem::playerItemWithAsset(&asset, mtm), Some(loader), how, slow, mtm);
-                player.stop = stop;
+                (player.stop, player.silent) = (stop, silent);
                 Some(player)
             }
         }
@@ -233,7 +245,7 @@ mod av {
                 if loader.is_some() && !slow {
                     player.setAutomaticallyWaitsToMinimizeStalling(false); // the loader answers at once; waiting only delays the start
                 }
-                Self { player, item, output, looping: Cell::new(false), orientation, _loader: loader, stop: Arc::default() }
+                Self { player, item, output, looping: Cell::new(false), orientation, _loader: loader, stop: Arc::default(), silent: Arc::default() }
             }
         }
         pub fn set_looping(&self, on: bool) {
@@ -251,6 +263,7 @@ mod av {
         pub fn seek(&self, to: f64) { unsafe { self.player.seekToTime(CMTime::new((to.max(0.) * 1000.) as i64, 1000)) } }
         pub fn mute(&self, muted: bool) { unsafe { self.player.setMuted(muted) } }
         pub fn muted(&self) -> bool { unsafe { self.player.isMuted() } }
+        pub fn silent(&self) -> bool { self.silent.load(Ordering::Relaxed) }
         pub fn player_object(&self) -> Retained<AnyObject> { Retained::into_super(self.player.clone()).into_super() }
         pub fn frame(&self) -> Option<Frame> {
             // The poster of the last frame stays up until the first frame of the next lap arrives: no flash.

@@ -66,7 +66,31 @@ fn main() {
         assert!((0.45..0.8).contains(&webm.position()), "seek {}", webm.position());
         println!("webm: ok");
     }
-    assert!(VideoPlayer::open_memory(std::sync::Arc::from(&include_bytes!("fixtures/vp9_vorbis.webm")[..])).is_none(), "VP9 with Vorbis is not covered");
+    // VP9 with Vorbis: converted off the main thread, the sound as PCM. With a sound nobody decodes: the pictures, mute.
+    let tone = &include_bytes!("fixtures/vp9_vorbis_tone.webm")[..];
+    let mut mute = tone.to_vec();
+    let at = mute.windows(7).position(|w| w == b"\x01vorbis").expect("the header");
+    mute[at] = 0;
+    for (name, bytes, silent) in [("vp9+vorbis", tone.to_vec(), false), ("vp9+damaged vorbis", mute, true)] {
+        if cfg!(target_abi = "sim") {
+            break;
+        }
+        let player = VideoPlayer::open_memory(bytes.into()).unwrap_or_else(|| panic!("{name} opens"));
+        player.mute(true);
+        player.play();
+        let start = Instant::now();
+        let mut red = 0;
+        while start.elapsed().as_secs() < 8 && !player.failed() && red < 3 {
+            turn();
+            if let Some(f) = player.frame() {
+                if f.rgba[0] > 200 && f.rgba[1] < 60 && f.rgba[2] < 60 { red += 1; }
+            }
+        }
+        assert!(!player.failed() && red >= 3, "{name}: red {red}");
+        assert_eq!(player.silent(), silent, "{name}");
+        assert!((0.9..1.2).contains(&player.duration()), "{name}: length {}", player.duration());
+        println!("{name}: ok");
+    }
     // VP8 (no system decoder, `vp8` feature): the player opens at once and the pictures arrive once it is converted.
     // With Opus, with a sound that cannot be played (silent), with an alpha channel (ignored) and odd sides (cut to even).
     #[cfg(not(feature = "vp8"))]

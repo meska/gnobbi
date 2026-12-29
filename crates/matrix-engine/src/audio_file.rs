@@ -1,4 +1,4 @@
-//! Ogg/Opus decoding in pure Rust (opus-pure), plus the waveform of the same samples.
+//! Ogg/Opus (opus-pure) and Ogg/Vorbis (lewton) decoding in pure Rust, plus the waveform of the same samples.
 //!
 //! One decode feeds both the player and the bubble's waveform: callers keep the
 //! [`DecodedAudio`] and take the waveform from [`waveform`], never a second pass.
@@ -21,7 +21,7 @@ pub struct DecodedAudio {
     pub sample_rate: u32,
 }
 
-/// Ogg/Opus or PCM WAV bytes to mono samples (our own notes are WAV, see `voice.rs` in matrix-desktop).
+/// Ogg/Opus, Ogg/Vorbis or PCM WAV bytes to mono samples (our own notes are WAV, see `voice.rs` in matrix-desktop).
 pub fn decode_audio(bytes: &[u8]) -> Result<DecodedAudio, MediaError> {
     decode_audio_inner(bytes, None).map_err(|error| match error {
         LimitedDecodeError::Decode(error) => error,
@@ -45,9 +45,34 @@ pub fn decode_audio_limited(bytes: &[u8], max_secs: u32) -> Result<DecodedAudio,
 fn decode_audio_inner(bytes: &[u8], max_secs: Option<u32>) -> Result<DecodedAudio, LimitedDecodeError> {
     if bytes.get(..4) == Some(b"RIFF") && bytes.get(8..12) == Some(b"WAVE") {
         decode_wav(bytes, max_secs)
+    } else if bytes.starts_with(b"OggS") && bytes.get(28..35) == Some(b"\x01vorbis") {
+        // The first page holds only the identification header: one segment, so it starts at byte 28.
+        // A panic in the decoder is a bad file.
+        std::panic::catch_unwind(|| decode_ogg_vorbis(bytes, max_secs)).unwrap_or_else(|_| Err(MediaError::Failed.into()))
     } else {
         decode_ogg_opus_inner(bytes, max_secs)
     }
+}
+
+/// Ogg/Vorbis at the file's own sample rate.
+fn decode_ogg_vorbis(bytes: &[u8], max_secs: Option<u32>) -> Result<DecodedAudio, LimitedDecodeError> {
+    let mut reader = lewton::inside_ogg::OggStreamReader::new(std::io::Cursor::new(bytes)).map_err(|_| MediaError::UnsupportedType)?;
+    let (channels, rate) = (usize::from(reader.ident_hdr.audio_channels), reader.ident_hdr.audio_sample_rate);
+    if channels == 0 || rate == 0 {
+        return Err(MediaError::UnsupportedType.into());
+    }
+    let mut samples = Zeroizing::new(Vec::<f32>::new());
+    while let Some(block) = reader.read_dec_packet_itl().map_err(|_| MediaError::Failed)? {
+        let block = Zeroizing::new(block);
+        if max_secs.is_some_and(|s| (samples.len() + block.len() / channels) as u64 > u64::from(rate) * u64::from(s)) {
+            return Err(LimitedDecodeError::TooLong);
+        }
+        samples.extend(block.chunks_exact(channels).map(|frame| frame.iter().map(|&s| f32::from(s) / 32768.0).sum::<f32>() / channels as f32));
+    }
+    if samples.is_empty() {
+        return Err(MediaError::Failed.into());
+    }
+    Ok(DecodedAudio { samples: std::mem::take(&mut *samples), sample_rate: rate })
 }
 
 /// 16-bit PCM WAV, any channel count mixed down. Anything else is `UnsupportedType`, never a panic.
@@ -177,6 +202,28 @@ pub fn bars(values: &[f32], k: usize) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::{DECODE_RATE, bars, decode_audio, decode_ogg_opus, waveform};
+
+    #[test]
+    fn decodes_ogg_vorbis() {
+        // ffmpeg -f lavfi -i sine=frequency=440:sample_rate=44100:duration=1 -ac 2 -c:a libvorbis -fflags +bitexact vorbis_tone.ogg
+        let ogg = include_bytes!("../tests/fixtures/vorbis_tone.ogg");
+        let audio = decode_audio(ogg).unwrap();
+        assert_eq!(audio.sample_rate, 44_100);
+        assert!((43_000..=46_000).contains(&audio.samples.len()), "{}", audio.samples.len());
+        assert!(audio.samples.iter().any(|s| s.abs() > 0.05));
+        assert!(super::decode_audio_limited(ogg, 2).is_ok());
+        assert!(matches!(super::decode_audio_limited(ogg, 0), Err(super::LimitedDecodeError::TooLong)));
+        // Cut anywhere or damaged: an error or less sound, never a panic.
+        for end in (0..ogg.len()).step_by(97) {
+            let _ = decode_audio(&ogg[..end]);
+        }
+        let mut bytes = ogg.to_vec();
+        for i in (0..bytes.len()).step_by(13) {
+            bytes[i] ^= 0x5a;
+            let _ = decode_audio(&bytes);
+            bytes[i] ^= 0x5a;
+        }
+    }
 
     #[test]
     fn decodes_a_pcm_wav_and_refuses_other_formats() {

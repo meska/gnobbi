@@ -4710,7 +4710,9 @@ impl Session {
             self.keep_sound_choice(before);
         }
         let seen = std::mem::take(&mut self.video_seen);
-        self.video.frame(ctx, if crate::suspend::is_suspended() || covered { &[] } else { &seen });
+        if self.video.frame(ctx, if crate::suspend::is_suspended() || covered { &[] } else { &seen }) {
+            self.notice = Some(i18n::t("Sound not supported").to_owned());
+        }
         // The player cannot play this clip: the error line with its button, never another app opening by itself.
         if let Some(viewer) = &mut self.viewer && self.video.fullscreen().is_some_and(|(key, view)| key == viewer.id.as_str() && view.state == matrix_desktop::video_player::PlayerState::Error) {
             tracing::warn!("video: the player could not play the clip");

@@ -160,11 +160,12 @@ impl VideoUi {
     }
 
     /// One frame: `seen` are the downloaded video bubbles drawn on screen (nothing while the app is suspended).
-    pub fn frame(&mut self, ctx: &egui::Context, seen: &[String]) {
+    /// True once when the viewer's video turns out to play without its sound.
+    pub fn frame(&mut self, ctx: &egui::Context, seen: &[String]) -> bool {
         // The preference switched on: nothing is on screen for the in-app player, so what plays is released.
         let seen = if self.system { &[] } else { seen };
         if !self.supported && !self.system {
-            return;
+            return false;
         }
         self.logic.set_reduce_motion(crate::mobile::reduce_motion());
         let visible: Vec<Visible> = seen.iter().map(|key| Visible { key: key.clone(), downloaded: self.has(key) }).collect();
@@ -191,6 +192,7 @@ impl VideoUi {
             Surface::Inline => seen.contains(key),
             Surface::Fullscreen => full.as_deref() == Some(key),
         });
+        polled.silent
     }
 
     /// The picture of a bubble's video once it plays; until then the thumbnail stays.
@@ -302,6 +304,7 @@ mod tests {
         muted: Option<bool>,
         log: Vec<String>,
         dropped: bool,
+        silent: bool,
     }
 
     struct Fake(Rc<RefCell<State>>);
@@ -311,6 +314,7 @@ mod tests {
         fn pause(&self) { self.0.borrow_mut().log.push("pause".into()) }
         fn mute(&self, m: bool) { let mut s = self.0.borrow_mut(); s.muted = Some(m); s.log.push(format!("mute {m}")) }
         fn muted(&self) -> Option<bool> { self.0.borrow().muted }
+        fn silent(&self) -> bool { self.0.borrow().silent }
         fn set_looping(&self, on: bool) { self.0.borrow_mut().log.push(format!("loop {on}")) }
         fn seek(&self, t: f64) { self.0.borrow_mut().log.push(format!("seek {t}")) }
         fn position(&self) -> f64 { 1. }
@@ -405,6 +409,19 @@ mod tests {
         silent.set_system(true);
         silent.request_probe();
         assert!(!silent.probe.as_ref().unwrap().started && silent.external(), "the preference needs no probe");
+    }
+
+    #[test]
+    fn a_viewer_video_without_its_sound_says_so_once() {
+        let ctx = crate::icons::test_context();
+        let (mut ui, state) = rig();
+        state.borrow_mut().silent = true;
+        ui.put("a", vec![1u8].into());
+        assert!(!(0..3).any(|_| ui.frame(&ctx, &["a".into()])), "a bubble plays muted anyway");
+        ui.open_fullscreen("a", None);
+        let said = (0..4).filter(|_| ui.frame(&ctx, &[])).count();
+        assert_eq!(said, 1);
+        assert!(ui.fullscreen().is_some(), "the video still plays");
     }
 
     #[test]

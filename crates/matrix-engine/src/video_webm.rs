@@ -1,6 +1,7 @@
 //! WebM on Apple: AVFoundation does not open the container, but its decoders take VP9/AV1 and Opus. The tracks are unpacked
 //! here (`matroska-demuxer`) and packed again, untouched, as an MP4 in memory (`mp4-atom`), so the player, seek, mute, the
-//! poster and the system controller are the ones of any MP4. The file comes from a stranger: everything is bounded.
+//! poster and the system controller are the ones of any MP4. The system has no Vorbis decoder: that sound is decoded here
+//! (`lewton`) into PCM. A sound that cannot be taken never refuses the pictures. The file comes from a stranger: everything is bounded.
 
 use matroska_demuxer::{Frame, MatroskaFile, TrackEntry, TrackType};
 use mp4_atom::*;
@@ -31,11 +32,12 @@ struct Sample {
 /// The same pictures and sound as an MP4. `decodes` says whether the system has a decoder for a video codec; the error is
 /// a short reason with nothing from the file in it.
 pub fn to_mp4(webm: &[u8], decodes: impl Fn(&[u8; 4]) -> bool) -> Result<Vec<u8>, &'static str> {
-    to_mp4_until(webm, decodes, &std::sync::atomic::AtomicBool::new(false))
+    to_mp4_until(webm, decodes, &std::sync::atomic::AtomicBool::new(false)).map(|(mp4, _)| mp4)
 }
 
-/// `to_mp4` that gives up when `stop` is set: a VP8 clip is decoded and encoded again, which takes a while.
-fn to_mp4_until(webm: &[u8], decodes: impl Fn(&[u8; 4]) -> bool, stop: &std::sync::atomic::AtomicBool) -> Result<Vec<u8>, &'static str> {
+/// `to_mp4` that gives up when `stop` is set: a VP8 clip is decoded and encoded again, which takes a while. The flag
+/// says that the file's sound was left out.
+fn to_mp4_until(webm: &[u8], decodes: impl Fn(&[u8; 4]) -> bool, stop: &std::sync::atomic::AtomicBool) -> Result<(Vec<u8>, bool), &'static str> {
     // The demuxer is not ours and the input is hostile: a panic in it (an overflow in a debug build) is a bad file.
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| convert(demux(webm)?, decodes, stop))).unwrap_or(Err("damaged file"))
 }
@@ -56,7 +58,7 @@ fn demux(webm: &[u8]) -> Result<Tracks, &'static str> {
     let first = |kind| file.tracks().iter().find(|t| t.track_type() == kind);
     let video = first(TrackType::Video).ok_or("no video track")?.clone();
     let audio = first(TrackType::Audio).cloned();
-    if video.content_encodings().is_some() || audio.as_ref().is_some_and(|a| a.content_encodings().is_some()) {
+    if video.content_encodings().is_some() {
         return Err("compressed or encrypted track");
     }
     let (mut pictures, mut sounds) = (Vec::<Sample>::new(), Vec::<Sample>::new());
@@ -85,22 +87,14 @@ fn demux(webm: &[u8]) -> Result<Tracks, &'static str> {
 /// VP8 has no system decoder: it is taken only where the build can encode it again (`video_vp8`).
 const VP8: bool = cfg!(all(feature = "vp8", any(target_os = "ios", target_os = "macos")));
 
-fn convert(tracks: Tracks, decodes: impl Fn(&[u8; 4]) -> bool, stop: &std::sync::atomic::AtomicBool) -> Result<Vec<u8>, &'static str> {
-    let Tracks { video, mut audio, mut pictures, mut sounds } = tracks;
+fn convert(tracks: Tracks, decodes: impl Fn(&[u8; 4]) -> bool, stop: &std::sync::atomic::AtomicBool) -> Result<(Vec<u8>, bool), &'static str> {
+    let Tracks { video, audio, mut pictures, mut sounds } = tracks;
     let fourcc: &[u8; 4] = match video.codec_id() {
         "V_VP9" => b"vp09",
         "V_AV1" => b"av01",
         "V_VP8" if VP8 => b"vp08",
         _ => return Err("video codec not supported"),
     };
-    if audio.as_ref().is_some_and(|a| a.codec_id() != "A_OPUS") {
-        if fourcc != b"vp08" {
-            return Err("audio codec not supported");
-        }
-        // The pictures of a VP8 clip are worth showing without their sound.
-        report("sound codec not supported, playing without sound");
-        (audio, sounds) = (None, Vec::new());
-    }
     let size = video.video().ok_or("damaged file")?;
     let (mut width, mut height) = (size.pixel_width().get(), size.pixel_height().get());
     if width > MAX_SIDE || height > MAX_SIDE || width * height > MAX_PIXELS {
@@ -137,13 +131,101 @@ fn convert(tracks: Tracks, decodes: impl Fn(&[u8; 4]) -> bool, stop: &std::sync:
     durations.push(durations.last().copied().unwrap_or(VIDEO_SCALE / 30));
     let delay = units(pictures[0].at) / 1000;
     let mut tracks = vec![track(1, *b"vide", VIDEO_SCALE, codec, &pictures, &durations, delay, 0, Some((width as u16, height as u16)))];
+    let mut silent = false;
     if let (Some(audio), false) = (&audio, sounds.is_empty()) {
-        let (codec, skip) = opus(audio)?;
-        let durations = opus_durations(&sounds, start);
-        let delay = (sounds[0].at - start) / 1_000_000;
-        tracks.push(track(2, *b"soun", AUDIO_SCALE, codec, &sounds, &durations, delay, skip, None));
+        // What the pictures leave of the size limit is for the decoded sound.
+        let budget = MAX_BYTES.saturating_sub(pictures.iter().map(|s| s.data.len()).sum());
+        // A panic in the sound decoder must not cost the pictures.
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| sound(audio, &mut sounds, start, budget))).unwrap_or(Err("damaged sound")) {
+            Ok(track) => tracks.push(track),
+            Err(reason) => {
+                report(reason);
+                silent = true;
+            }
+        }
     }
-    write(tracks, [&pictures, &sounds])
+    Ok((write(tracks, [&pictures, &sounds])?, silent))
+}
+
+/// The sound track of the MP4, or why the pictures go without it. For Vorbis `sounds` becomes one block of PCM.
+fn sound(audio: &TrackEntry, sounds: &mut Vec<Sample>, start: u64, budget: usize) -> Result<Trak, &'static str> {
+    if audio.content_encodings().is_some() {
+        return Err("compressed or encrypted sound");
+    }
+    let delay = (sounds[0].at - start) / 1_000_000;
+    match audio.codec_id() {
+        "A_OPUS" => {
+            let (codec, skip) = opus(audio)?;
+            let durations = opus_durations(sounds, start);
+            Ok(track(2, *b"soun", AUDIO_SCALE, codec, sounds, &durations, delay, skip, None))
+        }
+        "A_VORBIS" => {
+            let (rate, channels, data) = vorbis(audio.codec_private().ok_or("damaged sound")?, sounds, budget)?;
+            let size = 2 * u32::from(channels);
+            let count = clamp(data.len() as u64 / u64::from(size));
+            let audio = Audio { data_reference_index: 1, channel_count: channels.into(), sample_size: 16, sample_rate: rate.into() };
+            let codec = Codec::Sowt(Sowt { audio, pcmc: None, chnl: None, btrt: None });
+            let mut trak = track(2, *b"soun", rate.into(), codec, &[], &[count], delay, 0, None);
+            // Every PCM frame is a sample of one tick: the tables say it once instead of listing them.
+            let table = &mut trak.mdia.minf.stbl;
+            table.stts = Stts { entries: vec![SttsEntry { sample_count: count, sample_delta: 1 }] };
+            table.stsc = Stsc { entries: vec![StscEntry { first_chunk: 1, samples_per_chunk: count, sample_description_index: 1 }] };
+            table.stsz = Stsz { samples: StszSamples::Identical { size, count } };
+            *sounds = vec![Sample { at: sounds[0].at, key: true, data }];
+            Ok(trak)
+        }
+        _ => Err("sound codec not supported"),
+    }
+}
+
+/// Vorbis packets to interleaved 16-bit little-endian PCM: (sample rate, channels, bytes), at most `budget` bytes.
+/// `private` holds the three Vorbis headers, Xiph-laced.
+fn vorbis(private: &[u8], packets: &[Sample], budget: usize) -> Result<(u16, u8, Vec<u8>), &'static str> {
+    const BAD: &str = "damaged sound";
+    let (&2, mut rest) = private.split_first().ok_or(BAD)? else { return Err(BAD) };
+    let mut lengths = [0usize; 2];
+    for length in &mut lengths {
+        loop {
+            let (&byte, tail) = rest.split_first().ok_or(BAD)?;
+            rest = tail;
+            *length += usize::from(byte);
+            if byte != 255 {
+                break;
+            }
+        }
+    }
+    let (ident, rest) = rest.split_at_checked(lengths[0]).ok_or(BAD)?;
+    let (_comment, setup) = rest.split_at_checked(lengths[1]).ok_or(BAD)?;
+    let ident = lewton::header::read_header_ident(ident).map_err(|_| BAD)?;
+    let (rate, channels) = (u16::try_from(ident.audio_sample_rate), ident.audio_channels);
+    let (Ok(rate @ 1..), 1..=2) = (rate, channels) else { return Err("sound layout not supported") };
+    let setup = lewton::header::read_header_setup(setup, channels, (ident.blocksize_0, ident.blocksize_1)).map_err(|_| BAD)?;
+    let frame = 2 * usize::from(channels);
+    let mut window = lewton::audio::PreviousWindowRight::new();
+    let mut pcm = Vec::new();
+    let first = packets.first().map_or(0, |p| p.at);
+    for packet in packets {
+        // A damaged packet is a short hole, not the end of the sound.
+        let Ok(block) = lewton::audio::read_audio_packet(&ident, &setup, &packet.data, &mut window) else { continue };
+        let length = block.first().map_or(0, Vec::len);
+        // A real hole in the file is kept as silence; block sizes make the packet times jitter by less than this.
+        let at = (u128::from(packet.at.saturating_sub(first)) * u128::from(rate) / 1_000_000_000) as usize;
+        let gap = at.saturating_sub(pcm.len() / frame + length);
+        let gap = if gap > usize::from(rate) / 5 { gap } else { 0 };
+        if pcm.len().saturating_add(gap.saturating_add(length).saturating_mul(frame)) > budget {
+            return Err("sound too long");
+        }
+        pcm.resize(pcm.len() + gap * frame, 0);
+        for i in 0..length {
+            for channel in &block {
+                pcm.extend_from_slice(&channel[i].to_le_bytes());
+            }
+        }
+    }
+    if pcm.is_empty() {
+        return Err(BAD);
+    }
+    Ok((rate, channels, pcm))
 }
 
 fn clamp(n: u64) -> u32 {
@@ -335,14 +417,22 @@ fn write(tracks: Vec<Trak>, samples: [&[Sample]; 2]) -> Result<Vec<u8>, &'static
     Ok(out)
 }
 
-/// Whether `bytes` are a WebM whose pictures are VP8 and this build can show them: converting them takes a while.
+/// Whether `bytes` are a WebM whose pictures are VP8 and this build can show them.
 #[cfg(any(target_os = "ios", target_os = "macos"))]
 pub(crate) fn is_vp8(bytes: &[u8]) -> bool {
-    VP8 && is_webm(bytes)
-        && std::panic::catch_unwind(|| {
-            MatroskaFile::open(Cursor::new(bytes)).is_ok_and(|file| file.tracks().iter().find(|t| t.track_type() == TrackType::Video).is_some_and(|t| t.codec_id() == "V_VP8"))
-        })
-        .unwrap_or(false)
+    VP8 && has_track(bytes, "V_VP8")
+}
+
+/// Whether converting `bytes` takes a while (VP8 pictures or Vorbis sound to decode): not for the main thread.
+#[cfg(any(target_os = "ios", target_os = "macos"))]
+pub(crate) fn is_slow(bytes: &[u8]) -> bool {
+    is_vp8(bytes) || has_track(bytes, "A_VORBIS")
+}
+
+#[cfg(any(target_os = "ios", target_os = "macos"))]
+fn has_track(bytes: &[u8], codec: &str) -> bool {
+    is_webm(bytes)
+        && std::panic::catch_unwind(|| MatroskaFile::open(Cursor::new(bytes)).is_ok_and(|file| file.tracks().iter().any(|t| t.codec_id() == codec))).unwrap_or(false)
 }
 
 /// The pictures of a VP8 clip at these times (nanoseconds), decoded without converting the file.
@@ -352,15 +442,15 @@ pub(crate) fn vp8_pictures(bytes: &[u8], times: &[u64]) -> Vec<crate::video_play
 }
 
 /// `bytes` as the Apple player can open them: a WebM is repacked, anything else passes. `None` when it cannot be played.
-/// For VP8 call it off the main thread (`is_vp8`); `stop` gives up.
+/// The flag says that the sound was left out. Call it off the main thread when `is_slow`; `stop` gives up.
 #[cfg(any(target_os = "ios", target_os = "macos"))]
-pub(crate) fn playable(bytes: std::sync::Arc<[u8]>, stop: &std::sync::atomic::AtomicBool) -> Option<std::sync::Arc<[u8]>> {
+pub(crate) fn playable(bytes: std::sync::Arc<[u8]>, stop: &std::sync::atomic::AtomicBool) -> Option<(std::sync::Arc<[u8]>, bool)> {
     if !is_webm(&bytes) {
-        return Some(bytes);
+        return Some((bytes, false));
     }
     // shortcut: VP9/AV1 are repacked on the caller's (main) thread, a copy of the file; move it off if long clips stutter the UI.
     match to_mp4_until(&bytes, system::decodes, stop) {
-        Ok(mp4) => Some(mp4.into()),
+        Ok((mp4, silent)) => Some((mp4.into(), silent)),
         Err(reason) => {
             report(reason);
             None
@@ -479,13 +569,56 @@ mod tests {
             let vp8 = to_mp4(include_bytes!("../tests/fixtures/vp8.webm"), |_| true);
             assert_eq!(vp8.unwrap_err(), "video codec not supported");
         }
-        let vorbis = to_mp4(include_bytes!("../tests/fixtures/vp9_vorbis.webm"), |_| true);
-        assert_eq!(vorbis.unwrap_err(), "audio codec not supported");
         assert_eq!(to_mp4(VP9_OPUS, |_| false).unwrap_err(), "no system decoder for this video");
         let rgb = to_mp4(include_bytes!("../tests/fixtures/vp9_444.webm"), |_| true);
         assert_eq!(rgb.unwrap_err(), "video format not supported");
         let av1 = include_bytes!("../tests/fixtures/av1.webm");
         assert!(matches!(&moov(&to_mp4(av1, |c| c == b"av01").unwrap()).trak[0].mdia.minf.stbl.stsd.codecs[0], Codec::Av01(_)));
+    }
+
+    // ffmpeg -f lavfi -i color=c=red:s=320x240:r=10:d=1 -f lavfi -i sine=frequency=440:sample_rate=44100:duration=1 -ac 2
+    //   -c:v libvpx-vp9 -pix_fmt yuv420p -g 5 -c:a libvorbis -fflags +bitexact vp9_vorbis_tone.webm
+    const VP9_VORBIS: &[u8] = include_bytes!("../tests/fixtures/vp9_vorbis_tone.webm");
+
+    #[test]
+    fn a_vp9_vorbis_webm_keeps_its_sound_as_pcm() {
+        let mp4 = to_mp4(VP9_VORBIS, |_| true).unwrap();
+        let moov = moov(&mp4);
+        assert_eq!(moov.trak.len(), 2);
+        let sound = &moov.trak[1].mdia;
+        let table = &sound.minf.stbl;
+        assert!(matches!(&table.stsd.codecs[0], Codec::Sowt(p) if p.audio.channel_count == 2 && p.audio.sample_size == 16));
+        assert_eq!(sound.mdhd.timescale, 44_100);
+        let StszSamples::Identical { size: 4, count } = table.stsz.samples else { panic!("{:?}", table.stsz.samples) };
+        assert!((43_000..=46_000).contains(&count), "{count}");
+        let at = table.stco.as_ref().unwrap().entries[0] as usize;
+        let pcm = &mp4[at..at + count as usize * 4];
+        assert!(pcm.chunks_exact(2).any(|s| i16::from_le_bytes([s[0], s[1]]).unsigned_abs() > 1000), "the tone is there");
+    }
+
+    /// `webm` with the first byte of `marker` damaged.
+    fn damaged(webm: &[u8], marker: &[u8]) -> Vec<u8> {
+        let mut bytes = webm.to_vec();
+        let at = bytes.windows(marker.len()).position(|w| w == marker).expect("the marker");
+        bytes[at] ^= 0x20;
+        bytes
+    }
+
+    #[test]
+    fn a_sound_that_cannot_be_decoded_leaves_the_pictures_mute() {
+        for bytes in [damaged(VP9_VORBIS, b"\x01vorbis"), damaged(VP9_VORBIS, b"\x05vorbis"), damaged(VP9_VORBIS, b"A_VORBIS"), damaged(VP9_OPUS, b"OpusHead")] {
+            assert_eq!(moov(&to_mp4(&bytes, |_| true).expect("the video is never refused")).trak.len(), 1);
+        }
+    }
+
+    #[test]
+    fn hostile_vorbis_never_refuses_the_pictures_by_panicking() {
+        let mut bytes = VP9_VORBIS.to_vec();
+        for i in (0..bytes.len()).step_by(13) {
+            bytes[i] ^= 0x5a;
+            let _ = to_mp4(&bytes, |_| true);
+            bytes[i] ^= 0x5a;
+        }
     }
 
     #[test]

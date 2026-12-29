@@ -384,6 +384,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - lazy_static 1.5.1 — MIT OR Apache-2.0 — https://github.com/rust-lang-nursery/lazy-static.rs
 - leb128 0.2.7 — MIT OR Apache-2.0 — https://github.com/gimli-rs/leb128
 - levenshtein_automata 0.2.1 — MIT — https://github.com/tantivy-search/levenshtein-automata
+- lewton 0.10.2 — MIT OR Apache-2.0 — https://github.com/RustAudio/lewton
 - libc 0.2.192 — MIT OR Apache-2.0 — https://github.com/rust-lang/libc
 - libloading 0.8.9 — ISC — https://github.com/nagisa/rust_libloading/
 - libm 0.2.16 — MIT — https://github.com/rust-lang/compiler-builtins
@@ -527,6 +528,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - objc2-uniform-type-identifiers 0.3.2 — Zlib OR Apache-2.0 OR MIT — https://github.com/madsmtm/objc2
 - objc2-user-notifications 0.2.2 — MIT — https://github.com/madsmtm/objc2
 - objc2-user-notifications 0.3.2 — Zlib OR Apache-2.0 OR MIT — https://github.com/madsmtm/objc2
+- ogg 0.8.0 — BSD-3-Clause — https://github.com/RustAudio/ogg
 - once_cell 1.21.4 — MIT OR Apache-2.0 — https://github.com/matklad/once_cell
 - oneshot 0.1.13 — MIT OR Apache-2.0 — https://github.com/faern/oneshot
 - openssl-probe 0.2.1 — MIT OR Apache-2.0 — https://github.com/rustls/openssl-probe
