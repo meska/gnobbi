@@ -75,7 +75,7 @@ pub struct Acts {
     pub video_frames: std::collections::HashMap<matrix_domain::EventId, egui::TextureHandle>,
     /// Set by `show`: the downloaded videos whose picture is on screen this frame (the ones that may play).
     pub video_seen: Vec<matrix_domain::EventId>,
-    /// Set by `show`: the list is not where it was a frame ago (wheel, drag, fling, keys): the videos hold still.
+    /// Set by `show`: the reader moved the list (wheel, drag, fling, keys, jump): the videos hold still.
     pub scrolled: bool,
     /// Set by `show`: the thread roots drawn this frame (and whether they have a count).
     pub thread_seen: Vec<(matrix_domain::EventId, bool)>,
@@ -1433,6 +1433,8 @@ pub struct Heights {
     pub restore_wait: (u8, Option<std::time::Instant>),
     /// The round button was pressed (or a sticker was sent): scroll until the bottom is reached.
     pub go_bottom: bool,
+    /// The reader's own movement is still going on (see `Acts::scrolled`).
+    by_hand: bool,
     /// The rows are not the live end of the room (set by the caller before drawing): the list never follows its end, and the
     /// round button is always there; pressing it sets `to_live`.
     pub detached: bool,
@@ -2462,6 +2464,10 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
     if (key_scrolled || ui.input(|i| i.smooth_scroll_delta != Vec2::ZERO || i.pointer.is_decidedly_dragging())) && jump.is_none() {
         heights.pin = None;
     }
+    // Whether the reader is the one moving the list this frame: wheel, finger or button on it, keys, a jump or «go to bottom».
+    let list = ui.available_rect_before_wrap();
+    let by_hand = key_scrolled || jump.is_some() || heights.pin.is_some() || heights.go_bottom
+        || ui.input(|i| i.smooth_scroll_delta != Vec2::ZERO || (i.pointer.any_down() && i.pointer.press_origin().is_some_and(|p| list.contains(p))));
     let new_rows = pinned..pinned + prepended;
     let mut first = 0;
     let hide = !heights.ready && jump.is_none() && !events.is_empty();
@@ -2764,7 +2770,10 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(150));
     }
     let offset = out.state.clamped_offset().y;
-    acts.scrolled = (offset - heights.offset).abs() > 0.5;
+    // The offset also changes by itself (older page, new message, growing row, keyboard). What the reader started keeps counting
+    // while it goes on (fling, animated jump).
+    acts.scrolled = (offset - heights.offset).abs() > 0.5 && (by_hand || heights.by_hand);
+    heights.by_hand = by_hand || acts.scrolled;
     heights.offset = offset;
     // Frozen under a menu: whatever changes meanwhile is settled by the glue back to the end when it closes.
     let end_gap = out.content_size.y - (out.state.offset().y + out.inner_rect.height());

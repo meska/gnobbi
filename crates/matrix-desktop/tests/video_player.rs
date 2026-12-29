@@ -272,3 +272,56 @@ fn a_muted_video_leaves_other_apps_audio_alone() {
     assert_eq!(audio_session(true), AudioSession::Ambient);
     assert_eq!(audio_session(false), AudioSession::Playback);
 }
+
+#[test]
+fn a_video_held_by_a_scroll_gets_play_again_when_the_list_stops() {
+    let mut p = playing("a");
+    p.set_scrolling(true);
+    assert_eq!(p.sync(&[vis("a", true)]), vec![inline("a", Op::Pause)]);
+    p.set_scrolling(false);
+    assert_eq!(p.sync(&[vis("a", true)]), vec![inline("a", Op::Play)]);
+    assert_eq!(p.state("a"), PlayerState::Playing);
+}
+
+#[test]
+fn a_video_that_finishes_loading_during_a_scroll_stays_paused_until_it_stops() {
+    let mut p = Players::new();
+    p.sync(&[vis("a", true)]);
+    p.set_scrolling(true);
+    assert_eq!(p.loaded(Surface::Inline, "a"), vec![]);
+    assert_eq!(p.state("a"), PlayerState::Paused);
+    p.set_scrolling(false);
+    assert_eq!(p.sync(&[vis("a", true)]), vec![inline("a", Op::Play)]);
+}
+
+#[test]
+fn opening_the_viewer_during_a_scroll_releases_the_paused_bubble() {
+    let mut p = playing("a");
+    p.set_scrolling(true);
+    p.sync(&[vis("a", true)]);
+    assert_eq!(p.open_fullscreen("a"), vec![inline("a", Op::Release), fs("a", Op::Prepare { muted: false, looping: false })]);
+}
+
+#[test]
+fn reduce_motion_switched_on_during_a_scroll_releases_the_bubbles() {
+    let mut p = playing("a");
+    p.set_scrolling(true);
+    p.sync(&[vis("a", true)]);
+    p.set_reduce_motion(true);
+    assert_eq!(p.sync(&[vis("a", true)]), vec![inline("a", Op::Release)]);
+}
+
+#[test]
+fn during_a_scroll_a_video_in_view_keeps_its_player_even_when_others_outrank_it() {
+    let mut p = Players::new();
+    let list: Vec<_> = ["d", "a", "b", "c"].iter().map(|k| vis(k, true)).collect();
+    p.sync(&list[1..]);
+    for k in ["a", "b", "c"] {
+        p.loaded(Surface::Inline, k);
+    }
+    p.set_scrolling(true);
+    assert_eq!(p.sync(&list), ["a", "b", "c"].map(|k| inline(k, Op::Pause)));
+    assert_eq!(p.state("c"), PlayerState::Paused);
+    p.set_scrolling(false);
+    assert_eq!(p.sync(&list), vec![inline("c", Op::Release), inline("d", PREPARE_INLINE), inline("a", Op::Play), inline("b", Op::Play)]);
+}

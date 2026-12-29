@@ -1285,3 +1285,102 @@ fn show_says_when_the_list_moves_so_the_videos_can_hold_still() {
     rig.settle();
     assert!(!rig.acts.scrolled, "at rest again");
 }
+
+/// Whether any of the next `n` frames (the first with `input`) says the reader moved the list.
+fn moves(rig: &mut Rig, input: Vec<egui::Event>, n: usize) -> bool {
+    rig.frame(input);
+    let mut moved = rig.acts.scrolled;
+    for _ in 1..n {
+        rig.frame(vec![]);
+        moved |= rig.acts.scrolled;
+    }
+    moved
+}
+
+#[test]
+fn an_older_page_above_a_reader_who_stopped_does_not_hold_the_videos() {
+    let mut rig = Rig::new(ROWS);
+    rig.scrolled_up(600.);
+    rig.settle();
+    let page = (0..20).map(|i| msg(&format!("old{i}"), 2)).chain(rig.events.drain(..)).collect();
+    rig.events = page;
+    assert!(!moves(&mut rig, vec![], 8));
+}
+
+#[test]
+fn a_new_message_at_the_bottom_does_not_hold_the_videos() {
+    let mut rig = Rig::new(ROWS);
+    rig.settle();
+    rig.events.push(msg("new", 6));
+    assert!(!moves(&mut rig, vec![], 8));
+    assert!(rig.last_in_view(), "the list followed it");
+}
+
+#[test]
+fn a_row_growing_at_the_bottom_does_not_hold_the_videos() {
+    let mut rig = Rig::new(ROWS);
+    rig.settle();
+    rig.events.last_mut().expect("rows").text = "one\ntwo\nthree\nfour\nfive\nsix".into();
+    assert!(!moves(&mut rig, vec![], 8));
+    assert!(rig.last_in_view(), "the list followed it");
+}
+
+#[test]
+fn the_keyboard_shrinking_the_view_does_not_hold_the_videos() {
+    let mut rig = Rig::new(ROWS);
+    rig.settle();
+    rig.size.y = 250.;
+    assert!(!moves(&mut rig, vec![], 8));
+}
+
+#[test]
+fn a_fling_holds_the_videos_while_it_goes_on_after_the_finger() {
+    let mut rig = Rig::new(ROWS);
+    rig.fling_up();
+    assert!(rig.acts.scrolled, "the first frame of the fling");
+    assert!(moves(&mut rig, vec![], 3));
+}
+
+#[test]
+fn a_drag_holds_the_videos() {
+    let mut rig = Rig::new(ROWS);
+    let (from, to) = (egui::pos2(200., 60.), egui::pos2(200., 340.));
+    rig.finger_down(from);
+    let mut moved = false;
+    for k in 1..=8 {
+        rig.finger_drags(from, from + (to - from) * (k as f32 / 8.), 1);
+        moved |= rig.acts.scrolled;
+    }
+    assert!(moved);
+}
+
+#[test]
+fn a_page_key_holds_the_videos() {
+    let mut rig = Rig::new(ROWS);
+    crate::scroll_keys::install(&rig.ctx);
+    rig.settle();
+    let mut input = vec![egui::Event::PointerMoved(egui::pos2(200., 200.))];
+    input.extend(key_events(egui::Key::PageUp));
+    assert!(moves(&mut rig, input, 8));
+}
+
+#[test]
+fn a_jump_holds_the_videos() {
+    let mut rig = Rig::new(ROWS);
+    rig.settle();
+    rig.jump = Some(3);
+    rig.frame(vec![]);
+    let mut moved = rig.acts.scrolled;
+    rig.jump = None;
+    moved |= moves(&mut rig, vec![], 8);
+    assert!(moved);
+}
+
+#[test]
+fn going_to_the_bottom_holds_the_videos() {
+    let mut rig = Rig::new(ROWS);
+    rig.scrolled_up(600.);
+    rig.settle();
+    rig.heights.go_bottom = true;
+    assert!(moves(&mut rig, vec![], 8));
+}

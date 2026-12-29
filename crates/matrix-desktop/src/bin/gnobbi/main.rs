@@ -4746,6 +4746,40 @@ mod tests {
         assert!(passes <= 2 * 20, "{passes} passes in 20 s without input: the app repaints while idle");
     }
 
+    /// The list moved by the reader reaches the video players, which then hold still.
+    #[test]
+    fn a_wheel_turn_over_the_chat_holds_the_videos_still() {
+        use eframe::App as _;
+        use matrix_domain::{AccountId, RoomId, RoomScope};
+        use matrix_engine::{RoomInfo, RoomListDiff, RoomSummary};
+        let _only = crate::suspend::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("gnobbi-wheel-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let dirs = matrix_desktop::AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") };
+        let mut session = Session::start(&dirs, dir.join("root"), None).expect("session");
+        let _ = std::fs::remove_dir_all(&dir);
+        session.sidebar = matrix_desktop::Sidebar::connected(AccountId::new(1));
+        let scope = RoomScope { account_id: AccountId::new(1), room_id: RoomId::new("!a:t.invalid") };
+        session.sidebar.apply_diff(RoomListDiff::Upsert(Box::new(RoomSummary { scope: scope.clone(), name: "Recipes".into(), unread: 0, info: RoomInfo { joined_members: 2, ..Default::default() } })));
+        session.rest_in(&scope, 300);
+        let mut app = App::new(None, dir.join("root"), None, None, false);
+        app.session = Some(session);
+        let ctx = crate::icons::test_context();
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut time = 0.;
+        let mut pass = |app: &mut App, events: Vec<egui::Event>| {
+            time += 0.05;
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280., 800.))), time: Some(time), events, ..Default::default() };
+            ctx.run_ui(input, |ui| { app.logic(ui.ctx(), &mut frame); app.ui(ui, &mut frame); }).textures_delta.clear();
+        };
+        for _ in 0..40 { pass(&mut app, vec![]); }
+        assert!(!app.session.as_ref().unwrap().video_held(), "at rest");
+        pass(&mut app, vec![egui::Event::PointerMoved(egui::pos2(800., 400.))]);
+        pass(&mut app, vec![egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0., 240.), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: Default::default() }]);
+        for _ in 0..3 { pass(&mut app, vec![]); }
+        assert!(app.session.as_ref().unwrap().video_held(), "the wheel moved the chat");
+    }
+
     /// A tap on a pin far back: the wait is on screen while its own view is opened, and a message that is not there
     /// ends in the one-line error. (What is asked, and once, is tested with the session.)
     #[test]

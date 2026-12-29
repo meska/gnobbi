@@ -4850,6 +4850,11 @@ impl Session {
         self.video.scrolled(ctx);
     }
 
+    #[cfg(test)]
+    pub fn video_held(&self) -> bool {
+        self.video.held()
+    }
+
     /// The video players, once per frame: the bytes that arrived, the one asked next, and what plays now.
     fn drive_video(&mut self, ctx: &egui::Context) {
         if !self.video_seen.is_empty() { self.video.request_probe(); }

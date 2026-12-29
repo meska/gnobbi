@@ -169,6 +169,11 @@ impl VideoUi {
         self.scrolled_at = Some(ctx.input(|i| i.time));
     }
 
+    #[cfg(test)]
+    pub fn held(&self) -> bool {
+        self.scrolled_at.is_some()
+    }
+
     /// One frame: `seen` are the downloaded video bubbles drawn on screen (nothing while the app is suspended).
     /// Once, when the viewer's video turns out to play without its sound or without its pictures: the line that says so (an `i18n` key).
     pub fn frame(&mut self, ctx: &egui::Context, seen: &[String]) -> Option<&'static str> {
@@ -462,15 +467,38 @@ mod tests {
         assert_eq!(state.borrow().opened, 1, "still settling");
         state.borrow_mut().log.clear();
         at(&ctx, 1.3);
+        frames(&mut ui, &ctx, &["a"], 1);
+        assert_eq!(state.borrow().log, ["play"], "the held player itself starts again");
+        state.borrow_mut().log.clear();
+        // Its bytes went with it while it was not on the list.
+        ui.put("b", vec![1u8].into());
         frames(&mut ui, &ctx, &["a", "b"], 3);
         let log = state.borrow().log.clone();
-        assert!(log.contains(&"play".to_owned()) && !log.iter().any(|l| l.starts_with("seek")), "goes on from where it was: {log:?}");
+        assert!(!log.iter().any(|l| l.starts_with("seek")), "goes on from where it was: {log:?}");
         assert!(state.borrow().opened == 2 && !state.borrow().dropped, "the player is the same one, the new video opens now");
         // Out of view while paused: released all the same.
         ui.scrolled(&ctx);
         frames(&mut ui, &ctx, &["a", "b"], 1);
         frames(&mut ui, &ctx, &[], 1);
         assert!(state.borrow().dropped && ui.inline("a").is_none() && !ui.has("a"));
+    }
+
+    #[test]
+    fn a_still_list_asks_for_the_frame_that_starts_the_videos_again() {
+        let ctx = crate::icons::test_context();
+        let (mut ui, _state) = rig();
+        ui.put("a", vec![1u8].into());
+        let seen = ["a".to_owned()];
+        let mut pass = |ui: &mut VideoUi, time: f64| {
+            let mut out = ctx.run_ui(egui::RawInput { time: Some(time), ..Default::default() }, |root| { ui.frame(root.ctx(), &seen); });
+            out.textures_delta.clear();
+            out.viewport_output[&egui::ViewportId::ROOT].repaint_delay.as_secs_f64()
+        };
+        for i in 0..4 { pass(&mut ui, 1. + f64::from(i) * 0.02); }
+        ui.scrolled(&ctx);
+        for i in 0..3 { pass(&mut ui, 1.07 + f64::from(i) * 0.001); }
+        let wait = pass(&mut ui, 1.08);
+        assert!(wait > 0. && wait <= SETTLE, "a frame is due when the list has settled, not at {wait} s");
     }
 
     #[test]
