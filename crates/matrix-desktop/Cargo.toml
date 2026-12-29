@@ -139,7 +139,7 @@ zbus = { version = "=5.19.1", default-features = false, features = ["blocking-ap
 # tests/push_preview.rs runs the iOS extension's real entry point against the settings the app saves.
 gnobbi-nse = { path = "../gnobbi-nse" }
 matrix-sdk-store-encryption = "=0.21.0"
-matrix-desktop = { path = ".", features = ["test-thread-language"] }
+matrix-desktop = { path = ".", features = ["test-thread-language", "test-thread-writer"] }
 tempfile = "3"
 tracing = "=0.1.45"
 tokio = { version = "=1.55.1", default-features = false, features = ["rt", "time", "macros", "sync"] }
@@ -180,6 +180,8 @@ stt-apple = ["matrix-engine/stt-apple"]
 test-hooks = []
 # Language per thread instead of per process (set by the tests of the binary; see i18n.rs).
 test-thread-language = []
+# Settings writer per thread instead of per process (set by the tests of the binary; see preferences.rs).
+test-thread-writer = []
 # New profiles keep their protection secret in the OS vault.
 linux-vault = ["matrix-engine/linux-vault"]
 mac-vault = ["matrix-engine/mac-vault"]

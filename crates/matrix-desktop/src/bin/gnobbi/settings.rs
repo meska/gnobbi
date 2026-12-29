@@ -694,6 +694,22 @@ mod tests {
         assert_eq!(matrix_desktop::Preferences::load(&dirs).media_cache_mb, 500);
     }
 
+    /// Another test's slow write must not make this thread's flush give up (it gives up after 3 s, without saying).
+    #[test]
+    fn a_slow_write_of_another_test_does_not_hold_up_this_ones_flush() {
+        let dir = tempfile::tempdir().unwrap();
+        let dirs = |name: &str| matrix_desktop::AppDirs { config: dir.path().join(name), data: dir.path().join("d"), cache: dir.path().join("k") };
+        let (other, mine) = (dirs("other"), dirs("mine"));
+        let (started, running) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            matrix_desktop::Preferences::update_later(&other, move |_| { started.send(()).unwrap(); std::thread::sleep(std::time::Duration::from_secs(4)); }, |_| {});
+        });
+        running.recv().unwrap();
+        super::persist(Some(&mine), &matrix_desktop::Preferences { media_cache_mb: 500, ..Default::default() });
+        matrix_desktop::flush_writes();
+        assert_eq!(matrix_desktop::Preferences::load(&mine).media_cache_mb, 500);
+    }
+
     /// The email section of the Account page at `width` with these email addresses; returns the pass output, the accesskit JSON and the flipped address.
     fn page(width: f32, addresses: &[(String, bool)], click: Option<egui::Pos2>) -> (Vec<String>, serde_json::Value, Option<(String, bool)>) {
         page_zoom(width, 1., addresses, click)

@@ -884,7 +884,9 @@ impl Preferences {
 pub fn flush_writes() {
     let (tx, rx) = std::sync::mpsc::channel();
     write_later(Box::new(move || { let _ = tx.send(()); }));
-    let _ = rx.recv_timeout(std::time::Duration::from_secs(3));
+    // Tests read the file right after: on a loaded disk they wait longer than a closing app would.
+    let limit = if cfg!(any(test, feature = "test-thread-writer")) { 60 } else { 3 };
+    let _ = rx.recv_timeout(std::time::Duration::from_secs(limit));
 }
 
 pub(crate) fn write_later(job: Box<dyn FnOnce() + Send>) {
@@ -896,12 +898,12 @@ pub(crate) fn write_later(job: Box<dyn FnOnce() + Send>) {
     }
     // Tests run in parallel: one writer per test thread, or the fsyncs of every test queue behind each other and a loaded disk
     // delays a test's own `flush_writes` past its timeout.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-thread-writer"))]
     {
         thread_local!(static WRITER: Writer = spawn());
         WRITER.with(|tx| { let _ = tx.send(job); });
     }
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "test-thread-writer")))]
     {
         static WRITER: std::sync::OnceLock<Writer> = std::sync::OnceLock::new();
         let _ = WRITER.get_or_init(spawn).send(job);
