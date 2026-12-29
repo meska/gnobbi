@@ -42,9 +42,10 @@ objc2-ui-kit = { version = "0.3", default-features = false, features = ["std", "
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "=0.62.2", features = ["Foundation", "Graphics_Capture", "Graphics_DirectX_Direct3D11", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi_Common", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_WinRT_Direct3D11", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
-# The screen: the portal behind libwebrtc's capturer answers through GLib.
+# The screen: the portal behind libwebrtc's capturer answers through GLib; the bus says when it dies.
 [target.'cfg(target_os = "linux")'.dependencies]
 glib = "=0.22.11"
+zbus = { version = "=5.19.1", default-features = false, features = ["async-io", "blocking-api"] }
 
 # The `jni` of livekit's own Android entry points (the app's JNI code is on a newer one).
 [target.'cfg(target_os = "android")'.dependencies]

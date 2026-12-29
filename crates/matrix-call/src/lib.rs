@@ -449,6 +449,7 @@ impl Sending {
         room: &Room,
         screen: &Screen,
         failed: &mpsc::Sender<()>,
+        keys: &Keys,
     ) -> bool {
         if self.device.is_none() {
             return true;
@@ -456,7 +457,7 @@ impl Sending {
         self.back = !self.back;
         // The device is free before the other one is opened.
         self.device = None;
-        self.set(true, room, screen, failed).await
+        self.set(true, room, screen, failed, keys).await
     }
 
     /// `false`: it could not be turned on.
@@ -466,6 +467,7 @@ impl Sending {
         room: &Room,
         screen: &Screen,
         failed: &mpsc::Sender<()>,
+        keys: &Keys,
     ) -> bool {
         if !on {
             self.device = None;
@@ -508,6 +510,8 @@ impl Sending {
         let Some((track, source)) = &self.published else {
             return false;
         };
+        // Before the first picture reaches the encoder.
+        keys.use_own(room);
         let device = camera::Camera::start(
             &screen.camera,
             self.back,
@@ -556,7 +560,8 @@ impl Sharing {
         }
     }
 
-    async fn publish(&self, room: &Room, width: u32, height: u32) -> bool {
+    /// `false`: nothing of the screen is in the call.
+    async fn publish(&self, room: &Room, width: u32, height: u32, keys: &Keys, encrypted: bool) -> bool {
         let source = NativeVideoSource::new(VideoResolution { width, height }, true);
         let track = LocalVideoTrack::create_video_track("screen", RtcVideoSource::Native(source.clone()));
         let options = TrackPublishOptions {
@@ -569,6 +574,13 @@ impl Sharing {
         match room.local_participant().publish_track(LocalTrack::Video(track), options).await {
             Ok(publication) => {
                 tracing::info!(encryption = ?publication.encryption_type(), "call screen published");
+                if encrypted && publication.encryption_type() != EncryptionType::Gcm {
+                    tracing::warn!("call screen without encryption, withdrawn");
+                    unshare(room).await;
+                    return false;
+                }
+                // Before the first picture reaches the encoder.
+                keys.use_own(room);
                 let _ = self.source.set(source);
                 true
             }
@@ -590,6 +602,35 @@ async fn unshare(room: &Room) {
         {
             tracing::warn!(%error, "call screen not unpublished");
         }
+    }
+}
+
+/// Why our share ends.
+#[derive(Clone, Copy)]
+enum Stop {
+    Pressed,
+    /// The capture says nothing more comes.
+    Over,
+}
+
+/// The capture goes, `withdraw` takes the track out of the call, the result is what to say.
+async fn end_share(
+    sharing: &mut Option<Sharing>,
+    why: Stop,
+    withdraw: impl Future<Output = ()>,
+) -> Option<ShareState> {
+    let published = sharing.take().is_some_and(|share| share.source.get().is_some());
+    match why {
+        // Looked for by source, so asked even when we never saw it published.
+        Stop::Pressed => {
+            withdraw.await;
+            None
+        }
+        Stop::Over if published => {
+            withdraw.await;
+            Some(ShareState::Ended)
+        }
+        Stop::Over => Some(ShareState::NotStarted),
     }
 }
 
@@ -768,24 +809,21 @@ async fn run(
                     if screen.is_some() && share::available() {
                         sharing.get_or_insert_with(Sharing::start);
                     } else {
-                        let _ = events.try_send(CallEvent::Share(ShareState::NotStarted));
+                        let _ = events.send(CallEvent::Share(ShareState::NotStarted)).await;
                     }
                 }
                 Some(CallCommand::Share(false)) => {
-                    sharing = None;
-                    unshare(room).await;
+                    end_share(&mut sharing, Stop::Pressed, unshare(room)).await;
                 }
                 Some(command @ (CallCommand::Camera(_) | CallCommand::FlipCamera)) => {
                     let done = match &screen {
                         Some(screen) => {
-                            let done = match command {
+                            match command {
                                 CallCommand::Camera(on) => {
-                                    sending.set(on, room, screen, &camera_failed).await
+                                    sending.set(on, room, screen, &camera_failed, &keys).await
                                 }
-                                _ => sending.flip(room, screen, &camera_failed).await,
-                            };
-                            keys.use_own(room);
-                            done
+                                _ => sending.flip(room, screen, &camera_failed, &keys).await,
+                            }
                         }
                         None => false,
                     };
@@ -871,14 +909,13 @@ async fn run(
                 }
             },
             Some(()) = camera_failures.recv() => {
-                sending.set(false, room, screen.as_ref().expect("a camera has a screen"), &camera_failed).await;
+                sending.set(false, room, screen.as_ref().expect("a camera has a screen"), &camera_failed, &keys).await;
                 let _ = events.try_send(CallEvent::CameraFailed);
             }
             signal = Sharing::signal(&mut sharing) => {
                 let state = match (signal, &sharing) {
                     (share::Signal::First { width, height }, Some(share)) => {
-                        if share.publish(room, width, height).await {
-                            keys.use_own(room);
+                        if share.publish(room, width, height, &keys, encrypted).await {
                             ShareState::Active
                         } else {
                             sharing = None;
@@ -886,15 +923,15 @@ async fn run(
                         }
                     }
                     (share::Signal::Over, _) => {
-                        let seen = sharing.take().is_some_and(|share| share.source.get().is_some());
-                        if seen {
-                            unshare(room).await;
+                        match end_share(&mut sharing, Stop::Over, unshare(room)).await {
+                            Some(state) => state,
+                            None => continue,
                         }
-                        if seen { ShareState::Ended } else { ShareState::NotStarted }
                     }
                     (share::Signal::First { .. }, None) => continue,
                 };
-                let _ = events.try_send(CallEvent::Share(state));
+                // Waited for, unlike other news: the bar must not keep a share that is not there.
+                let _ = events.send(CallEvent::Share(state)).await;
             }
             _ = tick.tick() => {}
             // `queue` is held here, so it never closes.
@@ -1094,6 +1131,34 @@ mod tests {
     fn the_sound_of_a_screen_is_not_the_voice_of_its_sender() {
         assert!(voice(TrackSource::Microphone));
         assert!(!voice(TrackSource::ScreenshareAudio));
+    }
+
+    /// A share still at the picker, or with its track out.
+    fn share(published: bool) -> Option<Sharing> {
+        let source = Arc::new(OnceLock::new());
+        if published {
+            let size = VideoResolution { width: 2, height: 2 };
+            let _ = source.set(NativeVideoSource::new(size, true));
+        }
+        Some(Sharing { capture: share::Capture::start(|| None, |_| {}), source })
+    }
+
+    /// Stop pressed or source lost: nothing of the screen is captured or left in the call.
+    #[tokio::test]
+    async fn a_share_that_ends_leaves_no_capture_and_no_track() {
+        for (why, published, withdrawn, said) in [
+            (Stop::Pressed, true, true, None),
+            // Found by source in the call, so asked for even if we never saw it published.
+            (Stop::Pressed, false, true, None),
+            (Stop::Over, true, true, Some(ShareState::Ended)),
+            (Stop::Over, false, false, Some(ShareState::NotStarted)),
+        ] {
+            let mut sharing = share(published);
+            let mut asked = false;
+            let state = end_share(&mut sharing, why, async { asked = true }).await;
+            assert!(sharing.is_none(), "the capture lives on");
+            assert_eq!((asked, state), (withdrawn, said));
+        }
     }
 
     #[test]

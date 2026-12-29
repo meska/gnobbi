@@ -114,6 +114,10 @@ pub async fn join_with(room: Room, audio: Audio, screen: Option<Screen>) -> Resu
                             let _ = events.send(event).await;
                             break;
                         }
+                        // A state, not news: the bar must not keep a share that is not there.
+                        CallEvent::Share(_) => {
+                            let _ = events.send(event).await;
+                        }
                         _ => {
                             let _ = events.try_send(event);
                         }
@@ -531,6 +535,44 @@ async fn one_call(
                 waiting = false;
                 updates.send(Update::Declined { id });
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The window goes to the tray: a share being picked or shown is stopped, and only that.
+    #[test]
+    fn leaving_the_window_stops_the_share() {
+        let (commands, mut sent) = mpsc::unbounded_channel();
+        let (_keep, updates) = std_mpsc::channel();
+        let mut account = Account {
+            model: Model::default(),
+            screen: Screen::new(|| {}),
+            commands,
+            updates,
+        };
+        let now = Instant::now();
+        let media = |event| Update::Media { id: 1, event };
+        account.model.update(Update::Capable(true), now);
+        account.start("!r");
+        account.model.update(media(CallEvent::Connected), now);
+        account.model.update(media(CallEvent::Participant { identity: "bob".into(), joined: true }), now);
+        let _join = sent.try_recv();
+        account.stop_share();
+        assert!(sent.try_recv().is_err(), "nothing shared, nothing asked");
+        for on in [false, true] {
+            account.press(Press::Share(true));
+            if on {
+                account.model.update(media(CallEvent::Share(matrix_call::ShareState::Active)), now);
+            }
+            assert_eq!(account.model.share(), if on { Share::On } else { Share::Picking });
+            assert_eq!(sent.try_recv(), Ok(Cmd::Share { id: 1, on: true }));
+            account.stop_share();
+            assert_eq!(sent.try_recv(), Ok(Cmd::Share { id: 1, on: false }));
+            assert_eq!(account.model.share(), Share::Off);
         }
     }
 }
