@@ -851,6 +851,10 @@ emoji	Pin	Alfiler
 	Translate automatically	Traducir automáticamente
 	Translate to	Traducir a
 	Show original	Mostrar original
+	Translate to {language}	Traducir a {language}
+	Don't translate {language}	No traducir {language}
+	Don't translate	No traducir
+	Show translation bar	Mostrar barra de traducción
 	Show translation	Mostrar traducción
 	In progress	En curso
 	Nothing to translate	Nada que traducir

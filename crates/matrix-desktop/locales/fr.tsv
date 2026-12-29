@@ -851,6 +851,10 @@ emoji	Pin	Punaise
 	Translate automatically	Traduire automatiquement
 	Translate to	Traduire en
 	Show original	Afficher l’original
+	Translate to {language}	Traduire en {language}
+	Don't translate {language}	Ne pas traduire {language}
+	Don't translate	Ne pas traduire
+	Show translation bar	Afficher la barre de traduction
 	Show translation	Afficher la traduction
 	In progress	En cours
 	Nothing to translate	Rien à traduire
