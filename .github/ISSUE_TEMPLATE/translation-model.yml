@@ -1,0 +1,152 @@
+name: Translation model proposal
+description: Propose an OPUS-MT translation model for the Gnobbi catalogue.
+title: "[Model] "
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Read the acceptance criteria in [TRANSLATION_MODELS.md](https://github.com/meska/gnobbi/blob/main/TRANSLATION_MODELS.md#9-contribute-a-model) first.
+
+        Do not attach the zip to this issue: it is too large for an attachment. Give a public download link instead. The maintainers verify the zip and publish it in [meska/gnobbi-models](https://github.com/meska/gnobbi-models). You do not upload anything there.
+  - type: dropdown
+    id: source-language
+    attributes:
+      label: Source language
+      options:
+        - Arabic (ar)
+        - Chinese (zh)
+        - Dutch (nl)
+        - English (en)
+        - French (fr)
+        - German (de)
+        - Hindi (hi)
+        - Italian (it)
+        - Japanese (ja)
+        - Korean (ko)
+        - Portuguese (pt)
+        - Russian (ru)
+        - Spanish (es)
+        - Swedish (sv)
+        - Turkish (tr)
+        - Vietnamese (vi)
+    validations:
+      required: true
+  - type: dropdown
+    id: target-language
+    attributes:
+      label: Target language
+      description: Must differ from the source language.
+      options:
+        - Arabic (ar)
+        - Chinese (zh)
+        - Dutch (nl)
+        - English (en)
+        - French (fr)
+        - German (de)
+        - Hindi (hi)
+        - Italian (it)
+        - Japanese (ja)
+        - Korean (ko)
+        - Portuguese (pt)
+        - Russian (ru)
+        - Spanish (es)
+        - Swedish (sv)
+        - Turkish (tr)
+        - Vietnamese (vi)
+    validations:
+      required: true
+  - type: input
+    id: upstream-url
+    attributes:
+      label: Source model URL (pinned commit)
+      description: Hugging Face page of the Helsinki-NLP model at a fixed commit, for example https://huggingface.co/Helsinki-NLP/opus-mt-en-nl/tree/426e629e4f3ce6be689b0cf9504ecd0ff8b7e7de
+      placeholder: https://huggingface.co/Helsinki-NLP/opus-mt-<source>-<target>/tree/<commit>
+    validations:
+      required: true
+  - type: input
+    id: upstream-commit
+    attributes:
+      label: Source commit
+      description: The full 40-character commit from the URL above.
+    validations:
+      required: true
+  - type: dropdown
+    id: licence
+    attributes:
+      label: Licence of the model
+      description: The SPDX identifier in the model card's license field. Other licences are reviewed by the maintainers before verification.
+      options:
+        - Apache-2.0
+        - MIT
+        - BSD-2-Clause
+        - BSD-3-Clause
+        - CC-BY-4.0
+        - Other (explain in the next field)
+    validations:
+      required: true
+  - type: input
+    id: licence-url
+    attributes:
+      label: Licence text URL
+      description: Public link to the full text of the licence.
+    validations:
+      required: true
+  - type: input
+    id: zip-url
+    attributes:
+      label: Download link to the zip
+      description: Public HTTPS link that needs no login, and stays available until the maintainers publish the file.
+    validations:
+      required: true
+  - type: input
+    id: zip-sha256
+    attributes:
+      label: Zip SHA-256
+      description: Output of `shasum -a 256 <zip>`.
+    validations:
+      required: true
+  - type: input
+    id: zip-size
+    attributes:
+      label: Zip size in bytes
+      description: Output of `stat -f %z <zip>` on macOS or `stat -c %s <zip>` on Linux.
+    validations:
+      required: true
+  - type: input
+    id: tree-sha256
+    attributes:
+      label: Folder SHA-256 (tree_sha256)
+      description: Output of `python3 tree_sha256.py <folder with the seven files>` from TRANSLATION_MODELS.md, section 9.
+    validations:
+      required: true
+  - type: textarea
+    id: conversion
+    attributes:
+      label: Conversion commands and versions
+      description: The exact commands used, with the versions of Python, uv, CTranslate2 (converter), transformers, torch, sentencepiece and huggingface_hub. Use TRANSLATION_MODELS.md, section 2, as the base.
+    validations:
+      required: true
+  - type: textarea
+    id: quality-proof
+    attributes:
+      label: Quality proof
+      description: Output of `try_pack.py` (TRANSLATION_MODELS.md, section 4) on the zip, with the CTranslate2 and sentencepiece versions. At least three sentences.
+      render: text
+    validations:
+      required: true
+  - type: checkboxes
+    id: confirmations
+    attributes:
+      label: Confirmations
+      options:
+        - label: The model is an OPUS-MT model from Helsinki-NLP, converted from the pinned commit above, and the licence allows redistribution with attribution.
+          required: true
+        - label: The zip has exactly the seven files of TRANSLATION_MODELS.md, section 3, at its root, with LICENSE (full licence text) and NOTICE (source, licence, modification, attribution).
+          required: true
+        - label: The pair is not already in the catalogue, or this issue proposes its replacement.
+          required: true
+        - label: The zip contains no personal data, secrets or private links.
+          required: true
+        - label: I understand the maintainers publish the file in meska/gnobbi-models after verification, and I do not upload it there.
+          required: true

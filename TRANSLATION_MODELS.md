@@ -193,11 +193,30 @@ Speech-to-text uses Whisper models in ggml format. They work like the translatio
 
 Your own models need no pull request: load them as in section 5.
 
-To add a pair to the catalogue:
+To propose a pair for the catalogue, open the [translation model form](https://github.com/meska/gnobbi/issues/new?template=translation-model.yml). This process covers translation models only (sections 1 to 4). Speech models (section 8) are not accepted through it.
 
-1. **Open an issue first** (see [CONTRIBUTING.md](CONTRIBUTING.md)). Include the pair, the upstream commit, the licence, the commands and versions you used, the zip size and its SHA-256, and the folder hash from the script below.
-2. **The maintainer publishes the zip** in the [gnobbi-models](https://github.com/meska/gnobbi-models) releases. The app downloads catalogue translation models only from `github.com/meska/gnobbi-models/releases/download/` (checked in `crates/matrix-desktop/src/models.rs`), so a zip hosted anywhere else cannot be in the catalogue.
-3. **Then a pull request** adds the entry to `crates/matrix-desktop/src/models.rs` (`id`, `license`, `url`, `size`, `sha256`, and the folder hash `tree_sha256`) and the licence line to [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Do not attach the zip to the issue: it is too large. Give a public download link. The form asks for the values checked below.
+
+### Acceptance criteria
+
+A proposal is verified only if all of these hold:
+
+1. **Licence allows redistribution.** The licence is Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause or CC-BY-4.0, with attribution kept. Any other licence is reviewed by the maintainers and refused if it forbids redistribution, for example non-commercial or research-only terms.
+2. **Source is pinned.** The model is an OPUS-MT model from Helsinki-NLP, cited with its URL and its full 40-character commit, and converted from that commit (section 2).
+3. **Pair is valid.** Both languages are among the sixteen in section 6, they differ, and the pair is not already in the catalogue unless the issue proposes its replacement.
+4. **Format follows section 3.** Exactly seven files at the root of the zip, names case-sensitive, no folders, no `__MACOSX`. `LICENSE` holds the full licence text; `NOTICE` holds the source, the licence, the modification and the attribution. The size limits of section 6 hold.
+5. **Checksums match.** The maintainers recompute the zip's SHA-256 and byte size from the downloaded file, and the folder hash from the seven unpacked files (script below). All three must equal the values in the issue.
+6. **Quality proof is reproducible.** Running the commands with the versions in the issue gives the same folder hash, or the issue explains the difference. `try_pack.py` (section 4), run with the stated CTranslate2 and sentencepiece versions, gives the translations in the issue for the sentences given.
+7. **The app accepts it.** Load from file (section 5) accepts the zip.
+8. **The link works.** The download link is public HTTPS, needs no login, and stays up until the file is published.
+
+### How a model is published
+
+1. The maintainers check the criteria and answer on the issue. A refused proposal gets the reason.
+2. On acceptance, the maintainers download the zip and publish it as an asset of a release in [meska/gnobbi-models](https://github.com/meska/gnobbi-models). They choose the release tag; the URL in the app must match it. Contributors do not upload files there.
+3. Then a pull request adds the entry to `crates/matrix-desktop/src/models.rs` (`id`, `license`, `url`, `size`, `sha256`, and the folder hash `tree_sha256`) and the licence line to [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+The app downloads catalogue translation models only from `github.com/meska/gnobbi-models/releases/download/` (checked in `crates/matrix-desktop/src/models.rs`), so a zip hosted anywhere else cannot be in the catalogue.
 
 The folder hash is computed over the seven files, in the order above. Save this as `tree_sha256.py` and run `python3 tree_sha256.py <folder with the seven files>`. The catalogue value of `opus-mt-it-en` is reproduced by it:
 
