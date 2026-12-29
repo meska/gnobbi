@@ -491,6 +491,8 @@ pub struct Session {
     autoplayed: Option<bool>,
     /// Videos in a row autoplay has skipped because they did not load.
     autoplay_skips: u8,
+    /// The user's last step in the viewer went towards the newer items (the lists are newest first); `None` before any step.
+    stepped_newer: Option<bool>,
     /// The video being read ahead of the one that plays.
     precache: Option<EventId>,
     /// Composer (thread or room) that asked for the microphone while the permission prompt was up.
@@ -901,6 +903,7 @@ impl Session {
             viewer_fill_changed: None,
             autoplayed: None,
             autoplay_skips: 0,
+            stepped_newer: None,
             precache: None,
             mic_pending: None,
             new_open: false,
@@ -4452,7 +4455,7 @@ impl Session {
         self.close_viewer();
         self.media.cancel_video_bytes();
         self.viewer_shared = shared;
-        self.autoplayed = None;
+        (self.autoplayed, self.stepped_newer) = (None, None);
         self.media.cancel_original();
         (self.viewer_asked_at, self.viewer_failed_at, self.viewer_retries) = (None, None, 0);
         if !video { self.media.request_original(scope, id.clone()); }
@@ -4565,6 +4568,16 @@ impl Session {
         self.viewer_shared && self.video.supported() && self.shared.as_ref().is_some_and(|s| s.tab == crate::shared::Tab::Videos)
     }
 
+    /// The video autoplay goes to from `items[at]`: the way of the user's last step; before any, towards the older ones,
+    /// or towards the newer ones in a list opened on a date.
+    fn autoplay_following<'a>(&self, items: &'a [crate::viewer::Item], at: usize) -> Option<&'a crate::viewer::Item> {
+        if self.stepped_newer.unwrap_or_else(|| self.shared.as_ref().is_some_and(|s| s.jump.is_some())) {
+            items[..at].iter().rev().find(|i| i.video)
+        } else {
+            items[at + 1..].iter().find(|i| i.video)
+        }
+    }
+
     /// The video right after the one that plays, read ahead while autoplay is on. After the last loaded one the next pages are
     /// asked for now: waiting for the end would leave no time to read it ahead.
     fn precache_target(&mut self) -> Option<EventId> {
@@ -4574,13 +4587,13 @@ impl Session {
         self.video.fullscreen().filter(|(key, view)| *key == id.as_str() && matches!(view.state, Playing | Paused))?;
         let items = self.viewer_items();
         let at = items.iter().position(|i| i.id == *id)?;
-        let next = items[at + 1..].iter().find(|i| i.video).map(|i| i.id.clone());
+        let next = self.autoplay_following(&items, at).map(|i| i.id.clone());
         if next.is_none() { self.shared_more_for_viewer(); }
         next
     }
 
-    /// The viewer's video reached its end, or the one autoplay went to did not load: the next one of the list starts; after the
-    /// last loaded one the next page is asked for. After three in a row that did not load it stays on the error (no network: no burst).
+    /// The viewer's video reached its end, or the one autoplay went to did not load: the following one of the list starts; after
+    /// the last loaded one that way the next page is asked for. After three in a row that did not load it stays on the error (no network: no burst).
     /// Looked at every frame, so it also goes on when that page arrives.
     fn autoplay_next(&mut self, ctx: &egui::Context) {
         if !self.autoplay || !self.autoplay_offered() || crate::suspend::away() { return; }
@@ -4590,7 +4603,7 @@ impl Session {
         let Some(muted) = skipped.or_else(|| self.video.ended(id.as_str())) else { return };
         let items = self.viewer_items();
         let Some(at) = items.iter().position(|i| i.id == id) else { return };
-        match items[at + 1..].iter().find(|i| i.video) {
+        match self.autoplay_following(&items, at) {
             Some(next) => {
                 if skipped.is_none() && !self.video.has(next.id.as_str()) { tracing::warn!("autoplay: the following video was not ready at the end"); }
                 self.autoplay_skips = if skipped.is_some() { self.autoplay_skips + 1 } else { 0 };
@@ -4805,7 +4818,11 @@ impl Session {
         if let Some(item) = at.checked_add_signed(by).and_then(|to| items.get(to)) { self.viewer_go(item); }
     }
 
+    /// The user's own step (arrow or swipe).
     fn viewer_go(&mut self, item: &crate::viewer::Item) {
+        let items = self.viewer_items();
+        let find = |id: &EventId| items.iter().position(|i| i.id == *id);
+        if let (Some(from), Some(to)) = (self.viewer.as_ref().and_then(|v| find(&v.id)), find(&item.id)) { self.stepped_newer = Some(to < from); }
         self.viewer_show(item, None);
     }
 
@@ -6716,6 +6733,92 @@ mod leave_tests {
             assert_eq!((key, view.state, view.muted), ("$b", matrix_desktop::video_player::PlayerState::Playing, mute));
             assert_eq!(a.muted.get(), mute);
         }
+    }
+
+    /// `Autoplay` on `ids`, newest first, with the viewer opened on `ids[at]` of a list reached by a date jump or not.
+    fn autoplay_on(ids: &[&str], at: usize, jumped: bool) -> Autoplay {
+        let mut a = Autoplay::new(true, ids);
+        a.s.shared.as_mut().unwrap().jump = jumped.then_some(1);
+        a.s.open_shared_viewer(EventId::new(ids[at]), true, "a.mp4".into());
+        a.deliver(true);
+        a
+    }
+
+    #[test]
+    fn autoplay_goes_the_way_of_the_users_last_step() {
+        // No step yet: towards the older ones.
+        let mut a = autoplay_on(&["$a", "$b", "$c", "$d", "$e"], 2, false);
+        a.end();
+        assert_eq!(a.at(), "$d");
+        // A step back: towards the newer ones, also after autoplay's own moves.
+        a.s.step_viewer(-1);
+        a.deliver(true);
+        a.end();
+        assert_eq!(a.at(), "$b");
+        a.deliver(true);
+        a.end();
+        assert_eq!(a.at(), "$a");
+        // A step on again: towards the older ones.
+        a.s.step_viewer(1);
+        a.deliver(true);
+        a.end();
+        assert_eq!(a.at(), "$c");
+        // Another opening forgets the step.
+        a.s.step_viewer(-1);
+        a.s.open_shared_viewer(EventId::new("$c"), true, "a.mp4".into());
+        a.deliver(true);
+        a.end();
+        assert_eq!(a.at(), "$d");
+    }
+
+    #[test]
+    fn autoplay_after_a_date_jump_goes_to_the_newer_ones_until_the_user_steps_back() {
+        let mut a = autoplay_on(&["$a", "$b", "$c"], 1, true);
+        a.end();
+        assert_eq!(a.at(), "$a");
+        drop(a);
+        let mut a = autoplay_on(&["$a", "$b", "$c", "$d"], 1, true);
+        a.s.step_viewer(1);
+        a.deliver(true);
+        a.end();
+        assert_eq!(a.at(), "$d");
+    }
+
+    #[test]
+    fn autoplay_follows_an_arrow_key() {
+        let mut a = autoplay_on(&["$a", "$b", "$c", "$d"], 2, false);
+        let events = vec![egui::Event::Key { key: egui::Key::ArrowLeft, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }];
+        let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280., 800.))), events, ..Default::default() };
+        a.ctx.run_ui(raw, |ui| a.s.show_viewer(ui.ctx())).textures_delta.clear();
+        assert_eq!(a.at(), "$b");
+        a.deliver(true);
+        a.end();
+        assert_eq!(a.at(), "$a");
+    }
+
+    #[test]
+    fn autoplay_reads_ahead_the_way_it_goes() {
+        let mut a = autoplay_on(&["$a", "$b", "$c"], 1, true);
+        a.serve(&[]);
+        assert!(a.s.video.has("$a") && !a.s.video.has("$c"));
+    }
+
+    #[test]
+    fn autoplay_towards_the_newer_ones_reads_their_pages_and_stops_at_the_live_end() {
+        let mut a = autoplay_on(&["$b", "$c"], 0, true);
+        let newer_asked = |a: &mut Autoplay| std::mem::take(&mut a.s.op_queue).iter().filter(|c| matches!(c, OperationCommand::NewerSharedMedia)).count();
+        newer_asked(&mut a);
+        a.s.shared.as_mut().unwrap().newer = MoreHits::Available;
+        a.end();
+        assert_eq!((newer_asked(&mut a), a.at()), (1, "$b"), "a page is still to come: not the end");
+        let shared = a.s.shared.as_mut().unwrap();
+        shared.items.insert(0, shared_video("$a"));
+        shared.newer = MoreHits::None;
+        a.frames();
+        assert_eq!(a.at(), "$a");
+        a.deliver(true);
+        a.end();
+        assert_eq!((newer_asked(&mut a), a.at()), (0, "$a"));
     }
 
     #[test]
