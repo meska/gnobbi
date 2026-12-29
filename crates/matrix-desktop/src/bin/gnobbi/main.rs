@@ -104,6 +104,8 @@ mod roomedit;
 mod space;
 mod stickers;
 mod screen_awake;
+#[cfg(any(debug_assertions, feature = "test-hooks"))]
+mod scroll_bench;
 mod scroll_keys;
 mod secret_clip;
 mod session;
@@ -3967,6 +3969,10 @@ fn init_tracing(dir: Option<&std::path::Path>) {
 }
 
 fn main() -> eframe::Result {
+    #[cfg(any(debug_assertions, feature = "test-hooks"))]
+    if let Some(dir) = matrix_desktop::hooks::var_os("GNOBBI_SCROLL_BENCH") {
+        return scroll_bench::run(dir.into());
+    }
     // Before any TLS use: with livekit linked rustls has two providers and panics without a choice.
     #[cfg(feature = "calls")]
     matrix_desktop::call::install_crypto_provider();

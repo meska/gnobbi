@@ -187,6 +187,12 @@ impl DemoHistory {
             .map(|e| e.id.clone())
     }
 
+    /// Test hook: a benchmark puts media on the fixture rows.
+    #[cfg(any(debug_assertions, feature = "test-hooks"))]
+    pub fn events_mut(&mut self) -> &mut [DemoEvent] {
+        &mut self.events
+    }
+
     pub fn scope(&self) -> &RoomScope {
         &self.scope
     }
