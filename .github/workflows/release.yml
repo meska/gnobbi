@@ -156,10 +156,11 @@ jobs:
       - name: System packages
         run: |
           sudo apt-get update
+          # libunwind-dev by name: the runner image ships libunwind-14-dev, and apt will not swap it on its own for GStreamer.
           sudo apt-get install -y --no-install-recommends pkg-config libssl-dev libdbus-1-dev libsecret-1-dev \
             libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libx11-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev \
             libxcb-xfixes0-dev libgtk-3-dev libasound2-dev squashfs-tools \
-            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
+            libunwind-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
       - name: libwebrtc (voice calls)
         if: matrix.calls
         uses: actions/cache/restore@v5
