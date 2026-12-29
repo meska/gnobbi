@@ -83,6 +83,7 @@ fn decode_ogg_vorbis(bytes: &[u8], max_secs: Option<u32>) -> Result<DecodedAudio
     let setup = next().ok().flatten().ok_or(BAD)?;
     let setup = header::read_header_setup(&setup.data, channels, (ident.blocksize_0, ident.blocksize_1)).map_err(|_| BAD)?;
     let mut window = audio::PreviousWindowRight::new();
+    let ceiling = max_secs.map_or(u64::MAX, |s| u64::from(rate) * u64::from(s)).min(MAX_VORBIS_SAMPLES as u64) as usize;
     let mut samples = Zeroizing::new(Vec::<f32>::new());
     while let Some(packet) = next().map_err(|_| MediaError::Failed)? {
         let block = audio::read_audio_packet(&ident, &setup, &packet.data, &mut window).map_err(|_| MediaError::Failed)?;
@@ -90,8 +91,15 @@ fn decode_ogg_vorbis(bytes: &[u8], max_secs: Option<u32>) -> Result<DecodedAudio
         let length = block.first().map_or(0, |channel| channel.len());
         let total = samples.len() + length;
         // Silence costs a few bytes a second: the samples are bounded whatever the file's size.
-        if total > MAX_VORBIS_SAMPLES || max_secs.is_some_and(|s| total as u64 > u64::from(rate) * u64::from(s)) {
+        if total > ceiling {
             return Err(LimitedDecodeError::TooLong);
+        }
+        // A growing `Vec` holds the old and the new buffer at once: past a sixteenth of the ceiling, take all of it.
+        if total > samples.capacity() {
+            let next = total.max(samples.capacity() * 2);
+            let next = if next > ceiling / 16 { ceiling } else { next };
+            let more = next - samples.len();
+            samples.reserve_exact(more);
         }
         samples.extend((0..length).map(|i| block.iter().map(|channel| f32::from(channel[i]) / 32768.0).sum::<f32>() / f32::from(channels)));
         // The last page says where the sound ends inside its last block.

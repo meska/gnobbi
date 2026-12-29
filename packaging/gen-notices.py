@@ -22,6 +22,11 @@ ANNOTATIONS = {
         "link preview without retries; login keeps the client's request config; configurable request retries for room joins); provenance, "
         "modified files and license in vendor/matrix-sdk-0.21.0/GNOBBI-PATCH.md, "
         "LICENSE and vendor/matrix-sdk-0.21.0.patch.",
+    ("lewton", "0.10.2"):
+        "https://github.com/RustAudio/lewton — vendored with a local patch "
+        "(the codebooks of a setup header are bounded before anything is allocated); provenance, "
+        "modified file and license in vendor/lewton-0.10.2/GNOBBI-PATCH.md, "
+        "LICENSE and vendor/lewton-0.10.2.patch.",
     ("whisper-rs-sys", "0.15.0"):
         "https://codeberg.org/tazz4843/whisper-rs — bundles whisper.cpp and ggml "
         "(MIT), see \"Native code\" below.",

@@ -101,6 +101,115 @@ fn a_hostile_vorbis_setup_in_a_webm_costs_nothing() {
     }
 }
 
+/// LSB-first bits, as Vorbis packs them.
+struct Bits(Vec<u8>, usize);
+
+impl Bits {
+    fn put(&mut self, value: u32, bits: u32) {
+        for i in 0..bits {
+            if self.1 % 8 == 0 {
+                self.0.push(0);
+            }
+            *self.0.last_mut().unwrap() |= (((value >> i) & 1) as u8) << (self.1 % 8);
+            self.1 += 1;
+        }
+    }
+}
+
+/// A complete, valid setup header. Each codebook is (dimensions, entries = 2^length, length, lookup type).
+/// One floor without partitions, one residue without value books, a short and a long mode, no coupling.
+fn setup(books: &[(u32, u32, u32, u32)]) -> Vec<u8> {
+    let mut w = Bits(b"\x05vorbis".to_vec(), 0);
+    w.put(books.len() as u32 - 1, 8);
+    for &(dimensions, entries, length, lookup) in books {
+        w.put(0x56_4342, 24);
+        w.put(dimensions, 16);
+        w.put(entries, 24);
+        w.put(1, 1); // ordered
+        w.put(length - 1, 5);
+        w.put(entries, 32 - entries.leading_zeros());
+        w.put(lookup, 4);
+        if lookup == 1 {
+            w.put(0, 32);
+            w.put(0, 32);
+            w.put(0, 5); // 1 bit values, no sequence
+            let values = match dimensions {
+                0 => 0, // the decoder would ask for u32::MAX of them
+                d => (1u32..).take_while(|r| r.checked_pow(d).is_some_and(|p| p <= entries)).count(),
+            };
+            for _ in 0..values {
+                w.put(1, 1);
+            }
+        }
+    }
+    for (value, bits) in [
+        (0, 6), (0, 16), // one time transform
+        (0, 6), (1, 16), (0, 5), (0, 2), (4, 4), // one floor of type 1
+        (0, 6), (1, 16), (0, 24), (0, 24), (31, 24), (0, 6), (0, 8), (0, 3), (0, 1), // one residue
+        (0, 6), (0, 16), (0, 1), (0, 1), (0, 2), (0, 8), (0, 8), (0, 8), // one mapping
+        (1, 6), (0, 1), (0, 16), (0, 16), (0, 8), (1, 1), (0, 16), (0, 16), (0, 8), // two modes
+        (1, 1),
+    ] {
+        w.put(value, bits);
+    }
+    w.0
+}
+
+#[test]
+fn each_codebook_ceiling_stands_on_its_own() {
+    let parse = |books: &[(u32, u32, u32, u32)]| {
+        let header = setup(books);
+        cheap("setup", || lewton::header::read_header_setup(&header, 2, (6, 13)).is_ok())
+    };
+    // Exactly 2^17 entries and 2^20 values pass: the headers below are refused for the one thing they add.
+    assert!(parse(&[(1, 1 << 16, 16, 0), (15, 1 << 16, 16, 1)]));
+    assert!(!parse(&[(1, 1 << 16, 16, 0), (1, 1 << 16, 16, 1), (1, 2, 1, 1)]), "entries");
+    assert!(!parse(&[(1, 64, 6, 0), (4096, 512, 9, 1)]), "values");
+    assert!(!parse(&[(1, 64, 6, 0), (0, 1, 1, 1)]), "no dimensions");
+}
+
+/// An Ogg/Vorbis file of `packets` silent long blocks, one byte each: 4096 samples a packet after the first.
+fn silent_ogg(channels: u8, rate: u32, packets: usize) -> Vec<u8> {
+    use ogg::writing::PacketWriteEndInfo as End;
+    let mut ident = b"\x01vorbis\0\0\0\0".to_vec();
+    ident.push(channels);
+    ident.extend(rate.to_le_bytes());
+    ident.extend([0; 12]);
+    ident.extend([6 | 13 << 4, 1]);
+    let mut writer = ogg::PacketWriter::new(Vec::new());
+    let mut put = |data: Vec<u8>, end| writer.write_packet(data.into_boxed_slice(), 1, end, 0).unwrap();
+    put(ident, End::EndPage);
+    put(b"\x03vorbis".to_vec(), End::NormalPacket);
+    put(setup(&[(1, 64, 6, 0)]), End::EndPage);
+    for _ in 1..packets {
+        put(vec![2], End::NormalPacket);
+    }
+    // The last page's position is past the sound, so nothing is trimmed.
+    writer.write_packet(Box::new([2]), 1, End::EndStream, u64::MAX >> 1).unwrap();
+    writer.into_inner()
+}
+
+#[test]
+fn ogg_vorbis_takes_one_to_eight_channels() {
+    for channels in [1, 8] {
+        assert_eq!(crate::audio_file::decode_audio(&silent_ogg(channels, 44_100, 3)).unwrap().samples.len(), 8_192);
+    }
+    for channels in [0, 9, 255] {
+        let got = crate::audio_file::decode_audio(&silent_ogg(channels, 44_100, 3));
+        assert!(matches!(got, Err(crate::media::MediaError::UnsupportedType)), "{channels}");
+    }
+}
+
+#[test]
+fn a_long_silent_ogg_vorbis_stops_at_the_sample_ceiling_without_taking_much_more() {
+    let ogg = silent_ogg(1, 192_000, crate::media::MAX_SAVE_BYTES / 4 / 4096 + 2);
+    LIVE.set((0, 0));
+    let got = crate::audio_file::decode_audio(&ogg).map(|a| a.samples.len());
+    let highest = LIVE.get().1;
+    assert!(matches!(got, Err(crate::media::MediaError::TooLarge)), "{got:?}");
+    assert!(highest < 300_000_000, "{highest} bytes");
+}
+
 /// `vorbis_tone.ogg` with its header packets (0 identification, 1 comment, 2 setup) passed through `change`.
 fn ogg_with(change: impl Fn(usize, &mut Vec<u8>)) -> Vec<u8> {
     use ogg::writing::PacketWriteEndInfo as End;
