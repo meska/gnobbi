@@ -65,6 +65,26 @@ The binary is `target/debug/gnobbi`. On macOS the feature is `mac-vault`, on Win
 
 On Linux the build needs `pkg-config` and system headers; the reference environment (Debian 12) has `build-essential pkg-config libssl-dev libwayland-dev libxkbcommon-dev libasound2-dev libudev-dev libvulkan-dev libdbus-1-dev` installed. At runtime the GPU/Vulkan/Wayland libraries come from the host.
 
+### Linux video helper
+
+In-app video needs the `gnobbi-video-gst` helper next to `gnobbi` (GStreamer comes from the system). Build the helper first and pin its length and SHA-256 into the app:
+
+```sh
+cargo build --locked -p gnobbi-video-gst --profile dist
+H=target/dist/gnobbi-video-gst
+GNOBBI_VIDEO_HELPER_LEN=$(stat -c%s "$H") GNOBBI_VIDEO_HELPER_SHA256=$(sha256sum "$H" | cut -d' ' -f1) \
+  cargo build --locked -p matrix-desktop --features linux-vault --profile dist
+```
+
+Do not change the helper afterwards (no `strip`, no repackaging tool that rewrites it). Check a package, without a display:
+
+```sh
+./gnobbi --self-check                                        # unpacked tar.gz
+./Gnobbi-x86_64.AppImage --appimage-extract-and-run --self-check   # AppImage, no FUSE needed
+```
+
+Exit code: `0` the pair matches, `1` the app was built without a valid pin, `2` the helper is missing, `3` the helper differs from the pin (length, SHA-256, or not an executable regular file).
+
 ### Tests
 
 ```sh

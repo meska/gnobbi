@@ -53,6 +53,19 @@ fn packaged_location() -> Result<(std::path::PathBuf, Pin), VideoError> {
     Ok((path, Pin { len, sha256 }))
 }
 
+/// Exit code of `gnobbi --self-check`: 0 the pair matches, 1 this build has no valid pin,
+/// 2 the helper is missing, 3 the helper is not the pinned one (length, SHA-256, or not an executable file).
+/// Reads files only: no display, no GStreamer.
+pub fn self_check() -> i32 {
+    check(packaged_location())
+}
+
+fn check(location: Result<(std::path::PathBuf, Pin), VideoError>) -> i32 {
+    let Ok((path, pin)) = location else { return 1 };
+    if matches!(std::fs::symlink_metadata(&path), Err(e) if e.kind() == std::io::ErrorKind::NotFound) { return 2; }
+    if verify_helper(&path, &pin).is_err() { 3 } else { 0 }
+}
+
 pub fn packaged_probe() -> Result<(), VideoError> {
     let (path, pin) = packaged_location()?;
     probe(&path, &pin, std::time::Duration::from_secs(15))
@@ -294,6 +307,34 @@ impl Drop for Session { fn drop(&mut self) { self.close(); } }
 #[cfg(test)]
 mod thread_failure_tests {
     use super::*;
+
+    #[test]
+    fn self_check_codes() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("gnobbi-video-gst");
+        let pin = Pin { len: 6, sha256: Sha256::digest(b"helper").into() };
+        let code = |pin: &Pin| check(Ok((path.clone(), pin.clone())));
+        assert_eq!(check(Err(VideoError::Unavailable)), 1);
+        assert_eq!(code(&pin), 2);
+        std::fs::write(&path, b"helper").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(code(&pin), 0);
+        assert_eq!(code(&Pin { len: 7, ..pin.clone() }), 3);
+        assert_eq!(code(&Pin { sha256: [0; 32], ..pin.clone() }), 3);
+    }
+
+    // The AppImage (and cargo itself) set LD_LIBRARY_PATH and friends: the helper must get none of it,
+    // so it loads the system GStreamer.
+    #[test]
+    fn helper_child_inherits_no_environment() {
+        assert!(std::env::vars_os().next().is_some(), "the parent has an environment to leak");
+        let path = Path::new("/usr/bin/cat");
+        let bytes = std::fs::read(path).unwrap();
+        let pin = Pin { len: bytes.len() as u64, sha256: Sha256::digest(&bytes).into() };
+        let session = Session::start(path, &pin, std::time::Duration::from_secs(3)).unwrap();
+        assert_eq!(std::fs::read(format!("/proc/{}/environ", session.child.id())).unwrap(), Vec::<u8>::new());
+    }
 
     #[test]
     fn reader_spawn_failure_closes_and_reaps_child_without_retry() {
