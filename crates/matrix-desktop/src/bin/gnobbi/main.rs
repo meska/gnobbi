@@ -3291,7 +3291,7 @@ impl App {
         #[cfg(feature = "calls")]
         let new = new.or_else(|| call_audio::page(ui.ctx(), &mut self.rail, &self.prefs, self.dirs.as_ref(), t));
         #[cfg(feature = "calls")]
-        call_test::page(ui.ctx(), &mut self.rail, t);
+        call_test::page(ui.ctx(), &mut self.rail, &self.prefs.call_audio, t);
         // Drawn after the settings, which stay under them on a phone.
         #[cfg(feature = "stt-whisper")]
         let new = transcription::pages(ui.ctx(), &mut self.rail, &self.prefs, self.dirs.as_ref(), t).or(new);

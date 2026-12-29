@@ -212,6 +212,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - embed-resource 3.0.12 — MIT — https://github.com/nabijaczleweli/rust-embed-resource
 - emojis 0.9.1 — (MIT OR Apache-2.0) AND Unicode-3.0 — https://github.com/rossmacarthur/emojis
 - endi 1.1.1 — MIT — https://github.com/zeenix/endi
+- enum-primitive-derive 0.3.0 — MIT — https://gitlab.com/cardoe/enum-primitive-derive.git
 - enumflags2 0.7.12 — MIT OR Apache-2.0 — https://github.com/meithecatte/enumflags2
 - enumflags2_derive 0.7.12 — MIT OR Apache-2.0 — https://github.com/meithecatte/enumflags2
 - env_filter 0.1.4 — MIT OR Apache-2.0 — https://github.com/rust-cli/env_logger
@@ -262,6 +263,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - fs4 0.13.1 — MIT OR Apache-2.0 — https://github.com/al8n/fs4-rs
 - fs4 1.1.1 — MIT OR Apache-2.0 — https://github.com/al8n/fs4
 - fs_extra 1.3.0 — MIT — https://github.com/webdesus/fs_extra
+- futures 0.3.34 — MIT OR Apache-2.0 — https://github.com/rust-lang/futures-rs
 - futures-channel 0.3.34 — MIT OR Apache-2.0 — https://github.com/rust-lang/futures-rs
 - futures-core 0.3.34 — MIT OR Apache-2.0 — https://github.com/rust-lang/futures-rs
 - futures-executor 0.3.34 — MIT OR Apache-2.0 — https://github.com/rust-lang/futures-rs
@@ -596,6 +598,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - prost-types 0.14.4 — Apache-2.0 — https://github.com/tokio-rs/prost
 - pulldown-cmark 0.13.6 — MIT — https://github.com/raphlinus/pulldown-cmark
 - pulldown-cmark-escape 0.11.0 — MIT — https://github.com/raphlinus/pulldown-cmark
+- pulseaudio 0.3.2 — MIT — https://github.com/colinmarc/pulseaudio-rs
 - pxfm 0.1.30 — BSD-3-Clause OR Apache-2.0 — https://github.com/awxkee/pxfm
 - qrcode 0.15.0 — MIT OR Apache-2.0 — https://github.com/kennytm/qrcode-rust
 - quick-error 2.0.1 — MIT/Apache-2.0 — http://github.com/tailhook/quick-error

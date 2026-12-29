@@ -141,18 +141,24 @@ impl AudioOutput {
     /// Open the default output at the note's own rate and start pulling. One line when there
     /// is no device or no supported sample format.
     pub fn start(player: Player) -> Result<Self, &'static str> {
-        use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+        Self::start_on(None, player)
+    }
+
+    /// Like `start`, on the output chosen in «Audio» while it is plugged in.
+    pub fn start_on(speaker: Option<&str>, player: Player) -> Result<Self, &'static str> {
+        use cpal::traits::{DeviceTrait, StreamTrait};
         let rate = player.rate();
         // Before the device is read and the stream starts: the note plays in Playback.
         let hold = player.active().then(Hold::voice);
         let player = Arc::new(Mutex::new(player));
-        let device = cpal::default_host().default_output_device().ok_or(no_out())?;
+        let device = crate::audio_device::output(speaker).ok_or(no_out())?;
         let supported = device.default_output_config().map_err(|_| no_out())?;
         let channels = usize::from(supported.channels()).max(1);
         let format = supported.sample_format();
         let mut config: cpal::StreamConfig = supported.into();
         // Ask for the note's own rate so nothing is resampled; a device that refuses fails here.
         config.sample_rate = rate;
+        crate::audio_device::short_buffer(&device, &mut config);
         let stream = match format {
             cpal::SampleFormat::F32 => build::<f32>(&device, config, channels, player.clone()),
             cpal::SampleFormat::I16 => build::<i16>(&device, config, channels, player.clone()),

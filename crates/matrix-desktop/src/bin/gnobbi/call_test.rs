@@ -3,6 +3,7 @@
 use crate::list::rgb;
 use eframe::egui::{self, RichText};
 use matrix_desktop::audio_player::{AudioOutput, Player};
+use matrix_domain::call::AudioSettings;
 use matrix_desktop::call_state::{ServerTest, TestFailure};
 use matrix_desktop::voice_recorder::Recorder;
 use matrix_desktop::{DesignTokens, i18n};
@@ -22,6 +23,8 @@ enum Mic {
 #[derive(Default)]
 pub struct State {
     mic: Mic,
+    /// What «Audio» chose, copied in by the page.
+    audio: AudioSettings,
     /// The server test of the shown account, copied in by the window.
     pub server: Option<ServerTest>,
     /// A call runs, or a voice note has the microphone: nothing starts.
@@ -48,8 +51,8 @@ impl State {
 
     fn press(&mut self, ctx: &egui::Context) {
         self.mic = match std::mem::take(&mut self.mic) {
-            Mic::Idle | Mic::Failed(_) => record(ctx),
-            Mic::Recording(recorder) => play(recorder),
+            Mic::Idle | Mic::Failed(_) => record(ctx, self.audio.microphone.as_deref()),
+            Mic::Recording(recorder) => play(recorder, self.audio.speaker.as_deref()),
             Mic::Playing(_) => Mic::Idle,
         };
     }
@@ -76,28 +79,28 @@ impl State {
     }
 }
 
-fn record(ctx: &egui::Context) -> Mic {
+fn record(ctx: &egui::Context, microphone: Option<&str>) -> Mic {
     // shortcut: on a phone the first tap only raises the permission prompt, a second one records.
     #[cfg(target_os = "android")]
     if !crate::pick::mic_allowed() {
         return Mic::Idle;
     }
     let ctx = ctx.clone();
-    match Recorder::start(10 << 20, move || ctx.request_repaint()) {
+    match Recorder::start_on(microphone, 10 << 20, move || ctx.request_repaint()) {
         Ok(recorder) => Mic::Recording(recorder),
         Err(matrix_desktop::voice_recorder::PERMISSION_PENDING) => Mic::Idle,
         Err(line) => Mic::Failed(line),
     }
 }
 
-fn play(recorder: Recorder) -> Mic {
+fn play(recorder: Recorder, speaker: Option<&str>) -> Mic {
     let (samples, rate) = recorder.finish();
     if samples.is_empty() {
         return Mic::Failed(i18n::t("No audio recorded"));
     }
     let samples = samples.into_iter().map(|s| f32::from(s) / f32::from(i16::MAX)).collect();
     // shortcut: played at the microphone's own rate; resample if an output ever refuses it.
-    match AudioOutput::start(Player::new(samples, rate)) {
+    match AudioOutput::start_on(speaker, Player::new(samples, rate)) {
         Ok(out) => Mic::Playing(out),
         Err(line) => Mic::Failed(line),
     }
@@ -164,13 +167,14 @@ fn draw(ui: &mut egui::Ui, mic: Meter, server: Option<ServerTest>, busy: bool, t
     (mic_pressed, server_pressed)
 }
 
-pub fn page(ctx: &egui::Context, rail: &mut crate::rail::State, t: &DesignTokens) {
+pub fn page(ctx: &egui::Context, rail: &mut crate::rail::State, audio: &AudioSettings, t: &DesignTokens) {
     // Left by «‹», by the swipe or by another drawer: nothing keeps recording or playing behind.
     if !rail.call_test_open {
         rail.call_test.mic = Mic::Idle;
     }
     let mut back = false;
     let state = &mut rail.call_test;
+    state.audio.clone_from(audio);
     let closed = crate::rail::drawer_back(ctx, rail.panel, "call-test-drawer", i18n::t("Call test"), rail.call_test_open, t, Some(&mut back), |ui, rect| {
         crate::settings::page_body(ui, rect, |ui| rows(ui, state, t));
     });
@@ -292,7 +296,7 @@ mod tests {
         let mut rail = crate::rail::State { call_test: State { mic: Mic::Failed("x"), ..Default::default() }, call_test_open: true, panel, ..Default::default() };
         let mut frame = |rail: &mut crate::rail::State| {
             let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(436., 600.))), ..Default::default() };
-            let mut out = ctx.run_ui(input, |ui| page(ui.ctx(), rail, &matrix_desktop::DARK));
+            let mut out = ctx.run_ui(input, |ui| page(ui.ctx(), rail, &Default::default(), &matrix_desktop::DARK));
             out.textures_delta.clear();
         };
         frame(&mut rail);

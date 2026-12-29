@@ -655,7 +655,7 @@ mod tests {
                         crate::metrics::apply(ui.ctx(), &saved, 1.);
                         super::show(ui.ctx(), rail, &saved, false, None, &matrix_desktop::DARK);
                         crate::call_audio::page(ui.ctx(), rail, &saved, None, &matrix_desktop::DARK);
-                        crate::call_test::page(ui.ctx(), rail, &matrix_desktop::DARK);
+                        crate::call_test::page(ui.ctx(), rail, &saved.call_audio, &matrix_desktop::DARK);
                     });
                     out.textures_delta.clear();
                     let mut seen = vec![];

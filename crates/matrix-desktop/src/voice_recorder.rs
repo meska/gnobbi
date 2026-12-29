@@ -1,7 +1,7 @@
 //! Microphone capture (cpal) into mono 16-bit samples; encoding lives in `matrix_desktop::voice`.
 use cpal::{
     FromSample, Sample, SampleFormat, SizedSample,
-    traits::{DeviceTrait, HostTrait, StreamTrait},
+    traits::{DeviceTrait, StreamTrait},
 };
 use crate::audio_session::Hold;
 use std::sync::{Arc, Mutex};
@@ -130,7 +130,12 @@ fn no_mic() -> &'static str {
 
 impl Recorder {
     /// Starts capturing from the default input device; the error is the one line shown to the user.
-    pub fn start(upload_limit: u64, _repaint: impl Fn() + Send + 'static) -> Result<Self, &'static str> {
+    pub fn start(upload_limit: u64, repaint: impl Fn() + Send + 'static) -> Result<Self, &'static str> {
+        Self::start_on(None, upload_limit, repaint)
+    }
+
+    /// Like `start`, from the microphone chosen in «Audio» while it is plugged in.
+    pub fn start_on(microphone: Option<&str>, upload_limit: u64, _repaint: impl Fn() + Send + 'static) -> Result<Self, &'static str> {
         // A failed start drops it, which gives the session back.
         let hold = Hold::recording();
         #[cfg(target_os = "ios")]
@@ -138,7 +143,7 @@ impl Recorder {
             mic_permission(_repaint)?;
             record_session()?;
         }
-        let device = cpal::default_host().default_input_device().ok_or(no_mic())?;
+        let device = crate::audio_device::input(microphone).ok_or(no_mic())?;
         let config = device.default_input_config().map_err(|_| no_mic())?;
         let channels = usize::from(config.channels()).max(1);
         let rate = config.sample_rate();
@@ -148,7 +153,8 @@ impl Recorder {
         let max = crate::max_note_samples(rate, upload_limit);
         let err = |_| {};
         let format = config.sample_format();
-        let config = config.into();
+        let mut config: cpal::StreamConfig = config.into();
+        crate::audio_device::short_buffer(&device, &mut config);
         let stream = match format {
             SampleFormat::F32 => device.build_input_stream(
                 config,

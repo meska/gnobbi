@@ -149,6 +149,7 @@ pub use links::{
     LinkConfirmation, LinkConfirmationRequest, MessageLink, SafeWebUrl, message_links, open_url, open_with,
 };
 mod voice;
+mod audio_device;
 pub mod audio_player;
 #[cfg(target_os = "linux")]
 pub mod linux_video_playback;
