@@ -32,6 +32,8 @@ The catalogue pairs and their licences are in [THIRD_PARTY_NOTICES.md](THIRD_PAR
 
 ## 2. Convert to CTranslate2 int8
 
+The commands need [uv](https://docs.astral.sh/uv/getting-started/installation/), `curl`, `zip` and `unzip` (with `zipinfo`), on macOS or Linux. On Debian or Ubuntu, `curl`, `zip` and `unzip` come from `apt install curl zip unzip`; a minimal system may not have them.
+
 The example converts `opus-mt-en-nl` at commit `426e629e4f3ce6be689b0cf9504ecd0ff8b7e7de` into a pack that is not in the catalogue. Save this as `build_pack.sh` in an empty folder and run `bash build_pack.sh`:
 
 ```sh
