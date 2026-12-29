@@ -928,7 +928,7 @@ mod tests {
             let mut e = super::test_media("$t:x", matrix_engine::history::MediaKind::File, "File", None);
             (e.media, e.text, e.outgoing) = (None, "see you tomorrow at the office".into(), false);
             let mut run = Run::default();
-            run.configure(&[e.id.scope.room_id.as_str().to_owned()].into(), Some("it"));
+            run.configure(&matrix_desktop::Preferences { translate_rooms: [e.id.scope.room_id.as_str().to_owned()].into(), ..Default::default() }, Some("it"));
             let ctx = crate::icons::test_context();
             ctx.enable_accesskit();
             // One frame of the row: the texts painted and where the link is.

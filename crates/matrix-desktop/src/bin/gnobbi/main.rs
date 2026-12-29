@@ -1013,7 +1013,7 @@ impl eframe::App for App {
         #[cfg(feature = "mt-local")]
         {
             let to = self.prefs.translate_to.as_deref().and_then(msg_translate::served).or_else(|| msg_translate::served(i18n::current()));
-            session.translate.configure(&self.prefs.translate_rooms, to);
+            session.translate.configure(&self.prefs, to);
         }
         session.presence_event = presence;
         session.watching = watching;

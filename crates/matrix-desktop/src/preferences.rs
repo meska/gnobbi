@@ -522,6 +522,12 @@ pub struct Preferences {
     pub translate_to: Option<String>,
     /// The language last chosen to translate what is written, by room.
     pub translate_out: std::collections::BTreeMap<String, String>,
+    /// «Translate into» picked on the translation bar, by room; else `translate_to`.
+    pub translate_into: std::collections::BTreeMap<String, String>,
+    /// Languages never translated by themselves, in any room.
+    pub translate_skip: BTreeSet<String>,
+    /// Rooms where the translation bar was hidden.
+    pub translate_hidden: BTreeSet<String>,
 }
 
 /// The sizes «Cache dei media» offers, in MiB: 500 MB, 1, 2, 5, 10 GB.
@@ -575,6 +581,9 @@ impl Default for Preferences {
             translate_rooms: BTreeSet::new(),
             translate_to: None,
             translate_out: Default::default(),
+            translate_into: Default::default(),
+            translate_skip: Default::default(),
+            translate_hidden: Default::default(),
         }
     }
 }
@@ -764,6 +773,12 @@ impl Preferences {
             translate_to: map.get("translate_to").and_then(Value::as_str).map(str::to_owned),
             translate_out: map.get("translate_out").and_then(Value::as_object)
                 .map(|m| m.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned()))).collect()).unwrap_or_default(),
+            translate_into: map.get("translate_into").and_then(Value::as_object)
+                .map(|m| m.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned()))).collect()).unwrap_or_default(),
+            translate_skip: map.get("translate_skip").and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect()).unwrap_or_default(),
+            translate_hidden: map.get("translate_hidden").and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect()).unwrap_or_default(),
             no_recovery_offer_accounts: map
                 .get("no_recovery_offer")
                 .and_then(Value::as_array)
@@ -843,6 +858,9 @@ impl Preferences {
         }
         // Outside the literal above: one more key there passes the macro's recursion limit.
         map.insert("video_viewer_fill".into(), json!(self.video_viewer_fill));
+        map.insert("translate_into".into(), json!(self.translate_into));
+        map.insert("translate_skip".into(), json!(self.translate_skip));
+        map.insert("translate_hidden".into(), json!(self.translate_hidden));
     }
 }
 

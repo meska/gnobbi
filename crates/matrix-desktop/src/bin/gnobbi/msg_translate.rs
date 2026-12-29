@@ -5,8 +5,10 @@ use crate::speech_job::{Order, TranslationUpdate, download_error, missing_models
 use matrix_desktop::{AppDirs, DemoEvent};
 use matrix_domain::{RoomScope, ScopedTimelineId, TimelineId};
 use matrix_engine::{rich_text::{Style, StyleSpan}, transcribe::{self, Lang, SttError}, translate};
-use std::{collections::{BTreeSet, HashMap, VecDeque}, hash::{Hash, Hasher}, ops::Range, sync::{Arc, atomic::{AtomicBool, Ordering}}};
+use std::{collections::{BTreeMap, BTreeSet, HashMap, VecDeque}, hash::{Hash, Hasher}, ops::Range, sync::{Arc, atomic::{AtomicBool, Ordering}}};
 use zeroize::Zeroizing;
+
+mod top_bar;
 
 /// Set on the job ids of messages: the voice notes count up from zero on the same worker.
 pub const JOBS: u64 = 1 << 63;
@@ -61,6 +63,9 @@ pub struct Entry {
     /// The user chose to see what was written.
     original: bool,
     asked: bool,
+    from: Option<&'static str>,
+    /// Left alone because its language is on the list of those not to translate.
+    skipped: bool,
 }
 
 /// A message the timeline drew and nobody translated yet.
@@ -96,6 +101,9 @@ pub struct Frame {
     /// Rooms with «Translate automatically» on.
     auto: Arc<BTreeSet<String>>,
     to: Option<&'static str>,
+    /// «Translate into» by room, over `to`.
+    into: Arc<BTreeMap<String, String>>,
+    skip: Arc<BTreeSet<String>>,
     pub wanted: Vec<Wanted>,
     pub click: Option<(DemoEvent, Click)>,
 }
@@ -103,12 +111,23 @@ pub struct Frame {
 impl Frame {
     /// The same translations for another drawing of a row: nothing is asked or clicked through it.
     pub fn frame(&self) -> Frame {
-        Frame { rows: self.rows.clone(), auto: self.auto.clone(), to: self.to, wanted: Vec::new(), click: None }
+        Frame { rows: self.rows.clone(), auto: self.auto.clone(), to: self.to, into: self.into.clone(), skip: self.skip.clone(), wanted: Vec::new(), click: None }
     }
 
+    fn to_for(&self, room: &str) -> Option<&'static str> {
+        self.into.get(room).and_then(|code| served(code)).or(self.to)
+    }
+
+    fn skips(&self, from: Option<&str>) -> bool {
+        from.is_some_and(|from| self.skip.contains(from))
+    }
+
+    /// What holds now: asked for from the menu, or in a room that translates with the list unchanged for it.
     fn entry(&self, e: &DemoEvent) -> Option<&Entry> {
-        let to = self.to?;
-        self.rows.get(&e.id).filter(|x| x.to == to && x.mark == mark(e) && !e.redacted && !e.utd)
+        let room = e.id.scope.room_id.as_str();
+        let to = self.to_for(room)?;
+        self.rows.get(&e.id).filter(|x| x.to == to && x.mark == mark(e) && !e.redacted && !e.utd
+            && (x.asked || self.auto.contains(room) && x.skipped == self.skips(x.from)))
     }
 
     /// The message as it is drawn: a copy with the translation in place of the words, when there is one to show.
@@ -136,7 +155,7 @@ impl Frame {
 
     /// Called for each message on screen: in a room that translates, what others wrote is asked for once.
     pub fn seen(&mut self, e: &DemoEvent) {
-        if self.to.is_some() && !e.outgoing && self.auto.contains(e.id.scope.room_id.as_str()) && translatable(e) && self.entry(e).is_none() {
+        if self.to_for(e.id.scope.room_id.as_str()).is_some() && !e.outgoing && self.auto.contains(e.id.scope.room_id.as_str()) && translatable(e) && self.entry(e).is_none() {
             self.wanted.push(Wanted { event: e.clone(), asked: false });
         }
     }
@@ -173,7 +192,7 @@ struct Active {
     ranges: Vec<Range<usize>>,
 }
 
-struct Fetch { job: u64, percent: u8, cancel: Arc<AtomicBool> }
+struct Fetch { job: u64, percent: u8, cancel: Arc<AtomicBool>, models: Vec<&'static matrix_desktop::models::Model> }
 
 /// The bar above the composer: the one place for the models and for the draft.
 #[derive(PartialEq, Eq, Debug)]
@@ -226,6 +245,10 @@ pub struct Run {
     parked: Vec<Work>,
     active: Option<Active>,
     fetch: Option<Fetch>,
+    /// The models of the last download that failed.
+    fetch_failed: Vec<&'static matrix_desktop::models::Model>,
+    /// The room whose bar is proposing a download.
+    proposing: Option<RoomScope>,
     writing: Option<Writing>,
     pub draft_done: Option<(RoomScope, Draft)>,
     next: u64,
@@ -233,9 +256,29 @@ pub struct Run {
 
 impl Run {
     /// Set by the app each frame: the rooms that translate and the language read.
-    pub fn configure(&mut self, auto: &BTreeSet<String>, to: Option<&'static str>) {
-        if *self.frame.auto != *auto { self.frame.auto = Arc::new(auto.clone()); }
+    pub fn configure(&mut self, prefs: &matrix_desktop::Preferences, to: Option<&'static str>) {
+        let changed = self.frame.to != to || *self.frame.auto != prefs.translate_rooms
+            || *self.frame.into != prefs.translate_into || *self.frame.skip != prefs.translate_skip;
+        if !changed { return; }
+        self.frame.auto = Arc::new(prefs.translate_rooms.clone());
+        self.frame.into = Arc::new(prefs.translate_into.clone());
+        self.frame.skip = Arc::new(prefs.translate_skip.clone());
         self.frame.to = to;
+        self.drop_unwanted();
+    }
+
+    /// Waiting work nobody picked and the choices no longer call for: it must not run or ask for models.
+    fn drop_unwanted(&mut self) {
+        let frame = &self.frame;
+        let unwanted = |w: &Work| w.id.as_ref().is_some_and(|id| {
+            let room = id.scope.room_id.as_str();
+            frame.rows.get(id).is_some_and(|x| !x.asked)
+                && (!frame.auto.contains(room) || frame.skips(Some(w.from)) || frame.to_for(room) != Some(w.to))
+        });
+        let dropped: Vec<_> = self.queue.iter().chain(&self.parked).filter(|w| unwanted(w)).filter_map(|w| w.id.clone()).collect();
+        self.queue.retain(|w| !w.id.as_ref().is_some_and(|id| dropped.contains(id)));
+        self.parked.retain(|w| !w.id.as_ref().is_some_and(|id| dropped.contains(id)));
+        for id in &dropped { self.rows().remove(id); }
     }
 
     pub fn frame(&self) -> Frame { self.frame.frame() }
@@ -255,7 +298,7 @@ impl Run {
 
     /// Whether the menu of a message offers the original instead of «Translate»; `None` when it offers neither.
     pub fn menu(&self, e: &DemoEvent) -> Option<bool> {
-        if self.frame.to.is_none() || !translatable(e) { return None; }
+        if self.frame.to_for(e.id.scope.room_id.as_str()).is_none() || !translatable(e) { return None; }
         match self.frame.line(e) {
             Some(Line::Waiting) => None,
             line => Some(line == Some(Line::ShowOriginal)),
@@ -274,17 +317,19 @@ impl Run {
     }
 
     fn want(&mut self, event: DemoEvent, asked: bool) {
-        let Some(to) = self.frame.to else { return };
+        let Some(to) = self.frame.to_for(event.id.scope.room_id.as_str()) else { return };
         if !translatable(&event) || self.frame.entry(&event).is_some() { return; }
         let id = event.id.clone();
         let keep = keep(&event);
-        let from = translate::language(&event.text, &keep, asked).filter(|from| *from != to);
+        let language = translate::language(&event.text, &keep, asked);
+        let skipped = !asked && self.frame.skips(language);
+        let from = language.filter(|from| *from != to && !skipped);
         if !self.frame.rows.contains_key(&id) {
             self.order.push_back(id.clone());
             self.evict();
         }
         let status = if from.is_some() { Status::Waiting } else { Status::Nothing };
-        let entry = Entry { mark: mark(&event), to, status, original: false, asked };
+        let entry = Entry { mark: mark(&event), to, status, original: false, asked, from: language, skipped };
         self.rows().insert(id.clone(), entry);
         self.queue.retain(|w| w.id.as_ref() != Some(&id));
         self.parked.retain(|w| w.id.as_ref() != Some(&id));
@@ -354,11 +399,12 @@ impl Run {
             U::Progress { job, percent } => if let Some(f) = &mut self.fetch && f.job == job { f.percent = percent; },
             U::Fetched { job, outcome } => {
                 if self.fetch.as_ref().is_none_or(|f| f.job != job) { return; }
-                self.fetch = None;
+                let Some(fetch) = self.fetch.take() else { return };
                 match outcome {
                     Ok(()) => self.resume(),
                     // Cancelled: the button comes back. Anything else: «Retry» under each.
                     Err(message) => if download_error(&message).is_some() {
+                        self.fetch_failed = fetch.models;
                         for work in std::mem::take(&mut self.parked) { self.set(&work, Status::Failed); }
                     },
                 }
@@ -425,12 +471,18 @@ impl Run {
     }
 
     pub fn download(&mut self, dirs: &AppDirs, room: &RoomScope) {
+        let models = self.missing(dirs, room);
+        self.fetch(models);
+    }
+
+    fn fetch(&mut self, models: Vec<&'static matrix_desktop::models::Model>) {
         if self.fetch.is_some() { return; }
         self.next += 1;
         let (job, cancel) = (JOBS | self.next, Arc::new(AtomicBool::new(false)));
+        self.fetch_failed.clear();
         // An empty list (another download brought the files) answers at once and the parked ones go on.
-        self.orders.push(Order::FetchModels { job, models: self.missing(dirs, room), cancel: cancel.clone() });
-        self.fetch = Some(Fetch { job, percent: 0, cancel });
+        self.orders.push(Order::FetchModels { job, models: models.clone(), cancel: cancel.clone() });
+        self.fetch = Some(Fetch { job, percent: 0, cancel, models });
     }
 
     /// «Cancel» or «Close» on the bar.
@@ -457,10 +509,9 @@ impl Run {
     pub fn reset(&mut self) {
         if let Some(a) = self.active.take() { a.cancel.store(true, Ordering::Release); }
         if let Some(f) = self.fetch.take() { f.cancel.store(true, Ordering::Release); }
-        let (auto, to, next) = (self.frame.auto.clone(), self.frame.to, self.next);
-        *self = Run { next, ..Default::default() };
-        self.frame.auto = auto;
-        self.frame.to = to;
+        let (mut frame, next) = (self.frame.frame(), self.next);
+        frame.rows = Default::default();
+        *self = Run { next, frame, ..Default::default() };
     }
 }
 
@@ -480,7 +531,8 @@ mod tests {
     fn run(auto: bool) -> Run {
         let mut run = Run::default();
         let rooms = if auto { BTreeSet::from([ROOM.to_owned()]) } else { BTreeSet::new() };
-        run.configure(&rooms, Some("it"));
+        let prefs = matrix_desktop::Preferences { translate_rooms: rooms, ..Default::default() };
+        run.configure(&prefs, Some("it"));
         run
     }
 
