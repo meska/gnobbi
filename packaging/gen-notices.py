@@ -72,6 +72,8 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 FOOTER = """
 ## Native code: libwebrtc (voice calls, `calls` cargo feature)
 
+On iOS and macOS the libvpx inside this library also decodes VP8 WebM video.
+
 - Linked only by builds with `--features calls`: the released iOS, Android, macOS, Windows x64 and Linux x86_64 packages. The Linux and Windows ARM64 packages do not contain it.
 - iOS and Android: prebuilt library of LiveKit, release `webrtc-a6e4448` of https://github.com/livekit/rust-sdks, pinned by SHA-256 (`packaging/fetch-libwebrtc.sh`, `crates/matrix-call/build.rs`).
 - The iOS and Android builds contain, per the `LICENSE.md` of their archives (full texts and copyright notices there): WebRTC, abseil-cpp, BoringSSL, dav1d, fft, fiat, g711, g722, libaom, libc++, libc++abi, libjpeg-turbo, libsrtp, libvpx, libyuv, llvm-libc, ooura, Opus, perfetto, pffft, protobuf, rnnoise, spl_sqrt_floor, zlib and the platform support code listed in that file. No FFmpeg and no H.264 decoder (`rtc_use_h264 = false`).
