@@ -1038,6 +1038,11 @@ tab	Join	yI'el
 	Call server unreachable	jabwI' SIchlaHbe'lu'
 	Someone can't be reached	vay' SIchlaHbe'
 	Calls are not available on this server	jabwI'vam rI'laHbe'lu'
+	Join call	yIjeS
+	Leave call	ghoghwIjvo' yImej
+	Call in progress	rI'taHlu'
+	Speaking	jatlhtaH
+	You can't call in this room	pa'vamDaq bIrI'laHbe'
 	Translate automatically	nIteb mughlu'
 	Translate to	Hol vIlegh
 	Show original	mughpu'be'bogh yI'ang
@@ -1063,3 +1068,8 @@ tab	Join	yI'el
 	License: {name}	chaw': {name}
 	Only {from} → {to}	{from} → {to} neH
 	Status phrase	Dotlh mu'tlhegh
+	Calls	ghogh HablI'
+	Receive calls	ghogh HablI' Hev
+	Calls from	ghoghpu' nungbogh
+	Everyone	Hoch
+	Contacts only	juppu' neH

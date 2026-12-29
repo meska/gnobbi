@@ -1195,6 +1195,11 @@ emoji	Pin	Stecknadel
 	Call server unreachable	Anrufserver nicht erreichbar
 	Someone can't be reached	Jemand ist nicht erreichbar
 	Calls are not available on this server	Anrufe sind auf diesem Server nicht verfügbar
+	Join call	Teilnehmen
+	Leave call	Anruf verlassen
+	Call in progress	Anruf läuft
+	Speaking	Spricht
+	You can't call in this room	Du kannst in diesem Raum nicht anrufen
 	Translate automatically	Automatisch übersetzen
 	Translate to	Übersetzen in
 	Show original	Original anzeigen
@@ -1220,3 +1225,8 @@ emoji	Pin	Stecknadel
 	License: {name}	Lizenz: {name}
 	Only {from} → {to}	Nur {from} → {to}
 	Status phrase	Statusnachricht
+	Calls	Anrufe
+	Receive calls	Anrufe empfangen
+	Calls from	Anrufe von
+	Everyone	Allen
+	Contacts only	Nur Kontakten

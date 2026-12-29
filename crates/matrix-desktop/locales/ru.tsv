@@ -1195,6 +1195,11 @@ emoji	Pin	Булавка
 	Call server unreachable	Сервер звонков недоступен
 	Someone can't be reached	Кто-то недоступен
 	Calls are not available on this server	Звонки недоступны на этом сервере
+	Join call	Присоединиться
+	Leave call	Покинуть звонок
+	Call in progress	Идёт звонок
+	Speaking	Говорит
+	You can't call in this room	В этой комнате нельзя звонить
 	Translate automatically	Переводить автоматически
 	Translate to	Перевести на
 	Show original	Показать оригинал
@@ -1220,3 +1225,8 @@ emoji	Pin	Булавка
 	License: {name}	Лицензия: {name}
 	Only {from} → {to}	Только {from} → {to}
 	Status phrase	Текст статуса
+	Calls	Звонки
+	Receive calls	Принимать звонки
+	Calls from	Звонки от
+	Everyone	Всех
+	Contacts only	Только контакты

@@ -301,6 +301,10 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
                             ui.label(tr("Push not available"));
                         }
                     }
+                    #[cfg(feature = "calls")]
+                    {
+                        changed |= crate::calls::settings(ui, &mut p, t);
+                    }
                     // A phone has no tray: the section is there only when something is under it.
                     let tray = !Preferences::phone_os(os());
                     // The updater engine exists on Linux, Windows, the macOS Developer ID app and the Android `direct` build (store builds have no updater).
@@ -392,6 +396,8 @@ pub fn persist(dirs: Option<&AppDirs>, p: &Preferences) {
             saved.auto_night = new.auto_night;
             saved.icon = new.icon;
             saved.read_receipts = new.read_receipts;
+            saved.receive_calls = new.receive_calls;
+            saved.calls_contacts_only = new.calls_contacts_only;
             saved.hide_redacted = new.hide_redacted;
             saved.show_status = new.show_status;
             saved.message_preview = new.message_preview;
@@ -640,6 +646,18 @@ mod tests {
         super::persist(Some(&dirs), &matrix_desktop::Preferences { layout_boxes: true, ..Default::default() });
         matrix_desktop::flush_writes();
         assert!(matrix_desktop::Preferences::load(&dirs).layout_boxes);
+    }
+
+    #[test]
+    fn persist_saves_the_call_choices() {
+        let dir = tempfile::tempdir().unwrap();
+        let dirs = matrix_desktop::AppDirs { config: dir.path().join("c"), data: dir.path().join("d"), cache: dir.path().join("k") };
+        let fresh = matrix_desktop::Preferences::load(&dirs);
+        assert_eq!((fresh.receive_calls, fresh.calls_contacts_only), (true, false));
+        super::persist(Some(&dirs), &matrix_desktop::Preferences { receive_calls: false, calls_contacts_only: true, ..Default::default() });
+        matrix_desktop::flush_writes();
+        let saved = matrix_desktop::Preferences::load(&dirs);
+        assert_eq!((saved.receive_calls, saved.calls_contacts_only), (false, true));
     }
 
     /// «Cache dei media»: label and values only, «Clear» on the row of the space taken, at phone zoom too.

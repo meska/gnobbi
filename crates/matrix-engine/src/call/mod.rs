@@ -12,18 +12,20 @@ use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
 use futures_util::StreamExt;
-use matrix_domain::call::{CallCommand, CallError};
+use matrix_domain::call::{CallCommand, CallError, Participant};
 use matrix_sdk::Room;
 use matrix_sdk::encryption::identities::Device;
 use matrix_sdk::ruma::api::client::delayed_events::update_delayed_event::UpdateAction;
 use matrix_sdk::ruma::api::client::rtc::RtcTransport;
 use matrix_sdk::ruma::api::error::ErrorKind;
 use matrix_sdk::ruma::events::AnyToDeviceEventContent;
+use matrix_sdk::ruma::events::MessageLikeEventType;
 use matrix_sdk::ruma::events::room::member::MembershipState;
+use matrix_sdk::ruma::events::room::power_levels::RoomPowerLevels;
 use matrix_sdk::ruma::serde::Raw;
 use matrix_sdk::ruma::{DeviceId, OwnedUserId, UserId};
 use matrix_sdk_crypto::CollectStrategy;
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{broadcast, mpsc, watch};
 use tokio::time::{Instant, interval, sleep_until};
 
 use ring::{Ring, Target};
@@ -37,8 +39,6 @@ const LEAVE_AFTER: Duration = Duration::from_secs(18);
 const TICK: Duration = Duration::from_secs(4);
 /// Delayed leave kept alive by the server watching the SFU.
 const DELEGATED_LEAVE_AFTER: Duration = STICKY;
-/// Time for a new key to arrive before we encrypt with it (MSC4143).
-const KEY_SWITCH: Duration = Duration::from_secs(5);
 /// Other SFUs listened to in one call: members choose the URLs.
 const MAX_REMOTE_SFUS: usize = 8;
 /// Of them, those one user may bring in, or one member would take every place.
@@ -73,6 +73,128 @@ impl Call {
     }
 }
 
+/// Whether `user` may take part in a call: send its membership, and in an encrypted room the
+/// envelope the server sees instead.
+fn may_join(levels: &RoomPowerLevels, user: &UserId, encrypted: bool) -> bool {
+    levels.user_can_send_message(user, MessageLikeEventType::from(wire::MEMBER_TYPE))
+        && (!encrypted || levels.user_can_send_message(user, MessageLikeEventType::RoomEncrypted))
+}
+
+/// Not known counts as encrypted: a clear event is then not believed.
+async fn encrypted(room: &Room) -> bool {
+    room.latest_encryption_state()
+        .await
+        .map_or(true, |s| s.is_encrypted())
+}
+
+/// Whether the room's power levels let us start or enter its call.
+pub async fn allowed(room: &Room) -> bool {
+    let encrypted = encrypted(room).await;
+    may_join(
+        &room.power_levels_or_default().await,
+        room.own_user_id(),
+        encrypted,
+    )
+}
+
+/// The call of `room` as the window shows it, joined or not: empty when no call runs. Who speaks
+/// and who is muted comes from the media (`CallEvent`), by `identity`.
+pub async fn participants(room: &Room) -> Vec<Participant> {
+    let own = room.own_user_id();
+    let own_device = room.client().device_id().map(ToOwned::to_owned);
+    let encrypted = encrypted(room).await;
+    let mut participants = Vec::new();
+    for member in memberships(room, encrypted).await.into_values() {
+        let Ok(user) = UserId::parse(&member.user_id) else {
+            continue;
+        };
+        let profile = room.get_member_no_sync(&user).await.ok().flatten();
+        participants.push(Participant {
+            name: profile
+                .as_ref()
+                .map_or_else(|| user.localpart().to_owned(), |m| m.name().to_owned()),
+            avatar: profile.and_then(|m| {
+                crate::avatar::normalize_avatar(m.avatar_url().map(|u| u.to_string()))
+            }),
+            own: user == own
+                && own_device
+                    .as_ref()
+                    .is_some_and(|d| d.as_str() == member.device_id),
+            identity: member.identity,
+            user_id: member.user_id,
+        });
+    }
+    participants.sort_by(|a, b| (&a.name, &a.identity).cmp(&(&b.name, &b.identity)));
+    participants
+}
+
+/// `participants`, kept up to date while the receiver lives. Needs a running sync.
+pub fn watch_participants(room: Room) -> watch::Receiver<Vec<Participant>> {
+    let (changes, out) = watch::channel(Vec::new());
+    tokio::spawn(async move {
+        let mut sticky = room.sticky_events().subscribe();
+        // Also catches the memberships that expire and the people who leave the room.
+        let mut tick = interval(TICK);
+        loop {
+            let now = participants(&room).await;
+            changes.send_if_modified(|old| {
+                let changed = *old != now;
+                if changed {
+                    *old = now;
+                }
+                changed
+            });
+            tokio::select! {
+                () = changes.closed() => break,
+                update = sticky.recv() => {
+                    if matches!(update, Err(broadcast::error::RecvError::Closed)) {
+                        break;
+                    }
+                }
+                _ = tick.tick() => {}
+            }
+        }
+    });
+    out
+}
+
+async fn in_room(room: &Room, user_id: &UserId) -> bool {
+    matches!(room.get_member(user_id).await, Ok(Some(m)) if *m.membership() == MembershipState::Join)
+}
+
+/// The joined members: live sticky events of senders who are still in the room and may take part.
+/// In an encrypted room the server cannot enforce the latter: the power levels are ours to apply.
+async fn memberships(room: &Room, encrypted: bool) -> HashMap<(String, String), Member> {
+    let mut members = HashMap::new();
+    let levels = room.power_levels_or_default().await;
+    for event in room.sticky_events().live() {
+        if event.key.event_type.to_string() != wire::MEMBER_TYPE {
+            continue;
+        }
+        let Ok(Some(content)) = event.raw().get_field::<serde_json::Value>("content") else {
+            continue;
+        };
+        let device = event
+            .encryption_info()
+            .and_then(|i| i.sender_device.as_ref())
+            .map(|d| d.as_str());
+        let sender = &event.key.sender;
+        let Some(member) = wire::parse_member(sender.as_str(), content, device, encrypted) else {
+            continue;
+        };
+        if may_join(&levels, sender, encrypted) && in_room(room, sender).await {
+            members.insert((member.user_id.clone(), member.member_id.clone()), member);
+        }
+    }
+    members
+}
+
+/// Somebody is in the call of `room`: `mine` counts our own devices too (the call we rang).
+pub(crate) async fn running(room: &Room, mine: bool) -> bool {
+    let own = room.own_user_id();
+    memberships(room, encrypted(room).await).await.values().any(|m| mine || m.user_id != own.as_str())
+}
+
 /// Join the call of `room`. The commands must be drained: the first is `Join`, the last `Leave`.
 /// Needs a running sync.
 pub async fn join(room: Room) -> Result<(Call, mpsc::Receiver<CallCommand>), CallError> {
@@ -102,6 +224,9 @@ pub async fn join(room: Room) -> Result<(Call, mpsc::Receiver<CallCommand>), Cal
         .await
         .map_err(|_| CallError::Keys)?
         .is_encrypted();
+    if !may_join(&room.power_levels_or_default().await, &user_id, encrypted) {
+        return Err(CallError::NotAllowed);
+    }
     let mut id = [0; 16];
     getrandom::fill(&mut id).map_err(|_| CallError::Keys)?;
     let member_id: String = id.iter().map(|b| format!("{b:02x}")).collect();
@@ -169,7 +294,6 @@ pub async fn join(room: Room) -> Result<(Call, mpsc::Receiver<CallCommand>), Cal
         delay_id: String::new(),
         connected: false,
         delegated: false,
-        switch_at: None,
         commands,
         listener,
     };
@@ -258,7 +382,6 @@ struct Session {
     /// The media reached the SFU at least once.
     connected: bool,
     delegated: bool,
-    switch_at: Option<Instant>,
     commands: mpsc::Sender<CallCommand>,
     listener: tokio::task::JoinHandle<()>,
 }
@@ -282,7 +405,11 @@ impl Session {
         self.reconcile().await;
         // Every `break` on a server-side end: no renewal and no `announce_again` after it.
         loop {
-            let switch_at = self.switch_at;
+            let switch_at = self
+                .ring
+                .as_ref()
+                .and_then(Ring::switch_at)
+                .map(Instant::from_std);
             tokio::select! {
                 control = controls.recv() => match control {
                     Some(Control::SfuConnected) => {
@@ -318,8 +445,11 @@ impl Session {
                     }
                 }
                 _ = sleep_until(switch_at.unwrap_or_else(Instant::now)), if switch_at.is_some() => {
-                    self.switch_at = None;
-                    self.publish_own_key();
+                    if self.ring.as_mut().is_some_and(|r| r.switched(std::time::Instant::now())) {
+                        self.publish_own_key();
+                        // What changed while it travelled.
+                        self.share_key().await;
+                    }
                 }
             }
         }
@@ -452,44 +582,14 @@ impl Session {
         }
     }
 
-    /// The joined members: live sticky events of senders who are still in the room.
-    async fn current_members(&self) -> HashMap<(String, String), Member> {
-        let mut members = HashMap::new();
-        for event in self.room.sticky_events().live() {
-            if event.key.event_type.to_string() != wire::MEMBER_TYPE || self.is_own(&event.key) {
-                continue;
-            }
-            let Ok(Some(content)) = event.raw().get_field::<serde_json::Value>("content") else {
-                continue;
-            };
-            let device = event
-                .encryption_info()
-                .and_then(|i| i.sender_device.as_ref())
-                .map(|d| d.as_str());
-            let sender = &event.key.sender;
-            let Some(member) =
-                wire::parse_member(sender.as_str(), content, device, self.ring.is_some())
-            else {
-                continue;
-            };
-            if self.in_room(sender).await {
-                members.insert((member.user_id.clone(), member.member_id.clone()), member);
-            }
-        }
-        members
-    }
-
-    async fn in_room(&self, user_id: &UserId) -> bool {
-        matches!(self.room.get_member(user_id).await, Ok(Some(m)) if *m.membership() == MembershipState::Join)
-    }
-
     /// `false`: the call is over for us.
     async fn reconcile(&mut self) -> bool {
         if self.ended() {
             tracing::warn!("call membership ended by the server");
             return false;
         }
-        let members = self.current_members().await;
+        let mut members = memberships(&self.room, self.ring.is_some()).await;
+        members.remove(&(self.user_id.to_string(), self.member_id.clone()));
         let mut newcomer = false;
         if members != self.members {
             for member in members.values().filter(|m| {
@@ -573,7 +673,12 @@ impl Session {
             if self.remotes.contains_key(&transport) {
                 continue;
             }
-            let allowed = admits(&self.remotes, &member.user_id, &transport.url, &self.sfu_url);
+            let allowed = admits(
+                &self.remotes,
+                &member.user_id,
+                &transport.url,
+                &self.sfu_url,
+            );
             if allowed {
                 self.remotes
                     .insert(transport.clone(), member.user_id.clone());
@@ -620,7 +725,7 @@ impl Session {
             .get(&(key.user_id.clone(), key.member_id.clone()));
         let in_room = member.is_some()
             || match UserId::parse(&key.user_id) {
-                Ok(sender) => self.in_room(&sender).await,
+                Ok(sender) => in_room(&self.room, &sender).await,
                 Err(_) => false,
             };
         match judge(member, &key, in_room) {
@@ -652,14 +757,10 @@ impl Session {
             .filter(|m| m.user_id != self.user_id.as_str() || m.device_id != self.device_id)
             .map(|m| (m.user_id.clone(), m.device_id.clone(), m.member_id.clone()))
             .collect();
-        match ring.follow(targets, std::time::Instant::now()) {
-            Ok(true) => self.switch_at = Some(Instant::now() + KEY_SWITCH),
-            Ok(false) => {}
-            Err(error) => {
-                // Never go on with a key a leaver holds.
-                tracing::error!(%error, "no randomness for a new call key");
-                return;
-            }
+        if let Err(error) = ring.follow(targets, std::time::Instant::now()) {
+            // Never go on with a key a leaver holds.
+            tracing::error!(%error, "no randomness for a new call key");
+            return;
         }
         let missing = ring.missing();
         if missing.is_empty() {
@@ -734,6 +835,7 @@ async fn find_device(room: &Room, user_id: &str, device_id: &str) -> Option<Devi
 #[cfg(test)]
 mod tests {
     use super::*;
+    use matrix_sdk::ruma::events::room::power_levels::RoomPowerLevelsEventContent;
 
     fn key(user: &str, device: &str, member_id: &str) -> ReceivedKey {
         ReceivedKey {
@@ -743,6 +845,29 @@ mod tests {
             index: 0,
             key: vec![0; wire::KEY_LEN],
         }
+    }
+
+    fn levels(content: serde_json::Value) -> RoomPowerLevels {
+        let content: RoomPowerLevelsEventContent = serde_json::from_value(content).unwrap();
+        let version = matrix_sdk::ruma::room_version_rules::RoomVersionRules::V11;
+        RoomPowerLevels::new(content.into(), &version.authorization, Vec::new())
+    }
+
+    #[test]
+    fn joining_a_call_takes_the_power_to_send_its_events() {
+        let user = matrix_sdk::ruma::user_id!("@a:x");
+        let open = levels(serde_json::json!({}));
+        assert!(may_join(&open, user, false) && may_join(&open, user, true));
+        let no_calls = levels(serde_json::json!({ "events": { "m.rtc.member": 50 } }));
+        assert!(!may_join(&no_calls, user, false) && !may_join(&no_calls, user, true));
+        let moderator = levels(
+            serde_json::json!({ "events": { "m.rtc.member": 50 }, "users": { "@a:x": 50 } }),
+        );
+        assert!(may_join(&moderator, user, true));
+        // In an encrypted room the server only sees the encrypted envelope.
+        let no_envelope = levels(serde_json::json!({ "events": { "m.room.encrypted": 50 } }));
+        assert!(may_join(&no_envelope, user, false));
+        assert!(!may_join(&no_envelope, user, true));
     }
 
     #[test]

@@ -74,6 +74,8 @@ fn roundtrip_keeps_values() {
         theme: Some(Theme::Night),
         accent: Some(Accent::Purple),
         debug: true,
+        receive_calls: false,
+        calls_contacts_only: true,
         read_receipts: false,
         auto_night: AutoNight::Schedule,
         wallpaper: Wallpaper::Waves,

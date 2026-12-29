@@ -1040,6 +1040,11 @@ tab	Join	Vien drento
 	Call server unreachable	No se riva al server de le ciamade
 	Someone can't be reached	Calchedun no se pol rivar
 	Calls are not available on this server	Ciamade no disponibili su sto server
+	Join call	Partecipa
+	Leave call	Va fora da ła ciamada
+	Call in progress	Ciamada in corso
+	Speaking	El xe drio parlar
+	You can't call in this room	No te pol ciamar in sta stansa
 	Translate automatically	Tradusi da solo
 	Translate to	Tradusi in
 	Show original	Mostra l’originale
@@ -1065,3 +1070,8 @@ tab	Join	Vien drento
 	License: {name}	Łisensa: {name}
 	Only {from} → {to}	Soło {from} → {to}
 	Status phrase	Frase de stato
+	Calls	Ciamade
+	Receive calls	Ricevi ciamade
+	Calls from	Ciamade da
+	Everyone	Tuti
+	Contacts only	Sol che contati

@@ -11,7 +11,7 @@ use matrix_sdk::{
     ruma::{
         EventId, MilliSecondsSinceUnixEpoch, RoomId, UInt,
         api::client::{
-            profile::{get_avatar_url, get_display_name}, room::get_room_event, state::get_state_event_for_key,
+            profile::{get_avatar_url, get_display_name}, membership::joined_members, room::get_room_event, state::get_state_event_for_key,
         },
         events::{
             StateEventType,
@@ -40,6 +40,8 @@ pub const NO_PREVIEW_FILE: &str = "push_no_preview";
 pub const CALL_TEXT_FILE: &str = "push_call_text";
 /// The system gives the extension about 30 s; the shell falls back to the generic text earlier on its own.
 const BUDGET: Duration = Duration::from_secs(20);
+/// Rooms with more joined members never ring (the threshold of matrix-engine `call::ringing`).
+pub const RING_MAX_MEMBERS: u64 = 10;
 /// Longest a call rings (same as matrix-engine `call::ringing::RING`).
 const RING_MS: u64 = 30_000;
 /// Extra time for the sender's picture, after the text is ready: 20 + 5 stays under the system's 30 s.
@@ -74,23 +76,46 @@ pub enum Outcome {
         sender_id: String,
         room: Option<String>,
     },
-    /// A call ringing for us (MSC4075 `ring`, one to one, not expired): `left_ms` is how long it still rings.
+    /// A call notification of somebody else (MSC4075). `left_ms`: how long it still rings for us (a `ring`, at most
+    /// `RING_MAX_MEMBERS` in the room, not expired), 0 when it does not. `contact`: we have a direct chat with the sender ([`CallFilter`]).
     Ring {
         sender: String,
         sender_id: String,
         room: Option<String>,
         left_ms: u64,
+        contact: bool,
     },
-    /// A one to one ring for us whose time is over (the push came late).
+    /// A ring for us, in a room that would have rung, whose time is over (the push came late). `contact` as in `Ring`.
     MissedCall {
         sender: String,
         sender_id: String,
         room: Option<String>,
+        contact: bool,
     },
     /// Encrypted and the key is not (yet) available.
     Encrypted,
     /// Edit or redaction: the user must not be alerted a second time.
     Suppress,
+}
+
+/// Who may ring this device: the open app, the Android push and (with CallKit) iOS follow this one rule.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CallFilter {
+    pub receive: bool,
+    /// Only the users we have a direct chat with.
+    pub contacts_only: bool,
+}
+
+impl Default for CallFilter {
+    fn default() -> Self {
+        CallFilter { receive: true, contacts_only: false }
+    }
+}
+
+impl CallFilter {
+    pub fn allows(self, contact: bool) -> bool {
+        self.receive && (contact || !self.contacts_only)
+    }
 }
 
 /// Why nothing could be read; the shell shows the generic text for all of them (account gone, offline, token refused...).
@@ -210,9 +235,13 @@ fn classify(event: &Value, sender_name: Option<String>, room: Option<String>) ->
     }
 }
 
+fn is_call_notification(event: &Value) -> bool {
+    matches!(event["type"].as_str(), Some("org.matrix.msc4075.rtc.notification" | "m.rtc.notification"))
+}
+
 /// How long the event still rings for `me`, 0 when its time is over; `None` when it is not a ring addressed to us.
 fn ring_left(event: &Value, me: &str, now_ms: u64) -> Option<u64> {
-    if !matches!(event["type"].as_str(), Some("org.matrix.msc4075.rtc.notification" | "m.rtc.notification")) || event["sender"] == me {
+    if !is_call_notification(event) || event["sender"] == me {
         return None;
     }
     let content: RtcNotificationEventContent = serde_json::from_value(event["content"].clone()).ok()?;
@@ -224,13 +253,33 @@ fn ring_left(event: &Value, me: &str, now_ms: u64) -> Option<u64> {
     Some(left)
 }
 
-/// `m.direct` has the room. A lite client has no state store: the account data is asked to the server.
-async fn is_direct(client: &Client, room: &RoomId) -> bool {
-    if let Some(room) = client.get_room(room) {
-        return room.is_direct().await.unwrap_or(false);
-    }
-    let direct = client.account().fetch_account_data_static::<DirectEventContent>().await;
-    direct.ok().flatten().and_then(|raw| raw.deserialize().ok()).is_some_and(|d| d.values().any(|rooms| rooms.iter().any(|r| r == room)))
+/// Few enough members to ring. A lite client has no state store: the server is asked; not known, no ring.
+async fn small_room(client: &Client, room: &RoomId) -> bool {
+    let known = client.get_room(room).map(|r| r.joined_members_count()).filter(|n| *n > 0);
+    let members = match known {
+        Some(n) => Some(n),
+        None => client.send(joined_members::v3::Request::new(room.to_owned())).await.ok().map(|r| r.joined.len() as u64),
+    };
+    members.is_some_and(|n| n <= RING_MAX_MEMBERS)
+}
+
+/// `m.direct`: from the store, else asked to the server (a lite client has no state store).
+async fn direct_chats(client: &Client) -> Option<DirectEventContent> {
+    let account = client.account();
+    let raw = match account.account_data::<DirectEventContent>().await.ok().flatten() {
+        Some(raw) => raw,
+        None => account.fetch_account_data_static::<DirectEventContent>().await.ok()??,
+    };
+    raw.deserialize().ok()
+}
+
+/// A contact: somebody we have a direct chat with (`m.direct`).
+pub async fn is_contact(client: &Client, user: &str) -> bool {
+    listed(direct_chats(client).await.as_ref(), user)
+}
+
+fn listed(direct: Option<&DirectEventContent>, user: &str) -> bool {
+    direct.is_some_and(|d| d.iter().any(|(id, rooms)| id.as_str() == user && !rooms.is_empty()))
 }
 
 /// Body for display: trimmed, and every run of line breaks (blank lines, spaces between them) collapsed into one `\n`.
@@ -480,12 +529,22 @@ pub async fn read_event(client: &Client, room_id: &str, event_id: &str, sync_key
     );
     let outcome = for_me(classify(&event, who, room), &event, client.user_id().map(|u| u.as_str()));
     let now = u64::from(MilliSecondsSinceUnixEpoch::now().0);
-    if let Some(left_ms) = client.user_id().and_then(|me| ring_left(&event, me.as_str(), now))
+    if let Some(me) = client.user_id()
+        && is_call_notification(&event)
+        && event["sender"] != me.as_str()
         && let Outcome::Other { sender, sender_id, room, .. } = &outcome
-        && is_direct(client, rid).await
     {
         let (sender, sender_id, room) = (sender.clone(), sender_id.clone(), room.clone());
-        return Ok(if left_ms > 0 { Outcome::Ring { sender, sender_id, room, left_ms } } else { Outcome::MissedCall { sender, sender_id, room } });
+        // A ring of ours that a room this size would have rung; anything else is an ordinary notification.
+        let left = match ring_left(&event, me.as_str(), now) {
+            Some(left) if small_room(client, rid).await => Some(left),
+            _ => None,
+        };
+        let contact = is_contact(client, &sender_id).await;
+        return Ok(match left {
+            Some(0) => Outcome::MissedCall { sender, sender_id, room, contact },
+            left => Outcome::Ring { sender, sender_id, room, left_ms: left.unwrap_or(0), contact },
+        });
     }
     Ok(outcome)
 }
@@ -607,10 +666,14 @@ fn to_json(o: &Outcome) -> Value {
         Outcome::Verification { sender, sender_id, room } => {
             json!({"kind": "verification", "title": sender, "sender_id": sender_id, "group": group_name(sender, room.as_deref()), "thread_root": null})
         }
+        // Not ringing (large room, not addressed to us): the event shows like any other that is not text.
+        Outcome::Ring { sender, sender_id, room, left_ms: 0, .. } => {
+            json!({"kind": "other", "title": sender, "sender_id": sender_id, "group": group_name(sender, room.as_deref()), "thread_root": null})
+        }
         Outcome::Ring { sender, sender_id, room, .. } => {
             json!({"kind": "ring", "title": sender, "sender_id": sender_id, "group": group_name(sender, room.as_deref()), "thread_root": null})
         }
-        Outcome::MissedCall { sender, sender_id, room } => {
+        Outcome::MissedCall { sender, sender_id, room, .. } => {
             json!({"kind": "missed", "title": sender, "sender_id": sender_id, "group": group_name(sender, room.as_deref()), "thread_root": null})
         }
         Outcome::Encrypted => json!({"kind": "encrypted"}),
@@ -622,7 +685,7 @@ fn to_json(o: &Outcome) -> Value {
 fn push_json(o: &Outcome, data_dir: &Path) -> Value {
     let mut j = to_json(o);
     let (key, english, sender) = match o {
-        Outcome::Ring { sender, .. } => ("ring", "Call from {name}", sender),
+        Outcome::Ring { sender, left_ms: 1.., .. } => ("ring", "Call from {name}", sender),
         Outcome::MissedCall { sender, .. } => ("missed", "Missed call", sender),
         _ => return j,
     };
@@ -803,6 +866,66 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_contact_is_somebody_listed_with_a_direct_chat() {
+        let direct: DirectEventContent = serde_json::from_value(json!({"@a:h": ["!r:h"], "@b:h": []})).unwrap();
+        assert!(listed(Some(&direct), "@a:h"));
+        assert!(!listed(Some(&direct), "@b:h"), "no chat left");
+        assert!(!listed(Some(&direct), "@c:h"), "absent");
+        assert!(!listed(None, "@a:h"), "no m.direct");
+    }
+
+    /// A ring rings in any room small enough, direct or not; over `RING_MAX_MEMBERS` it is an ordinary event.
+    /// Once over it is a missed call only where it would have rung.
+    #[tokio::test]
+    async fn a_group_ring_rings_only_in_small_rooms() {
+        use matrix_sdk_store_encryption::StoreCipher;
+        use std::io::{Read, Write};
+        // `None`: the server does not say how many, so nothing rings.
+        for (members, rings, age) in [(Some(RING_MAX_MEMBERS), true, 0), (Some(RING_MAX_MEMBERS + 1), false, 0), (None, false, 0),
+            (Some(RING_MAX_MEMBERS), true, 60_000), (Some(RING_MAX_MEMBERS + 1), false, 60_000), (None, false, 60_000)] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let hs = format!("http://{}", listener.local_addr().unwrap());
+            let now = u64::from(MilliSecondsSinceUnixEpoch::now().0) - age;
+            std::thread::spawn(move || {
+                for mut s in listener.incoming().flatten() {
+                    let mut buf = [0u8; 4096];
+                    let got = s.read(&mut buf).unwrap_or(0);
+                    let path = String::from_utf8_lossy(&buf[..got]).split(' ').nth(1).unwrap_or("").to_owned();
+                    let (status, body) = if path.contains("/versions") {
+                        ("200 OK", json!({"versions": ["v1.11"]}))
+                    } else if path.contains("/event/") {
+                        ("200 OK", json!({"type": "m.rtc.notification", "event_id": "$e", "room_id": "!r:h", "sender": "@ann:h", "origin_server_ts": now,
+                            "content": {"sender_ts": now, "lifetime": 30_000, "notification_type": "ring", "m.mentions": {"user_ids": ["@me:h"]}}}))
+                    } else if let (true, Some(members)) = (path.contains("/joined_members"), members) {
+                        let joined: serde_json::Map<_, _> = (0..members).map(|n| (format!("@u{n}:h"), json!({}))).collect();
+                        ("200 OK", json!({ "joined": joined }))
+                    } else {
+                        ("404 Not Found", json!({"errcode": "M_NOT_FOUND", "error": "no"}))
+                    };
+                    let body = body.to_string();
+                    let _ = write!(s, "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+                }
+            });
+            let dir = std::env::temp_dir().join(format!("nse-group-ring-{}-{members:?}-{age}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let cipher = StoreCipher::new().unwrap();
+            let session = json!({"user_id": "@me:h", "device_id": "DEV", "access_token": "tok"});
+            let payload = cipher.encrypt_value(&json!({"account": 1, "value": {"homeserver": hs, "session": session}})).unwrap();
+            let record = json!({"version": 1, "cipher": cipher.export("pw").unwrap(), "payload": payload});
+            std::fs::write(dir.join("session.sealed"), serde_json::to_vec(&record).unwrap()).unwrap();
+            let outcome = fetch(&dir, "pw", "!r:h", "$e", false).await;
+            std::fs::remove_dir_all(&dir).unwrap();
+            let outcome = outcome.unwrap().0;
+            let told = match (rings, age) {
+                (true, 0) => matches!(outcome, Outcome::Ring { left_ms: 1.., .. }),
+                (true, _) => matches!(outcome, Outcome::MissedCall { .. }),
+                (false, _) => matches!(outcome, Outcome::Ring { left_ms: 0, .. }),
+            };
+            assert!(told, "{members:?} members, {age} ms old: {outcome:?}");
+        }
+    }
+
     #[tokio::test]
     async fn https_homeserver_never_sends_plain_http() {
         use std::sync::atomic::Ordering;
@@ -951,8 +1074,9 @@ mod tests {
     fn a_call_says_who_calls_in_the_app_language() {
         let dir = std::env::temp_dir().join(format!("gnobbi-nse-call-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let ring = Outcome::Ring { sender: "Ann".into(), sender_id: "@a:t".into(), room: None, left_ms: 20_000 };
-        let missed = Outcome::MissedCall { sender: "Ann".into(), sender_id: "@a:t".into(), room: None };
+        let ring = Outcome::Ring { sender: "Ann".into(), sender_id: "@a:t".into(), room: None, left_ms: 20_000, contact: true };
+        let silent = Outcome::Ring { sender: "Ann".into(), sender_id: "@a:t".into(), room: None, left_ms: 0, contact: true };
+        let missed = Outcome::MissedCall { sender: "Ann".into(), sender_id: "@a:t".into(), room: None, contact: true };
         let said = |o: &Outcome| {
             let j = push_json(o, &dir);
             (j["kind"].as_str().unwrap().to_owned(), j["title"].as_str().unwrap().to_owned(), j["body"].as_str().unwrap_or_default().to_owned())
@@ -969,6 +1093,8 @@ mod tests {
         std::fs::write(dir.join(CALL_TEXT_FILE), r#"{"ring": "Chiamata da {name}", "missed": "Chiamata persa"}"#).unwrap();
         assert_eq!(said(&ring), s("ring", "Chiamata da Ann"));
         assert_eq!(said(&missed), s("missed", "Chiamata persa"));
+        // a call that does not ring is neither «Call from» nor «Missed call»
+        assert_eq!(said(&silent), s("other", ""));
         // anything else is untouched
         assert_eq!(push_json(&Outcome::Encrypted, &dir), json!({"kind": "encrypted"}));
         std::fs::remove_dir_all(&dir).unwrap();

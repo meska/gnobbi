@@ -1040,6 +1040,11 @@ tab	Join	Intra
 	Call server unreachable	Servitor vocationum attingi non potest
 	Someone can't be reached	Aliquis attingi non potest
 	Calls are not available on this server	Vocationes in hoc servitore praesto non sunt
+	Join call	Interesse
+	Leave call	Vocationem relinquere
+	Call in progress	Vocatio agitur
+	Speaking	Loquitur
+	You can't call in this room	In hoc cubiculo vocare non potes
 	Translate automatically	Sua sponte vertere
 	Translate to	Verte in
 	Show original	Exemplar ostende
@@ -1065,3 +1070,8 @@ tab	Join	Intra
 	License: {name}	Licentia: {name}
 	Only {from} → {to}	Tantum {from} → {to}
 	Status phrase	Sententia status
+	Calls	Vocationes
+	Receive calls	Vocationes accipere
+	Calls from	Vocationes ab
+	Everyone	Omnibus
+	Contacts only	Solis notis

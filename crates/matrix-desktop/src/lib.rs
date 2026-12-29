@@ -1,6 +1,6 @@
 //! App layer shared by the egui frontend (bin `gnobbi`): state, preferences, projections; no UI toolkit.
-// The call service is a deep future over the SDK sync types.
-#![cfg_attr(feature = "calls", recursion_limit = "256")]
+// The call service is a deep future over the SDK sync types; the settings `json!` is as deep.
+#![recursion_limit = "256"]
 
 pub mod audio_session;
 #[cfg(feature = "calls")]

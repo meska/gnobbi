@@ -3547,7 +3547,8 @@ async fn status_row(
             let mine = event.sender() == own;
             // The SDK's `active_call_info` sees only the state memberships (`m.call.member`); our calls and Element
             // Call with sticky events join with `m.rtc.member`, which only the SDK's sticky map holds.
-            let live = latest_call && (active_call_info.is_some() || crate::call::ringing::joined(room, |who, _| mine || who != own));
+            let live = latest_call
+                && (active_call_info.is_some() || crate::call::running(room, mine).await);
             let rang: u64 = event.timestamp().0.into();
             let next = rings.iter().copied().filter(|at| *at > rang).min();
             let declined = declined_by.iter().any(|who| who != event.sender());

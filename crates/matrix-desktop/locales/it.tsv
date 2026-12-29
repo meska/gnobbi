@@ -1202,6 +1202,11 @@ emoji	Pin	Puntina
 	Call server unreachable	Server chiamate non raggiungibile
 	Someone can't be reached	Qualcuno non è raggiungibile
 	Calls are not available on this server	Chiamate non disponibili su questo server
+	Join call	Partecipa
+	Leave call	Esci dalla chiamata
+	Call in progress	Chiamata in corso
+	Speaking	Sta parlando
+	You can't call in this room	Non puoi chiamare in questa stanza
 	Translate automatically	Traduci automaticamente
 	Translate to	Traduci in
 	Show original	Mostra originale
@@ -1227,3 +1232,8 @@ emoji	Pin	Puntina
 	License: {name}	Licenza: {name}
 	Only {from} → {to}	Solo {from} → {to}
 	Status phrase	Frase di stato
+	Calls	Chiamate
+	Receive calls	Ricevi chiamate
+	Calls from	Chiamate da
+	Everyone	Tutti
+	Contacts only	Solo contatti
