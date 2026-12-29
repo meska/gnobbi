@@ -1,0 +1,69 @@
+Purpose: iOS: adopt the UIScene life cycle and attach the window to its scene.
+Upstream: no (already open upstream as rust-windowing/winit#4723)
+
+diff --git a/Cargo.toml b/Cargo.toml
+index 72be2b0edcced2e7fd4c19948706554650dee605..7d7a663884f71ea23f0f6330016298cc55c405b8 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -210,6 +210,7 @@ features = [
+     "UIPinchGestureRecognizer",
+     "UIResponder",
+     "UIRotationGestureRecognizer",
++    "UIScene",
+     "UIScreen",
+     "UIScreenMode",
+     "UITapGestureRecognizer",
+@@ -218,6 +219,7 @@ features = [
+     "UIView",
+     "UIViewController",
+     "UIWindow",
++    "UIWindowScene",
+ ]
+ 
+ [target.'cfg(target_os = "windows")'.dependencies]
+diff --git a/src/platform_impl/ios/app_state.rs b/src/platform_impl/ios/app_state.rs
+index e34bf43c97d0462bbedd76128e45ebb787477b79..2eb42836972d594f17eb60c1280af39d633d1f94 100644
+--- a/src/platform_impl/ios/app_state.rs
++++ b/src/platform_impl/ios/app_state.rs
+@@ -894,6 +894,10 @@ os_capabilities! {
+     #[allow(unused)] // error message unused
+     force_touch_err_msg: "-[UITouch force]",
+     force_touch: 9-0,
++    /// <https://developer.apple.com/documentation/uikit/uiscene?language=objc>
++    #[allow(unused)] // error message unused
++    scenes_err_msg: "UIScene",
++    scenes: 13-0,
+ }
+ 
+ fn meets_requirements(
+diff --git a/src/platform_impl/ios/window.rs b/src/platform_impl/ios/window.rs
+index a386ecaac12906a7de13a4708082e4eda0b6cc2c..73e0946017b826b1143006966ae283d3f2095abd 100644
+--- a/src/platform_impl/ios/window.rs
++++ b/src/platform_impl/ios/window.rs
+@@ -10,7 +10,7 @@ use objc2_foundation::{
+ };
+ use objc2_ui_kit::{
+     UIApplication, UICoordinateSpace, UIResponder, UIScreen, UIScreenOverscanCompensation,
+-    UIViewController, UIWindow,
++    UIViewController, UIWindow, UIWindowScene,
+ };
+ use tracing::{debug, warn};
+ 
+@@ -82,6 +82,17 @@ impl WinitUIWindow {
+     ) -> Retained<Self> {
+         let this: Retained<Self> = unsafe { msg_send_id![mtm.alloc(), initWithFrame: frame] };
+ 
++        // Windows in apps that adopt the scene life cycle are only shown once attached to a scene.
++        if app_state::os_capabilities().scenes && unsafe { this.windowScene() }.is_none() {
++            let scenes = unsafe { UIApplication::sharedApplication(mtm).connectedScenes() };
++            let scene = scenes.iter().find(|scene| scene.isKindOfClass(UIWindowScene::class()));
++            // SAFETY: Just checked that the scene is a `UIWindowScene`.
++            let scene = scene.map(|scene| unsafe { &*(scene as *const _ as *const UIWindowScene) });
++            unsafe { this.setWindowScene(scene) };
++        }
++
++        // After the scene: a root view controller set on a window that has no scene yet leaves the window's interface
++        // orientation unknown, and system sheets hosted in it (share sheet) are laid out as landscape and clipped.
+         this.setRootViewController(Some(view_controller));
+ 
+         match window_attributes.fullscreen.clone().map(Into::into) {

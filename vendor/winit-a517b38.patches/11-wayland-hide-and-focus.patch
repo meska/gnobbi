@@ -1,0 +1,128 @@
+Purpose: Wayland: set_visible unmaps and remaps the toplevel; focus_window asks for attention.
+Upstream: no (not until tried on a second compositor)
+
+diff --git a/src/platform_impl/linux/wayland/event_loop/mod.rs b/src/platform_impl/linux/wayland/event_loop/mod.rs
+index b0d36dd3031215187e901b0218f02653f7a92d85..970679ae2cfdcea9937d86d375bef299d947ae84 100644
+--- a/src/platform_impl/linux/wayland/event_loop/mod.rs
++++ b/src/platform_impl/linux/wayland/event_loop/mod.rs
+@@ -524,6 +524,12 @@ impl<T: 'static> EventLoop<T> {
+                     return None;
+                 }
+ 
++                // shortcut: unmapped (see `Window::set_visible`), no frames until the configure;
++                // the redraw request stays pending and fires once it arrives.
++                if !window.is_configured() {
++                    return None;
++                }
++
+                 // Reset the frame callbacks state.
+                 window.frame_callback_reset();
+                 let mut redraw_requested =
+diff --git a/src/platform_impl/linux/wayland/window/mod.rs b/src/platform_impl/linux/wayland/window/mod.rs
+index 526623e4bb91c5f4c48e301ba877b78e4b334b01..e5ea38c8a3fef0dd1e221c6e59889c016c4ca25a 100644
+--- a/src/platform_impl/linux/wayland/window/mod.rs
++++ b/src/platform_impl/linux/wayland/window/mod.rs
+@@ -46,6 +46,9 @@ pub struct Window {
+     /// Window id.
+     window_id: WindowId,
+ 
++    /// The app_id, resent when the window is mapped again.
++    app_id: Option<String>,
++
+     /// The state of the window.
+     window_state: Arc<Mutex<WindowState>>,
+ 
+@@ -125,7 +128,8 @@ impl Window {
+         window_state.set_decorate(attributes.decorations);
+ 
+         // Set the app_id.
+-        if let Some(name) = attributes.platform_specific.name.map(|name| name.general) {
++        let app_id = attributes.platform_specific.name.map(|name| name.general);
++        if let Some(name) = app_id.clone() {
+             window.set_app_id(name);
+         }
+ 
+@@ -222,6 +226,7 @@ impl Window {
+             display,
+             monitors,
+             window_id,
++            app_id,
+             compositor,
+             window_state,
+             queue_handle,
+@@ -251,8 +256,33 @@ impl Window {
+     }
+ 
+     #[inline]
+-    pub fn set_visible(&self, _visible: bool) {
+-        // Not possible on Wayland.
++    pub fn set_visible(&self, visible: bool) {
++        // shortcut: "configured" stands for "mapped"; xdg-shell has no unmap request, so hiding
++        // commits a null buffer and showing redoes the initial commit (the redraw gate in the
++        // event loop holds frames back until the new configure, a buffer before it is a protocol
++        // error). Revisit if winit grows a real hidden state.
++        let mut state = self.window_state.lock().unwrap();
++        if visible == state.is_configured() {
++            return;
++        }
++
++        if !visible {
++            state.unmap();
++            self.window.wl_surface().attach(None, 0, 0);
++            self.window.commit();
++            return;
++        }
++
++        if let Some(app_id) = self.app_id.clone() {
++            self.window.set_app_id(app_id);
++        }
++        state.reapply_attributes();
++        // shortcut: wlroots < 0.17 (sway 1.7) sends no configure for the new initial commit; any
++        // maximize request makes it schedule one, and a compliant compositor just sends one more.
++        self.window.unset_maximized();
++        self.window.commit();
++        drop(state);
++        self.focus_window();
+     }
+ 
+     #[inline]
+@@ -743,7 +773,11 @@ impl Window {
+     }
+ 
+     #[inline]
+-    pub fn focus_window(&self) {}
++    pub fn focus_window(&self) {
++        // shortcut: no seat/serial in the token, so the compositor decides (it may only mark the
++        // window urgent); without xdg-activation this just warns.
++        self.request_user_attention(Some(UserAttentionType::Informational));
++    }
+ 
+     #[inline]
+     pub fn surface(&self) -> &WlSurface {
+diff --git a/src/platform_impl/linux/wayland/window/state.rs b/src/platform_impl/linux/wayland/window/state.rs
+index 79e60ccd6f742835ed635f6cc2a4bc1589436190..80493054de76bafef7a3631e6bd680353c3a8208 100644
+--- a/src/platform_impl/linux/wayland/window/state.rs
++++ b/src/platform_impl/linux/wayland/window/state.rs
+@@ -702,6 +702,22 @@ impl WindowState {
+         self.size
+     }
+ 
++    /// Forget the configure and the frame callback after an unmap.
++    // shortcut: an unmapped xdg_toplevel loses its state (xdg-shell), so the next configure is
++    // treated as the initial one; maximized/fullscreen are not restored, fine while the app only
++    // hides a normal window.
++    pub fn unmap(&mut self) {
++        self.last_configure = None;
++        self.frame_callback_reset();
++    }
++
++    /// Resend the attributes the compositor discarded on unmap.
++    pub fn reapply_attributes(&mut self) {
++        self.window.set_title(&self.title);
++        self.window.set_min_size(Some(self.min_inner_size.into()));
++        self.window.set_max_size(self.max_inner_size.map(Into::into));
++    }
++
+     /// Whether the window received initial configure event from the compositor.
+     #[inline]
+     pub fn is_configured(&self) -> bool {

@@ -1,0 +1,120 @@
+Purpose: iOS: copy and paste through UIPasteboard; TextEdit::raw_input for URL and user id fields.
+Upstream: yes (egui; the pasteboard part and raw_input as two separate changes)
+
+diff --git a/crates/egui-winit/Cargo.toml b/crates/egui-winit/Cargo.toml
+index 8e88f0046b1ffb1bc57d72ec6a7628908d11c1d4..ced3acedad3fb39a8a319ad8306efb8a79f98a8d 100644
+--- a/crates/egui-winit/Cargo.toml
++++ b/crates/egui-winit/Cargo.toml
+@@ -101,12 +101,13 @@ objc2-app-kit = { workspace = true, default-features = false, features = [
+ 
+ [target.'cfg(target_os = "ios")'.dependencies]
+ objc2.workspace = true
+-objc2-foundation = { workspace = true, features = ["std", "NSThread"] }
++objc2-foundation = { workspace = true, features = ["std", "NSThread", "NSString"] }
+ objc2-ui-kit = { workspace = true, features = [
+   "std",
+   "objc2-core-foundation",
+   "UIApplication",
+   "UIGeometry",
++  "UIPasteboard",
+   "UIResponder",
+   "UIScene",
+   "UISceneDefinitions",
+diff --git a/crates/egui-winit/src/clipboard.rs b/crates/egui-winit/src/clipboard.rs
+index 3423e7046ec0646766299aab259409903585c6ce..aa3fe35e48668a700120a22d43c77bd4c2cd4316 100644
+--- a/crates/egui-winit/src/clipboard.rs
++++ b/crates/egui-winit/src/clipboard.rs
+@@ -313,6 +313,12 @@ impl Clipboard {
+             };
+         }
+ 
++        // iOS: the system pasteboard (arboard does not build there); the in-process copy only when it holds no text.
++        #[cfg(target_os = "ios")]
++        if let Some(text) = ios_pasteboard::get() {
++            return Some(text);
++        }
++
+         Some(self.clipboard.clone())
+     }
+ 
+@@ -369,6 +375,9 @@ impl Clipboard {
+             return;
+         }
+ 
++        #[cfg(target_os = "ios")]
++        ios_pasteboard::set(&text);
++
+         self.clipboard = text;
+     }
+ 
+@@ -1121,3 +1130,19 @@ mod tests {
+         );
+     }
+ }
++
++#[cfg(target_os = "ios")]
++#[allow(unsafe_code)] // UIPasteboard accessors are `unsafe` in objc2 (not thread-safe); called on the main thread only
++mod ios_pasteboard {
++    use objc2_foundation::NSString;
++    use objc2_ui_kit::UIPasteboard;
++
++    // Called from the winit event loop, i.e. the main thread, as UIPasteboard expects.
++    pub fn get() -> Option<String> {
++        unsafe { UIPasteboard::generalPasteboard().string() }.map(|s| s.to_string())
++    }
++
++    pub fn set(text: &str) {
++        unsafe { UIPasteboard::generalPasteboard().setString(Some(&NSString::from_str(text))) };
++    }
++}
+diff --git a/crates/egui/src/widgets/text_edit/builder.rs b/crates/egui/src/widgets/text_edit/builder.rs
+index 77568a3338c9dbbb265b7c93bb48b6e58c616d1b..6f8695eae8ccc62b4431bbaffc7d593ab87c11f7 100644
+--- a/crates/egui/src/widgets/text_edit/builder.rs
++++ b/crates/egui/src/widgets/text_edit/builder.rs
+@@ -81,6 +81,7 @@ pub struct TextEdit<'t> {
+     text_color: Option<Color32>,
+     layouter: Option<LayouterFn<'t>>,
+     password: bool,
++    raw_input: bool,
+     frame: Option<Frame>,
+     margin: Option<Margin>,
+     multiline: bool,
+@@ -139,6 +140,7 @@ impl<'t> TextEdit<'t> {
+             text_color: None,
+             layouter: None,
+             password: false,
++            raw_input: false,
+             frame: None,
+             margin: None,
+             multiline: true,
+@@ -252,6 +254,13 @@ impl<'t> TextEdit<'t> {
+         self
+     }
+ 
++    /// URL, user id and the like: the keyboard must not capitalise, autocorrect or spell-check (sent as [`IMEPurpose::Terminal`]).
++    #[inline]
++    pub fn raw_input(mut self, raw_input: bool) -> Self {
++        self.raw_input = raw_input;
++        self
++    }
++
+     /// Pick a [`crate::FontId`] or [`TextStyle`].
+     #[inline]
+     pub fn font(mut self, font_selection: impl Into<FontSelection>) -> Self {
+@@ -506,6 +515,7 @@ impl<'t> TextEdit<'t> {
+             text_color,
+             layouter,
+             password,
++            raw_input,
+             frame,
+             margin,
+             multiline,
+@@ -631,6 +641,8 @@ impl<'t> TextEdit<'t> {
+         }
+         let ime_purpose = if password {
+             IMEPurpose::Password
++        } else if raw_input {
++            IMEPurpose::Terminal
+         } else {
+             IMEPurpose::Normal
+         };

@@ -1,0 +1,616 @@
+Purpose: iOS: opt-in image paste and adaptive glyphs for message fields.
+Upstream: no (tied to one application's attachment flow; contains a debug hook)
+
+diff --git a/Cargo.toml b/Cargo.toml
+index 9f32df374d0b25a87d5f0e44d472387dc381f517..5ede912a37903860fc2ae3e408ee6f0b96d91651 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -201,6 +201,7 @@ features = [
+ [target.'cfg(target_os = "ios")'.dependencies.objc2-ui-kit]
+ version = "0.2.2"
+ features = [
++    "block2",
+     "UIApplication",
+     "UIDevice",
+     "UIEditMenuInteraction",
+@@ -209,6 +210,9 @@ features = [
+     "UIInteraction",
+     "UILongPressGestureRecognizer",
+     "UIPasteboard",
++    "UIImage",
++    "UIGraphicsImageRenderer",
++    "UIGraphicsRenderer",
+     "UIGestureRecognizer",
+     "UIControl",
+     "UITextField",
+diff --git a/src/platform/ios.rs b/src/platform/ios.rs
+index 9a696585f296a946e365141ba85fc0ab6aa3d2d0..5a2589ba9f7e2fa9c7c9a8245c74821cc33a3389 100644
+--- a/src/platform/ios.rs
++++ b/src/platform/ios.rs
+@@ -204,6 +204,11 @@ pub trait WindowExtIOS {
+     ///
+     /// [`Ime::Commit`]: crate::event::Ime::Commit
+     fn take_ime_delete_surrounding(&self) -> Option<ImeDeleteSurrounding>;
++
++    /// Drain native message image insertions as `(PNG bytes, adaptive glyph description)`
++    /// or an actionable error. The description is user content, suitable for an editable caption.
++    /// Only [`crate::window::ImePurpose::Message`] accepts these; focus changes discard pending work.
++    fn take_image_insertions(&self) -> Vec<Result<(Vec<u8>, Option<String>), String>>;
+ }
+ 
+ /// What Passwords AutoFill put into the sign-in fields since the last call: `(username, password)`, `None` for a field it left
+@@ -223,6 +228,9 @@ pub struct ImeDeleteSurrounding {
+ }
+ 
+ impl WindowExtIOS for Window {
++    fn take_image_insertions(&self) -> Vec<Result<(Vec<u8>, Option<String>), String>> {
++        self.window.maybe_wait_on_main(|w| w.take_image_insertions())
++    }
+     #[inline]
+     fn set_scale_factor(&self, scale_factor: f64) {
+         self.window.maybe_queue_on_main(move |w| w.set_scale_factor(scale_factor))
+diff --git a/src/platform_impl/ios/image_insertion.rs b/src/platform_impl/ios/image_insertion.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..4d7490d556dd0e7b948c6fa247648c88ecedde00
+--- /dev/null
++++ b/src/platform_impl/ios/image_insertion.rs
+@@ -0,0 +1,43 @@
++//! A single bounded native insertion, drained by the event-loop bridge.
++pub(crate) const MAX_BYTES: usize = 25 * 1024 * 1024;
++pub(crate) const MAX_DIMENSION: f64 = 8192.0;
++pub(crate) const MAX_PIXELS: f64 = 8_000_000.0;
++
++#[derive(Default)]
++pub(crate) struct ImageInsertions {
++    pending: Option<Result<(Vec<u8>, Option<String>), String>>,
++}
++
++impl ImageInsertions {
++    pub(crate) fn push(&mut self, result: Result<(Vec<u8>, Option<String>), String>) -> bool {
++        self.pending = Some(if self.pending.is_some() {
++            Err("Only one attachment is supported".into())
++        } else {
++            result.and_then(|(bytes, description)| {
++                if bytes.len() > MAX_BYTES {
++                    Err("Image is too large".into())
++                } else if bytes.is_empty() {
++                    Err("Image cannot be attached".into())
++                } else {
++                    Ok((bytes, description))
++                }
++            })
++        });
++        self.pending.as_ref().is_some_and(Result::is_ok)
++    }
++
++    pub(crate) fn clear(&mut self) {
++        self.pending = None;
++    }
++
++    pub(crate) fn take(&mut self) -> Vec<Result<(Vec<u8>, Option<String>), String>> {
++        self.pending.take().into_iter().collect()
++    }
++}
++
++pub(crate) fn valid_dimensions(width: f64, height: f64) -> bool {
++    width.is_finite() && height.is_finite()
++        && width > 0.0 && height > 0.0
++        && width <= MAX_DIMENSION && height <= MAX_DIMENSION
++        && width * height <= MAX_PIXELS
++}
+diff --git a/src/platform_impl/ios/image_source.rs b/src/platform_impl/ios/image_source.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..816c8cddc8ab79ff6c492b7a678a405007f67fe3
+--- /dev/null
++++ b/src/platform_impl/ios/image_source.rs
+@@ -0,0 +1,42 @@
++//! ImageIO metadata preflight before UIKit is allowed to decode the raster.
++use std::ffi::c_void;
++
++use core_foundation::base::{CFRelease, CFTypeRef};
++use core_foundation::dictionary::CFDictionaryGetValue;
++use core_foundation::number::{CFNumberGetValue, kCFNumberDoubleType};
++use core_foundation::string::CFStringRef;
++use objc2_foundation::NSData;
++
++#[link(name = "ImageIO", kind = "framework")]
++extern "C" {
++    fn CGImageSourceCreateWithData(data: CFTypeRef, options: CFTypeRef) -> CFTypeRef;
++    fn CGImageSourceGetPrimaryImageIndex(source: CFTypeRef) -> usize;
++    fn CGImageSourceCopyPropertiesAtIndex(source: CFTypeRef, index: usize, options: CFTypeRef) -> CFTypeRef;
++    static kCGImagePropertyPixelWidth: CFStringRef;
++    static kCGImagePropertyPixelHeight: CFStringRef;
++}
++
++pub(super) fn dimensions(data: &NSData) -> Option<(f64, f64)> {
++    unsafe {
++        // NSData and CFData are toll-free bridged. No decoded pixels are requested here.
++        let source = CGImageSourceCreateWithData(data as *const NSData as CFTypeRef, std::ptr::null());
++        if source.is_null() { return None; }
++        // HEIF/adaptive sources can place their primary image after thumbnail representations.
++        let primary = CGImageSourceGetPrimaryImageIndex(source);
++        let properties = CGImageSourceCopyPropertiesAtIndex(source, primary, std::ptr::null());
++        let dimensions = if properties.is_null() {
++            None
++        } else {
++            let width = CFDictionaryGetValue(properties.cast(), kCGImagePropertyPixelWidth.cast());
++            let height = CFDictionaryGetValue(properties.cast(), kCGImagePropertyPixelHeight.cast());
++            let (mut w, mut h) = (0.0f64, 0.0f64);
++            let valid = !width.is_null() && !height.is_null()
++                && CFNumberGetValue(width.cast(), kCFNumberDoubleType, &mut w as *mut f64 as *mut c_void)
++                && CFNumberGetValue(height.cast(), kCFNumberDoubleType, &mut h as *mut f64 as *mut c_void);
++            CFRelease(properties);
++            valid.then_some((w, h))
++        };
++        CFRelease(source);
++        dimensions
++    }
++}
+diff --git a/src/platform_impl/ios/ime_traits.rs b/src/platform_impl/ios/ime_traits.rs
+index c8d496bb12f8ba055facc93f86b9368a7abfec05..a05ad26bb0e3493565afeb163f7abfb72dad4129 100644
+--- a/src/platform_impl/ios/ime_traits.rs
++++ b/src/platform_impl/ios/ime_traits.rs
+@@ -11,6 +11,8 @@ pub(super) enum Credential {
+ 
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub(super) struct Traits {
++    /// Only an explicit message composer accepts images or adaptive glyphs.
++    pub images: bool,
+     /// The typed text is never kept or shown to UIKit (document stays empty).
+     pub secret: bool,
+     /// No autocapitalisation, autocorrection or spell checking.
+@@ -22,7 +24,7 @@ pub(super) struct Traits {
+ }
+ 
+ pub(super) fn traits(purpose: ImePurpose) -> Traits {
+-    let t = |secret, raw, url, credential| Traits { secret, raw, url, credential };
++    let t = |secret, raw, url, credential| Traits { images: purpose == ImePurpose::Message, secret, raw, url, credential };
+     match purpose {
+         ImePurpose::Terminal => t(false, true, false, None),
+         ImePurpose::Url => t(false, true, true, None),
+diff --git a/src/platform_impl/ios/mod.rs b/src/platform_impl/ios/mod.rs
+index 328a2f14ba1e8ee169b28f67258c7be7f44a42e5..7ea74027f118cef9eef1e2b7c16956e585f98a81 100644
+--- a/src/platform_impl/ios/mod.rs
++++ b/src/platform_impl/ios/mod.rs
+@@ -5,6 +5,8 @@ mod event_loop;
+ mod ime;
+ mod ime_document;
+ mod ime_traits;
++mod image_insertion;
++mod image_source;
+ mod monitor;
+ mod notification_center;
+ mod view;
+diff --git a/src/platform_impl/ios/view.rs b/src/platform_impl/ios/view.rs
+index 8b004e5888e5625647211cc63273a950013a1da0..635bbee2db21dac3286dc6495fc5badacd6753ec 100644
+--- a/src/platform_impl/ios/view.rs
++++ b/src/platform_impl/ios/view.rs
+@@ -7,12 +7,14 @@ use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject, Sel};
+ use objc2::{class, declare_class, msg_send, msg_send_id, mutability, sel, ClassType, DeclaredClass};
+ use objc2_foundation::{
+     CGFloat, CGPoint, CGRect, CGSize, MainThreadMarker, NSArray, NSAttributedStringKey,
+-    NSComparisonResult, NSDictionary, NSInteger, NSObject, NSRange, NSSet, NSString,
++    NSComparisonResult, NSData, NSDictionary, NSInteger, NSObject, NSRange, NSSet, NSString,
+ };
+ use objc2_ui_kit::{
+     UIControl, UITextField, UICoordinateSpace, UIEditMenuConfiguration, UIEditMenuInteraction, UIEvent, UIForceTouchCapability,
+     UIGestureRecognizer, UIGestureRecognizerDelegate, UIGestureRecognizerState, UIKeyInput,
+-    UILongPressGestureRecognizer, UIPanGestureRecognizer, UIPasteboard,
++    UILongPressGestureRecognizer, UIPanGestureRecognizer, UIPasteboard, UIImage,
++    UIGraphicsImageRenderer, UIGraphicsImageRendererContext, UIGraphicsImageRendererFormat,
++    UIGraphicsImageRendererFormatRange,
+     UIPinchGestureRecognizer, UIResponder, UIRotationGestureRecognizer, UITapGestureRecognizer,
+     UITextAutocapitalizationType, UITextAutocorrectionType, UITextInput, UITextInputDelegate, UITextInputStringTokenizer,
+     UITextInputTokenizer, UITextInputTraits, UITextLayoutDirection, UITextPosition, UITextRange,
+@@ -32,6 +34,7 @@ fn nslog(message: &str) {
+ use super::ime::{downcast_position, downcast_range, WinitTextPosition, WinitTextRange};
+ use super::ime_document::ImeDocument;
+ use super::ime_traits::{split_autofill, traits, Credential, Traits};
++use super::image_insertion::{ImageInsertions, MAX_BYTES, valid_dimensions};
+ use super::window::WinitUIWindow;
+ use crate::dpi::PhysicalPosition;
+ use crate::event::{ElementState, Event, Force, Ime, KeyEvent, Modifiers, Touch, TouchPhase, WindowEvent};
+@@ -55,6 +58,9 @@ pub struct WinitViewState {
+     // `UITextInput`: the text the keyboard sees, driven by its callbacks.
+     ime: RefCell<ImeDocument>,
+     ime_allowed: Cell<bool>,
++    image_insertions: RefCell<ImageInsertions>,
++    #[cfg(debug_assertions)]
++    debug_paste_image_attempted: Cell<bool>,
+     // What the focused field asks of UIKit (content type, no autocorrection, native field for sign-in): see `ime_traits.rs`.
+     ime_traits: Cell<Traits>,
+     // Real, nearly invisible `UITextField`s (username, password) present while a sign-in field has the focus: UIKit's Passwords
+@@ -555,7 +561,12 @@ declare_class!(
+         #[method(canPerformAction:withSender:)]
+         fn can_perform_action(&self, action: Sel, sender: Option<&AnyObject>) -> bool {
+             if action == sel!(paste:) {
+-                self.ivars().ime_allowed.get() && unsafe { UIPasteboard::generalPasteboard().hasStrings() }
++                let offered = self.ivars().ime_allowed.get() && unsafe {
++                    let board = UIPasteboard::generalPasteboard();
++                    board.hasStrings() || (self.ivars().ime_traits.get().images && board.hasImages())
++                };
++                nslog(if offered { "gnobbi paste offered: yes" } else { "gnobbi paste offered: no" });
++                offered
+             } else if action == sel!(selectAll:) {
+                 self.ivars().ime_allowed.get()
+             } else if action == sel!(copy:) || action == sel!(cut:) {
+@@ -568,12 +579,62 @@ declare_class!(
+ 
+         #[method(paste:)]
+         fn paste(&self, _sender: Option<&AnyObject>) {
++            if !self.ivars().ime_allowed.get() {
++                return;
++            }
++            if self.accepts_images() && unsafe { UIPasteboard::generalPasteboard().hasImages() } {
++                self.paste_image();
++            }
+             // Same path as typing, so it reaches whichever field has the focus (password included).
+             if let Some(text) = unsafe { UIPasteboard::generalPasteboard().string() } {
++                nslog("gnobbi paste accepted: text");
+                 self.handle_insert_text(&text);
+             }
+         }
+ 
++        // Optional UITextInput selectors: no NSAdaptiveImageGlyph class reference, so older
++        // iOS versions can still load the binary. UIKit consults the capability before inserting.
++        #[method(supportsAdaptiveImageGlyph)]
++        fn supports_adaptive_image_glyph(&self) -> bool {
++            let offered = self.accepts_images();
++            nslog(if offered { "gnobbi adaptive image offered: yes" } else { "gnobbi adaptive image offered: no" });
++            offered
++        }
++
++        #[method(insertAdaptiveImageGlyph:replacementRange:)]
++        fn insert_adaptive_image_glyph(&self, glyph: &AnyObject, range: &UITextRange) {
++            if !self.accepts_images() {
++                return;
++            }
++            // UIKit uses UITextRange here (AppKit's corresponding selector uses NSRange).
++            // Attachments have no inline text position: accept only our current empty caret.
++            let caret = self.ivars().ime.borrow().caret() as i64;
++            let at_caret = downcast_range(range).is_some_and(|range| {
++                range.start_offset() == caret && range.end_offset() == caret
++            });
++            if !at_caret {
++                self.queue_image_insertion(Err("Image replacement is not supported".into()));
++                return;
++            }
++            let result = unsafe {
++                let supported: bool = msg_send![glyph, respondsToSelector: sel!(imageContent)];
++                if supported {
++                    let data: Option<Retained<NSData>> = msg_send_id![glyph, imageContent];
++                    let has_description: bool = msg_send![glyph, respondsToSelector: sel!(contentDescription)];
++                    let description = if has_description {
++                        let description: Option<Retained<NSString>> = msg_send_id![glyph, contentDescription];
++                        description.map(|value| value.to_string())
++                    } else { None };
++                    data.as_deref().ok_or_else(|| "Image cannot be attached".to_owned())
++                        .and_then(|data| self.image_data_to_png(data))
++                        .map(|bytes| (bytes, description))
++                } else {
++                    Err("Image cannot be attached".into())
++                }
++            };
++            self.queue_image_insertion(result);
++        }
++
+         #[method(copy:)]
+         fn copy(&self, _sender: Option<&AnyObject>) {
+             self.emit_named_key(NamedKey::Copy);
+@@ -1120,6 +1181,9 @@ impl WinitView {
+ 
+             ime: RefCell::new(ImeDocument::default()),
+             ime_allowed: Cell::new(false),
++            image_insertions: RefCell::new(ImageInsertions::default()),
++            #[cfg(debug_assertions)]
++            debug_paste_image_attempted: Cell::new(false),
+             ime_traits: Cell::new(traits(ImePurpose::Normal)),
+             autofill: RefCell::new(None),
+             ime_area: Cell::new(CGRect { origin: CGPoint { x: 0.0, y: 0.0 }, size: CGSize { width: 0.0, height: 0.0 } }),
+@@ -1131,6 +1195,7 @@ impl WinitView {
+         let this: Retained<Self> = unsafe { msg_send_id![super(this), initWithFrame: frame] };
+ 
+         this.setMultipleTouchEnabled(true);
++        this.update_paste_configuration(false);
+         this.install_edit_menu(mtm);
+ 
+         if let Some(scale_factor) = window_attributes.platform_specific.scale_factor {
+@@ -1506,6 +1571,7 @@ impl WinitView {
+     /// Forget the text and drop the composition without committing it: the caret moved or the
+     /// field changed. UIKit is told, so the keyboard stops composing and reads the document again.
+     pub(crate) fn reset_ime(&self) {
++        self.ivars().image_insertions.borrow_mut().clear();
+         if self.ivars().ime.borrow().is_empty() {
+             return;
+         }
+@@ -1527,6 +1593,7 @@ impl WinitView {
+ 
+     pub(crate) fn set_ime_allowed(&self, allowed: bool) {
+         if self.ivars().ime_allowed.replace(allowed) != allowed {
++            self.ivars().image_insertions.borrow_mut().clear();
+             self.reset_ime();
+         }
+     }
+@@ -1537,6 +1604,8 @@ impl WinitView {
+         let new = traits(purpose);
+         let old = self.ivars().ime_traits.replace(new);
+         if old != new {
++            self.ivars().image_insertions.borrow_mut().clear();
++            self.update_paste_configuration(new.images);
+             nslog(&format!("gnobbi ime traits: {purpose:?} -> {new:?}"));
+             self.sync_autofill_fields(new.credential.is_some());
+             self.reset_ime();
+@@ -1553,6 +1622,168 @@ impl WinitView {
+         self.ivars().ime_area.set(area);
+     }
+ 
++    fn accepts_images(&self) -> bool {
++        self.ivars().ime_allowed.get() && self.ivars().ime_traits.get().images
++    }
++
++    fn update_paste_configuration(&self, images: bool) {
++        // UIView implements UIPasteConfigurationSupporting. Advertise only the current
++        // field's accepted types; credential fields never acquire image capabilities.
++        let text = NSString::from_str("public.text");
++        let image = NSString::from_str("public.image");
++        let types = if images {
++            NSArray::from_id_slice(&[text, image])
++        } else {
++            NSArray::from_id_slice(&[text])
++        };
++        unsafe {
++            let config: objc2::rc::Allocated<AnyObject> = msg_send_id![class!(UIPasteConfiguration), alloc];
++            let config: Retained<AnyObject> = msg_send_id![config, initWithAcceptableTypeIdentifiers: &*types];
++            let _: () = msg_send![self, setPasteConfiguration: &*config];
++        }
++    }
++
++    /// A pasted GIF as its own bytes (re-drawing it would flatten the animation), under the same size limits.
++    fn gif_data(&self, data: &NSData) -> Result<Vec<u8>, String> {
++        if data.len() > MAX_BYTES {
++            return Err("Image is too large".into());
++        }
++        let (width, height) = super::image_source::dimensions(data)
++            .ok_or_else(|| "Image cannot be attached".to_owned())?;
++        if !valid_dimensions(width, height) {
++            return Err("Image is too large".into());
++        }
++        let bytes = data.bytes().to_vec();
++        if bytes.starts_with(b"GIF8") { Ok(bytes) } else { Err("Image cannot be attached".into()) }
++    }
++
++    fn image_data_to_png(&self, data: &NSData) -> Result<Vec<u8>, String> {
++        // UIKit owns the pasteboard/glyph NSData. ImageIO reads metadata before UIImage
++        // may decode a raster. Native pasteboard materialization remains UIKit-owned.
++        if data.len() > MAX_BYTES {
++            return Err("Image is too large".into());
++        }
++        let (width, height) = super::image_source::dimensions(data)
++            .ok_or_else(|| "Image cannot be attached".to_owned())?;
++        if !valid_dimensions(width, height) {
++            return Err("Image is too large".into());
++        }
++        let image = unsafe { UIImage::imageWithData(data) }
++            .ok_or_else(|| "Image cannot be attached".to_owned())?;
++        let (size, scale) = unsafe { (image.size(), image.scale()) };
++        if !valid_dimensions(size.width * scale, size.height * scale) {
++            return Err("Image is too large".into());
++        }
++        // Draw into a fresh standard-range raster. UIImage applies source orientation here;
++        // encoding its original CGImage directly could discard EXIF orientation and rotate photos.
++        // This also flattens glyphs/animation into an ordinary static Matrix image attachment.
++        let pixel_size = CGSize { width: size.width * scale, height: size.height * scale };
++        let rect = CGRect { origin: CGPoint { x: 0.0, y: 0.0 }, size: pixel_size };
++        let png = unsafe {
++            let format = UIGraphicsImageRendererFormat::new();
++            format.setScale(1.0);
++            format.setOpaque(false);
++            format.setPreferredRange(UIGraphicsImageRendererFormatRange::Standard);
++            let renderer = UIGraphicsImageRenderer::initWithSize_format(
++                UIGraphicsImageRenderer::alloc(), pixel_size, &format,
++            );
++            let actions = block2::RcBlock::new(move |_context: std::ptr::NonNull<UIGraphicsImageRendererContext>| {
++                image.drawInRect(rect);
++            });
++            renderer.PNGDataWithActions(std::ptr::from_ref(&*actions).cast_mut())
++        };
++        if png.len() > MAX_BYTES {
++            return Err("Image is too large".into());
++        }
++        Ok(png.bytes().to_vec())
++    }
++
++    fn paste_image(&self) {
++        let result = unsafe {
++            let board = UIPasteboard::generalPasteboard();
++            let kinds: Vec<_> = ["public.image", "public.png", "public.jpeg", "public.heic", "public.heif", "com.compuserve.gif", "public.tiff", "com.microsoft.bmp", "org.webmproject.webp"]
++                .into_iter().map(NSString::from_str).collect();
++            let types = NSArray::from_id_slice(&kinds);
++            let items = board.itemSetWithPasteboardTypes(&types);
++            if items.as_ref().is_none_or(|items| items.count() != 1) {
++                Err("Only one attachment is supported".into())
++            } else {
++                // Request encoded data instead of pasteboard.image(), which can materialize
++                // an arbitrarily large raster before we can enforce an encoded-byte limit.
++                // GIF first (index 5): a keyboard's GIF often comes with a still PNG of it too.
++                let mut data = None;
++                let mut is_gif = false;
++                for n in [5, 1, 2, 3, 4, 6, 7, 8] {
++                    data = board.dataForPasteboardType_inItemSet(&kinds[n], items.as_deref())
++                        .filter(|values| values.len() == 1).map(|values| values.objectAtIndex(0));
++                    if data.is_some() { is_gif = n == 5; break; }
++                }
++                data.as_deref().ok_or_else(|| "Image cannot be attached".to_owned())
++                    .and_then(|data| if is_gif { self.gif_data(data) } else { self.image_data_to_png(data) })
++                    .map(|bytes| (bytes, None))
++            }
++        };
++        self.queue_image_insertion(result);
++    }
++
++    fn queue_image_insertion(&self, result: Result<(Vec<u8>, Option<String>), String>) {
++        let accepted = self.ivars().image_insertions.borrow_mut().push(result);
++        nslog(if accepted { "gnobbi image insertion accepted: native queue" } else { "gnobbi image insertion rejected" });
++        if let Some(window) = self.window() {
++            app_state::queue_gl_or_metal_redraw(MainThreadMarker::new().unwrap(), window);
++        }
++    }
++
++    pub(crate) fn take_image_insertions(&self) -> Vec<Result<(Vec<u8>, Option<String>), String>> {
++        #[cfg(debug_assertions)]
++        self.debug_paste_image();
++        self.ivars().image_insertions.borrow_mut().take()
++    }
++
++    /// One injection per view, only after a message composer accepts images. The path
++    /// belongs to the app's sandbox; never log it or the file/pasteboard contents.
++    #[cfg(debug_assertions)]
++    fn debug_paste_image(&self) {
++        use std::io::Read as _;
++        if !self.accepts_images() || self.ivars().debug_paste_image_attempted.get() {
++            return;
++        }
++        let Some(path) = std::env::var_os("GNOBBI_DEBUG_PASTE_IMAGE") else { return; };
++        self.ivars().debug_paste_image_attempted.set(true);
++        let load = || -> Option<(Vec<u8>, &'static str)> {
++            let path = std::path::Path::new(&path);
++            if !path.is_absolute() || !path.metadata().ok()?.is_file() { return None; }
++            let file = std::fs::File::open(path).ok()?;
++            let mut bytes = Vec::new();
++            file.take((MAX_BYTES + 1) as u64).read_to_end(&mut bytes).ok()?;
++            if bytes.len() > MAX_BYTES { return None; }
++            let kind = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") { "public.png" }
++                else if bytes.starts_with(&[0xff, 0xd8, 0xff]) { "public.jpeg" }
++                else { return None; };
++            // Apply the same metadata limits before changing the clipboard.
++            let data = NSData::with_bytes(&bytes);
++            let (width, height) = super::image_source::dimensions(&data)?;
++            valid_dimensions(width, height).then_some((bytes, kind))
++        };
++        let Some((bytes, kind)) = load() else {
++            nslog("gnobbi debug paste image: invalid input");
++            return;
++        };
++        unsafe {
++            let board = UIPasteboard::generalPasteboard();
++            let data = NSData::with_bytes(&bytes);
++            let item = NSDictionary::<NSString, NSData>::from_id_slice(
++                &[&*NSString::from_str(kind)], &[data],
++            );
++            let items = NSArray::from_id_slice(&[item]);
++            let _: () = msg_send![&*board, setItems: &*items];
++            // Return to UIKit before emitting input events; draining egui input may be
++            // inside a winit callback and must not recursively dispatch another event.
++            let _: () = msg_send![self, performSelector: sel!(paste:), withObject: None::<&AnyObject>, afterDelay: 0.0f64];
++        }
++        nslog("gnobbi debug paste image: scheduled paste");
++    }
++
+     /// Where the keyboard puts its candidates: the cursor area, or the whole view before one is set.
+     fn ime_rect(&self) -> CGRect {
+         let area = self.ivars().ime_area.get();
+diff --git a/src/platform_impl/ios/window.rs b/src/platform_impl/ios/window.rs
+index 10cead2ec75bac5e3bf2dcbab2867178b8313112..936d867c1a3816f22678b156bbf2da5dae56c055 100644
+--- a/src/platform_impl/ios/window.rs
++++ b/src/platform_impl/ios/window.rs
+@@ -418,6 +418,10 @@ impl Inner {
+             .map(|before_bytes| crate::platform::ios::ImeDeleteSurrounding { before_bytes, after_bytes: 0 })
+     }
+ 
++    pub(crate) fn take_image_insertions(&self) -> Vec<Result<(Vec<u8>, Option<String>), String>> {
++        self.view.take_image_insertions()
++    }
++
+     pub fn focus_window(&self) {
+         warn!("`Window::set_focus` is ignored on iOS")
+     }
+diff --git a/src/platform_impl/linux/wayland/seat/text_input/mod.rs b/src/platform_impl/linux/wayland/seat/text_input/mod.rs
+index 88022293f4b6136f13189ae1833daa867eac9a11..35d94c68a52df1ff69eaaa3a8c2f23f912fee4d7 100644
+--- a/src/platform_impl/linux/wayland/seat/text_input/mod.rs
++++ b/src/platform_impl/linux/wayland/seat/text_input/mod.rs
+@@ -333,7 +333,7 @@ pub(crate) trait TextInputRequests {
+ 
+ fn content_type(purpose: ImePurpose) -> (ContentHint, ContentPurpose) {
+     match purpose {
+-        ImePurpose::Normal | ImePurpose::Username | ImePurpose::Url => (ContentHint::None, ContentPurpose::Normal),
++        ImePurpose::Normal | ImePurpose::Message | ImePurpose::Username | ImePurpose::Url => (ContentHint::None, ContentPurpose::Normal),
+         ImePurpose::Password | ImePurpose::LoginPassword => (ContentHint::SensitiveData, ContentPurpose::Password),
+         ImePurpose::Terminal => (ContentHint::None, ContentPurpose::Terminal),
+     }
+diff --git a/src/window.rs b/src/window.rs
+index 02890a72df5dba3e63693f96b34635f3b9ba24df..58ec66deae45b80b2cd1ad97f57f97242b758b90 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -1880,6 +1880,8 @@ pub enum ImePurpose {
+     /// No special hints for the IME (default).
+     #[default]
+     Normal,
++    /// A message composer that explicitly accepts image insertions (iOS only).
++    Message,
+     /// The IME is used for password input.
+     Password,
+     /// The IME is used to input into a terminal.
+diff --git a/tests/ios_image_insertion.rs b/tests/ios_image_insertion.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..7b618b21f6b9b43ffcbd4ea4028ca550669f2e28
+--- /dev/null
++++ b/tests/ios_image_insertion.rs
+@@ -0,0 +1,30 @@
++#[path = "../src/platform_impl/ios/image_insertion.rs"]
++mod image_insertion;
++use image_insertion::*;
++
++#[test]
++fn image_queue_is_bounded_and_consumed_once() {
++    let mut queue = ImageInsertions::default();
++    queue.push(Ok((vec![1, 2], Some("A glyph".into()))));
++    assert_eq!(queue.take(), vec![Ok((vec![1, 2], Some("A glyph".into())))]);
++    assert!(queue.take().is_empty());
++    queue.push(Ok((vec![1], None)));
++    queue.push(Ok((vec![2], None)));
++    assert_eq!(queue.take(), vec![Err("Only one attachment is supported".into())]);
++    queue.push(Ok((vec![1], None)));
++    queue.clear();
++    assert!(queue.take().is_empty());
++}
++
++#[test]
++fn encoded_and_decoded_limits_reject_invalid_inputs() {
++    let mut queue = ImageInsertions::default();
++    queue.push(Ok((vec![0; MAX_BYTES + 1], None)));
++    assert_eq!(queue.take(), vec![Err("Image is too large".into())]);
++    queue.push(Ok((Vec::new(), None)));
++    assert!(queue.take()[0].is_err());
++    assert!(valid_dimensions(2000.0, 4000.0));
++    for (w, h) in [(0.0, 1.0), (8193.0, 1.0), (4000.0, 4000.0), (f64::NAN, 1.0), (1.0, f64::INFINITY)] {
++        assert!(!valid_dimensions(w, h));
++    }
++}
+diff --git a/tests/ios_ime_traits.rs b/tests/ios_ime_traits.rs
+index bfddf1297afe3b16f4601938b4530bc6fbb8bc77..ae8c527ab2798cab2c8a3da212f2eba41d3d0f95 100644
+--- a/tests/ios_ime_traits.rs
++++ b/tests/ios_ime_traits.rs
+@@ -6,6 +6,7 @@ mod window {
+     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+     pub enum ImePurpose {
+         Normal,
++        Message,
+         Password,
+         Terminal,
+         Username,
+@@ -44,6 +45,15 @@ fn secrets_stay_internal_and_raw() {
+     assert!(traits(Username).raw && traits(Url).raw && traits(Password).raw && !traits(Normal).raw);
+ }
+ 
++#[test]
++fn images_require_explicit_message_purpose() {
++    for purpose in [Normal, Message, Password, Terminal, Username, Url, LoginPassword] {
++        assert_eq!(traits(purpose).images, purpose == Message);
++    }
++    assert!(!traits(Message).secret);
++    assert_eq!(traits(Message).credential, None);
++}
++
+ fn some(s: &str) -> Option<String> {
+     Some(s.to_owned())
+ }

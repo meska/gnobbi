@@ -1,0 +1,35 @@
+Purpose: iOS: the on-screen Return (Character "\n") is the Enter key.
+Upstream: yes (egui; small, with its test)
+
+diff --git a/crates/egui-winit/src/lib.rs b/crates/egui-winit/src/lib.rs
+index 3695f4a32fcc0b09f2066aa10349fe2ee423213a..0a5f73475acd8d3b6232df876db2be4e301bf1f3 100644
+--- a/crates/egui-winit/src/lib.rs
++++ b/crates/egui-winit/src/lib.rs
+@@ -3856,6 +3856,10 @@ fn translate_mouse_button(button: winit::event::MouseButton) -> Option<egui::Poi
+ fn key_from_winit_key(key: &winit::keyboard::Key) -> Option<egui::Key> {
+     match key {
+         winit::keyboard::Key::Named(named_key) => key_from_named_key(*named_key),
++        // Meska patch: the iOS on-screen Return arrives as Character("\n") (not Named(Enter)); without
++        // this egui drops it. Not printable, so no duplicate Text event. Only "\n": a pasted CRLF
++        // is one KeyEvent per char on iOS, so mapping "\r" too would make two Enters per line.
++        winit::keyboard::Key::Character(str) if str.as_str() == "\n" => Some(egui::Key::Enter),
+         winit::keyboard::Key::Character(str) => egui::Key::from_name(str.as_str()),
+         winit::keyboard::Key::Unidentified(_) | winit::keyboard::Key::Dead(_) => None,
+     }
+@@ -5406,6 +5410,16 @@ mod tests {
+         }
+     }
+ 
++    /// iOS virtual Return: winit delivers `KeyEvent { physical_key: Unidentified, logical_key: Character("\n"),
++    /// text: Some("\n"), state: Pressed }` (a KeyEvent cannot be built outside winit, so the translation is tested).
++    /// egui must get an Enter key (physical_key None, as for any virtual key), not nothing.
++    #[test]
++    fn ios_virtual_return_character_newline_is_the_enter_key() {
++        let logical = winit::keyboard::Key::Character("\n".into());
++        assert_eq!(key_from_winit_key(&logical), Some(egui::Key::Enter));
++        assert_eq!(key_from_winit_key(&winit::keyboard::Key::Character("\r".into())), None);
++    }
++
+     #[test]
+     fn letter_keys() {
+         use egui::Key;

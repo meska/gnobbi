@@ -39,3 +39,6 @@ Drop it when egui-winit maps the Return character to `Key::Enter` upstream (chec
 
 ## Local patch: PageUp/PageDown/Home/End hook
 `ScrollArea` lists every enabled vertical area with something to scroll in temporary data at `scroll_area::key_scroll_targets(viewport)` and applies the delta asked at `scroll_area::key_scroll_request(viewport)` (one per viewport, so the pass of a child window leaves the parent's alone) as a user scroll (clamped; infinite = that end). `TextEdit` notes at `Id::new("focused_text_written")` whether the focused field has text. The keys themselves are handled by the app (`matrix-desktop`, `scroll_keys.rs`; tests there). Drop it when egui scrolls on these keys itself.
+
+## Patches
+Our changes are also kept as one patch per function in `../egui-6d518fc.patches/`, applied in file-name order on the pinned upstream revision. A change to these sources updates the matching patch (or adds one); `scripts/check-vendor-patches.sh` proves that they rebuild this directory.

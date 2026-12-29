@@ -54,3 +54,6 @@ Files: `src/platform_impl/linux/wayland/window/mod.rs`, `window/state.rs`, `even
 - `focus_window` is `request_user_attention`: no seat or serial is available, so the compositor can only mark the window urgent, not focus it.
 - Limits: maximized/fullscreen state is not restored after a remap; `unset_maximized` is sent so that wlroots < 0.17 sends the configure. Tried only on sway 1.7 (headless); Hyprland, KDE, GNOME and a real GPU were not tried.
 - Upstream: no PR; propose it only if Marco asks. Drop it when a winit release has a real hidden state on Wayland.
+
+## Patches
+Our changes are also kept as one patch per function in `../winit-a517b38.patches/`, applied in file-name order on the pinned upstream revision. A change to these sources updates the matching patch (or adds one); `scripts/check-vendor-patches.sh` proves that they rebuild this directory.

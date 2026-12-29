@@ -1,0 +1,46 @@
+Purpose: Android: paste from the system clipboard through a reader given by the application.
+Upstream: no (application hook)
+
+diff --git a/crates/eframe/src/lib.rs b/crates/eframe/src/lib.rs
+index 7fd9f3a9f76c80f8bf06094c7255b6fff3a53171..4ee995f957e376241a14e37dff55c4094b651ae2 100644
+--- a/crates/eframe/src/lib.rs
++++ b/crates/eframe/src/lib.rs
+@@ -155,6 +155,10 @@ compile_error!("`accesskit` feature is only available with `android-game-activit
+ // Re-export all useful libraries:
+ pub use {egui, egui::emath, egui::epaint};
+ 
++// Android: the app registers the system clipboard reader in `egui_winit::clipboard`.
++#[cfg(target_os = "android")]
++pub use egui_winit;
++
+ #[cfg(feature = "glow")]
+ pub use {egui_glow, glow};
+ 
+diff --git a/crates/egui-winit/src/clipboard.rs b/crates/egui-winit/src/clipboard.rs
+index aa3fe35e48668a700120a22d43c77bd4c2cd4316..9e9db7439927e4f4b7f01e694fa220842a601809 100644
+--- a/crates/egui-winit/src/clipboard.rs
++++ b/crates/egui-winit/src/clipboard.rs
+@@ -29,6 +29,10 @@ use crate::clipboard_bridge::{
+     PasteTransfer,
+ };
+ 
++/// Android has no backend here: the app, which owns the activity, registers the system clipboard's text reader.
++#[cfg(target_os = "android")]
++pub static ANDROID_TEXT: std::sync::OnceLock<fn() -> Option<String>> = std::sync::OnceLock::new();
++
+ /// Handles interfacing with the OS clipboard.
+ ///
+ /// If the "clipboard" feature is off, or we cannot connect to the OS clipboard,
+@@ -319,6 +323,12 @@ impl Clipboard {
+             return Some(text);
+         }
+ 
++        // Android: the system clipboard only; the in-process copy would paste something older than what was copied elsewhere.
++        #[cfg(target_os = "android")]
++        if let Some(read) = ANDROID_TEXT.get() {
++            return read();
++        }
++
+         Some(self.clipboard.clone())
+     }
+ 

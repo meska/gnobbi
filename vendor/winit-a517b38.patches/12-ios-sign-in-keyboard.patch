@@ -1,0 +1,276 @@
+Purpose: iOS: keyboard and AutoFill fixes of the sign-in fields.
+Upstream: no (follow-up of the AutoFill workaround)
+
+diff --git a/src/platform_impl/ios/ime_traits.rs b/src/platform_impl/ios/ime_traits.rs
+index 11410a09fbb1471a140518964506067785a3b34e..6e794ac1f92dd79f4f9fdcebaa61d52870e51c0f 100644
+--- a/src/platform_impl/ios/ime_traits.rs
++++ b/src/platform_impl/ios/ime_traits.rs
+@@ -24,10 +24,12 @@ pub(super) struct Traits {
+     /// keeps the Passwords bar away from the composer, search and the like.
+     pub url: bool,
+     pub credential: Option<Credential>,
++    /// `UIKeyboardTypeEmailAddress`: `@` on the first page (the default layout hides it behind the 123 key); `:` stays on the 123 page.
++    pub email_keyboard: bool,
+ }
+ 
+ pub(super) fn traits(purpose: ImePurpose) -> Traits {
+-    let t = |secret, raw, url, credential| Traits { images: purpose == ImePurpose::Message, search: purpose == ImePurpose::Search, secret, raw, url, credential };
++    let t = |secret, raw, url, credential| Traits { images: purpose == ImePurpose::Message, search: purpose == ImePurpose::Search, secret, raw, url, credential, email_keyboard: purpose == ImePurpose::Username };
+     match purpose {
+         ImePurpose::Terminal => t(false, true, false, None),
+         ImePurpose::Search => t(false, true, false, None),
+@@ -52,3 +54,16 @@ pub(super) fn split_autofill(user: Option<String>, pass: Option<String>, last_us
+     });
+     (user, pass)
+ }
++
++/// Whether a multi-character change of a sign-in proxy is a whole AutoFill value (replaces the form field) or keyboard text.
++/// The email keyboard inserts its `.com`/`.it`... shortcuts in one go: on the username proxy a dotted text without `@`/`:` (never a
++/// Matrix ID) is typed text and appends. shortcut: a saved username that starts with `.` and has no `@`/`:` counts as typed.
++pub(super) fn is_autofill_value(password_field: bool, text: &str) -> bool {
++    text.chars().count() > 1 && (password_field || !(text.starts_with('.') && !text.contains(['@', ':'])))
++}
++
++/// Whether what a sign-in proxy is about to receive is typing, to send to the main view. A whole AutoFill value stays in the
++/// native field until it is collected; an empty replacement is a deletion, handled by `deleteBackward`.
++pub(super) fn forwards_to_view(password_field: bool, text: &str) -> bool {
++    !text.is_empty() && !is_autofill_value(password_field, text)
++}
+diff --git a/src/platform_impl/ios/view.rs b/src/platform_impl/ios/view.rs
+index ae9684b084c8c03b5f503a84e787eb2161878c78..6f48be8c314aa54d27120b5f81d9977b912d4c70 100644
+--- a/src/platform_impl/ios/view.rs
++++ b/src/platform_impl/ios/view.rs
+@@ -16,7 +16,7 @@ use objc2_ui_kit::{
+     UIGraphicsImageRenderer, UIGraphicsImageRendererContext, UIGraphicsImageRendererFormat,
+     UIGraphicsImageRendererFormatRange,
+     UIPinchGestureRecognizer, UIPress, UIPressesEvent, UIEventButtonMask, UIResponder, UIRotationGestureRecognizer, UITapGestureRecognizer,
+-    UIReturnKeyType, UITextAutocapitalizationType, UITextAutocorrectionType, UITextSmartDashesType, UITextSmartInsertDeleteType, UITextSmartQuotesType, UITextInput, UITextInputDelegate, UITextInputStringTokenizer,
++    UIKeyboardType, UIReturnKeyType, UITextAutocapitalizationType, UITextAutocorrectionType, UITextSmartDashesType, UITextSmartInsertDeleteType, UITextSmartQuotesType, UITextInput, UITextInputDelegate, UITextInputStringTokenizer,
+     UITextInputTokenizer, UITextInputTraits, UITextLayoutDirection, UITextPosition, UITextRange,
+     UITextContentTypePassword, UITextContentTypeURL, UITextContentTypeUsername, UITextSelectionRect, UITextSpellCheckingType, UITouch, UITouchPhase, UITouchType,
+     UITraitEnvironment, UIView,
+@@ -34,7 +34,7 @@ fn nslog(message: &str) {
+ use super::ime::{downcast_position, downcast_range, WinitTextPosition, WinitTextRange};
+ use super::ime_document::ImeDocument;
+ use super::ime_floating_cursor::{FloatingCursor, Step};
+-use super::ime_traits::{split_autofill, traits, Credential, Traits};
++use super::ime_traits::{forwards_to_view, split_autofill, traits, Credential, Traits};
+ use super::image_insertion::{ImageInsertions, MAX_BYTES, valid_dimensions};
+ use super::window::WinitUIWindow;
+ use crate::dpi::PhysicalPosition;
+@@ -117,6 +117,11 @@ declare_class!(
+             UITextAutocorrectionType::No
+         }
+ 
++        #[method(keyboardType)]
++        fn keyboard_type(&self) -> UIKeyboardType {
++            if field_traits(*self.ivars()).email_keyboard { UIKeyboardType::EmailAddress } else { UIKeyboardType::Default }
++        }
++
+         #[method(autocapitalizationType)]
+         fn autocapitalization_type(&self) -> UITextAutocapitalizationType {
+             UITextAutocapitalizationType::None
+@@ -128,15 +133,35 @@ declare_class!(
+             false
+         }
+ 
+-        // What the person types goes to egui through the main view, exactly as for any other field. Typed characters never
+-        // reach the hidden field's own text, so nothing stale piles up in it; a whole value in one go is Passwords AutoFill.
+-        #[method(insertText:)]
+-        fn insert_text(&self, text: &NSString) {
+-            if text.to_string().chars().count() > 1 {
+-                let _: () = unsafe { msg_send![super(self), insertText: text] };
++        // The field is its own delegate: the keyboard never calls a `UITextField` subclass's `-insertText:`, it asks this first.
++        // Typed text goes to egui through the main view and is refused here, so nothing stale piles up in the hidden field;
++        // a whole value in one go is Passwords AutoFill and is accepted.
++        #[method(textField:shouldChangeCharactersInRange:replacementString:)]
++        fn should_change(&self, _field: &AnyObject, _range: NSRange, text: &NSString) -> bool {
++            let typed = forwards_to_view(*self.ivars(), &text.to_string());
++            if typed {
++                if let Some(view) = self.view() {
++                    view.handle_insert_text(text);
++                }
++            }
++            !typed
++        }
++
++        // Return/«Next» only reaches the delegate.
++        #[method(textFieldShouldReturn:)]
++        fn should_return(&self, _field: &AnyObject) -> bool {
++            if let Some(view) = self.view() {
++                view.handle_insert_text(&NSString::from_str("\n"));
++            }
++            false
++        }
++
++        // Whatever way AutoFill writes its value, the field's text changes. A composition (marked text) is not a value yet.
++        #[method(textFieldDidChangeSelection:)]
++        fn did_change_selection(&self, _field: &AnyObject) {
++            let composing: Option<Retained<UITextRange>> = unsafe { msg_send_id![self, markedTextRange] };
++            if composing.is_none() && unsafe { self.text() }.is_some_and(|t| t.to_string().chars().count() > 1) {
+                 self.collect_soon();
+-            } else if let Some(view) = self.view() {
+-                view.handle_insert_text(text);
+             }
+         }
+ 
+@@ -149,13 +174,13 @@ declare_class!(
+             }
+         }
+ 
+-        // Test hook, debug builds only: GNOBBI_AF_INJECT=<text> is inserted into the password field once, as one value, 25 s after it
++        // Test hook, debug builds only: GNOBBI_AF_INJECT=<text> is written into the password field once, as one value, 25 s after it
+         // exists (simulates AutoFill delivering username + password together, which the simulator never does).
+         #[method(gnobbiInject)]
+         fn gnobbi_inject(&self) {
+             if cfg!(debug_assertions) && *self.ivars() {
+                 if let Ok(value) = std::env::var("GNOBBI_AF_INJECT") {
+-                    let _: () = unsafe { msg_send![self, insertText: &*NSString::from_str(&value)] };
++                    let _: () = unsafe { msg_send![self, setText: Some(&*NSString::from_str(&value))] };
+                 }
+             }
+         }
+@@ -215,6 +240,10 @@ declare_class!(
+ 
+ /// UIKit's AutoFill pairing reads the field's own stored traits, not the overridden getters; `UITextField` forwards these
+ /// setters at run time, which objc2's checked `msg_send!` refuses in debug builds, so call `objc_msgSend` directly.
++fn field_traits(secure: bool) -> Traits {
++    traits(if secure { ImePurpose::LoginPassword } else { ImePurpose::Username })
++}
++
+ fn set_real_traits(field: &WinitAutofillField, secure: bool) {
+     extern "C" {
+         fn objc_msgSend();
+@@ -226,6 +255,9 @@ fn set_real_traits(field: &WinitAutofillField, secure: bool) {
+         set_object(obj, sel!(setTextContentType:), content);
+         let set_bool: extern "C" fn(*const AnyObject, Sel, bool) = std::mem::transmute(objc_msgSend as *const ());
+         set_bool(obj, sel!(setSecureTextEntry:), secure);
++        let set_int: extern "C" fn(*const AnyObject, Sel, isize) = std::mem::transmute(objc_msgSend as *const ());
++        let keyboard = if field_traits(secure).email_keyboard { UIKeyboardType::EmailAddress } else { UIKeyboardType::Default };
++        set_int(obj, sel!(setKeyboardType:), keyboard.0);
+     }
+ }
+ 
+@@ -244,14 +276,7 @@ impl WinitAutofillField {
+             return;
+         }
+         let mut last = LAST_USER.lock().unwrap();
+-        let (u, p) = split_autofill(got_user.clone(), got_pass.clone(), Some(last.as_str()));
+-        nslog(&format!(
+-            "gnobbi autofill fields: username proxy {} chars, password proxy {} chars -> username {} chars, password {} chars",
+-            got_user.as_ref().map_or(0, |t| t.chars().count()),
+-            got_pass.as_ref().map_or(0, |t| t.chars().count()),
+-            u.as_ref().map_or(0, |t| t.chars().count()),
+-            p.as_ref().map_or(0, |t| t.chars().count()),
+-        ));
++        let (u, p) = split_autofill(got_user, got_pass, Some(last.as_str()));
+         if let Some(u) = &u {
+             *last = u.clone();
+         }
+@@ -764,6 +789,12 @@ declare_class!(
+             false
+         }
+ 
++        // The Matrix ID field: `@` on the first page (the native username field used to say so).
++        #[method(keyboardType)]
++        fn keyboard_type(&self) -> UIKeyboardType {
++            if self.ivars().ime_traits.get().email_keyboard { UIKeyboardType::EmailAddress } else { UIKeyboardType::Default }
++        }
++
+         #[method_id(textContentType)]
+         fn text_content_type(&self) -> Option<Retained<NSString>> {
+             // Unspecified (nil) except for the server address.
+@@ -1241,6 +1272,8 @@ impl WinitView {
+                     }];
+                     field.setAlpha(0.02);
+                     set_real_traits(&field, secure);
++                    // Weak in UIKit: no retain cycle.
++                    let _: () = msg_send![&*field, setDelegate: &*field];
+                     if cfg!(debug_assertions) && secure && std::env::var_os("GNOBBI_AF_INJECT").is_some() {
+                         let _: () = msg_send![&*field, performSelector: sel!(gnobbiInject), withObject: None::<&AnyObject>, afterDelay: 25.0f64];
+                     }
+diff --git a/tests/ios_ime_traits.rs b/tests/ios_ime_traits.rs
+index fd4a64ee4af66e6c27d830f03a8425c8a5fb4316..2c8275b71189190d5ee6333501f9fdcce9900291 100644
+--- a/tests/ios_ime_traits.rs
++++ b/tests/ios_ime_traits.rs
+@@ -19,19 +19,28 @@ mod window {
+ #[path = "../src/platform_impl/ios/ime_traits.rs"]
+ mod ime_traits;
+ 
+-use ime_traits::{split_autofill, traits, Credential};
++use ime_traits::{forwards_to_view, is_autofill_value, split_autofill, traits, Credential};
+ use window::ImePurpose::*;
+ 
+ #[test]
+-fn only_the_sign_in_fields_are_backed_by_a_native_field() {
++fn only_the_sign_in_fields_use_the_native_pair() {
+     assert_eq!(traits(Username).credential, Some(Credential::Username));
+     assert_eq!(traits(LoginPassword).credential, Some(Credential::Password));
+-    // Composer, search, passphrase, server, terminal: the main view alone, so no Passwords bar there.
+-    for p in [Normal, Password, Terminal, Url, Search] {
++    for p in [Normal, Message, Password, Terminal, Url, Search] {
+         assert_eq!(traits(p).credential, None, "{p:?}");
+     }
+ }
+ 
++#[test]
++fn typed_text_is_forwarded_and_autofill_stays_in_the_native_field() {
++    for password in [false, true] {
++        assert!(forwards_to_view(password, "a"));
++        assert!(!forwards_to_view(password, "hunter2"), "whole value: AutoFill");
++        assert!(!forwards_to_view(password, ""), "deletion: left to UIKit");
++    }
++    assert!(forwards_to_view(false, ".com"), "email keyboard shortcut is typed text");
++}
++
+ #[test]
+ fn only_the_server_asks_for_the_url_content_type() {
+     for p in [Normal, Password, Terminal, Username, Url, LoginPassword, Search] {
+@@ -90,3 +99,47 @@ fn search_and_the_sign_in_fields_never_autocorrect() {
+     }
+     assert!(traits(Search).search && !traits(Search).secret && traits(Search).credential.is_none() && !traits(Search).images);
+ }
++
++#[test]
++fn only_the_sign_in_username_shows_the_at_sign_on_the_first_keyboard_page() {
++    for p in [Normal, Message, Password, Terminal, Username, Url, LoginPassword, Search] {
++        assert_eq!(traits(p).email_keyboard, p == Username, "{p:?}");
++    }
++}
++
++#[test]
++fn email_keyboard_shortcut_appends_and_autofill_still_replaces() {
++    // Field value after one `insertText:` on the username proxy, as the sign-in form would apply it.
++    let apply = |field: &str, text: &str| if is_autofill_value(false, text) { text.to_owned() } else { format!("{field}{text}") };
++    assert_eq!(apply("@marco:example", ".com"), "@marco:example.com");
++    assert_eq!(apply("@marco:example", ".it"), "@marco:example.it");
++    assert_eq!(apply("@marco:example", "@marco:other.org"), "@marco:other.org");
++    assert_eq!(apply("", "marco"), "marco");
++    assert!(!is_autofill_value(false, "m"));
++    // The password proxy never sees keyboard shortcuts: any whole value is AutoFill.
++    assert!(is_autofill_value(true, ".secret1"));
++}
++
++#[test]
++fn proxy_keyboard_is_wired_to_the_tested_traits() {
++    let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/platform_impl/ios/view.rs")).unwrap();
++    // Override and real trait both read `field_traits(..).email_keyboard`.
++    assert!(src.matches("field_traits(*self.ivars()).email_keyboard").count() == 1);
++    assert!(src.contains("field_traits(secure).email_keyboard"));
++    assert!(src.contains("sel!(setKeyboardType:)"));
++}
++
++// UIKit never calls a `UITextField` subclass's `-insertText:` for keyboard input: typing must be read from the delegate.
++#[test]
++fn typing_is_read_from_the_field_delegate() {
++    let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/platform_impl/ios/view.rs")).unwrap();
++    for needle in [
++        "#[method(textField:shouldChangeCharactersInRange:replacementString:)]",
++        "#[method(textFieldShouldReturn:)]",
++        "#[method(textFieldDidChangeSelection:)]",
++        "setDelegate: &*field",
++        "forwards_to_view(*self.ivars(), &text.to_string())",
++    ] {
++        assert!(src.contains(needle), "{needle}");
++    }
++}

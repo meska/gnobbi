@@ -1,0 +1,1305 @@
+Purpose: iOS: UITextInput for CJK composition, autocorrection and candidate position.
+Upstream: no (based on the open rust-windowing/winit#4592; contribute follow-ups there)
+
+diff --git a/Cargo.toml b/Cargo.toml
+index 7d7a663884f71ea23f0f6330016298cc55c405b8..2fa6749830d3cb0c3dd5c079365d14d64e0a7c2e 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -185,6 +185,8 @@ features = [
+     "block2",
+     "dispatch",
+     "NSArray",
++    "NSAttributedString",
++    "NSDictionary",
+     "NSEnumerator",
+     "NSGeometry",
+     "NSObjCRuntime",
+@@ -193,6 +195,7 @@ features = [
+     "NSProcessInfo",
+     "NSThread",
+     "NSSet",
++    "NSValue",
+ ]
+ 
+ [target.'cfg(target_os = "ios")'.dependencies.objc2-ui-kit]
+diff --git a/PATCHES.md b/PATCHES.md
+index c100c83d2c4632183a2528dbb6073de7f578deec..c295a1329ec562305078a616543b5bdb5028f374 100644
+--- a/PATCHES.md
++++ b/PATCHES.md
+@@ -34,6 +34,7 @@ input lives in `craft-tablet`).
+ | W25 | `eb4007da` | X11/Wayland: `platform::latin_layout::KeyEventExtLatinLayout`, the key on the first Latin layout group for shortcuts on non-Latin layouts | none; to be proposed | upstream release with an equivalent | storytold/winit PR #5; craft-libs#198 (K2) |
+ | W26 | `2b9cd1cf` | macOS: replaced text is deleted by UTF-8 byte count with the commit (`WindowExtMacOS::take_ime_delete_surrounding`, same shape as W27) | master: `Ime::DeleteSurrounding` (a new `Ime` variant breaks 0.30 matchers) | the egui → 0.31 move | storytold/winit PR #6 (`d103edae`) |
+ | W27 | `f40c76a2` | Wayland: text-input-v3 surrounding text (`WindowExtWayland::set_ime_surrounding_text`, `set_ime_surrounding_text_with_change_cause`, `clear_ime_surrounding_text`), delete-surrounding attached to the commit (`take_ime_delete_surrounding` → `ImeDeleteSurrounding { before_bytes, after_bytes }`), per-seat preedit ownership and outgoing state waiting for a matching `done` (E21b) | master has both as core API (`Ime::DeleteSurrounding`) | the egui → 0.31 move | storytold/winit PR #7; craft-libs#198 (I7) |
++| W28 | local integration | iOS: `UITextInput` on `WinitView` (marked text → `Ime::Preedit`/`Commit`, autocorrection via a typed-text document, candidate rect from `set_ime_cursor_area`, `Password` purpose, `WindowExtIOS::take_ime_delete_surrounding`) | #4592 (0.30), open; the document and delete-surrounding link are ours | upstream release with #4592 | see `GNOBBI-VENDOR.md`; `tests/ios_ime_document.rs` |
+ 
+ Conflict resolved by hand: `wayland/seat/mod.rs` `remove_seat` keeps all three cleanups — cancel a
+ file drag (W15), remove the seat from winit's clipboard (W15), destroy the seat's text input (W2).
+diff --git a/src/platform/ios.rs b/src/platform/ios.rs
+index 6e62876834563998b911a676c5866b1d56b3ad9c..6de0271f79338862710d4c6c24bce1548d023c1f 100644
+--- a/src/platform/ios.rs
++++ b/src/platform/ios.rs
+@@ -192,6 +192,27 @@ pub trait WindowExtIOS {
+     ///
+     /// The default is to not recognize gestures.
+     fn recognize_rotation_gesture(&self, should_recognize: bool);
++
++    /// The text to delete before inserting the [`Ime::Commit`] being handled.
++    ///
++    /// Call this when handling each `Ime::Commit`, after removing the preedit and before
++    /// inserting the committed text, which may be empty when the keyboard only deletes.
++    /// Returns `None` when the commit deletes nothing.
++    ///
++    /// The keyboard replaces text it just saw next to the caret: autocorrection replaces the word
++    /// just typed. Same shape as `WindowExtMacOS::take_ime_delete_surrounding`.
++    ///
++    /// [`Ime::Commit`]: crate::event::Ime::Commit
++    fn take_ime_delete_surrounding(&self) -> Option<ImeDeleteSurrounding>;
++}
++
++/// Text the keyboard asks to delete around the cursor, in bytes of UTF-8 text.
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
++pub struct ImeDeleteSurrounding {
++    /// Bytes to delete before the cursor.
++    pub before_bytes: usize,
++    /// Bytes to delete after the cursor.
++    pub after_bytes: usize,
+ }
+ 
+ impl WindowExtIOS for Window {
+@@ -257,6 +278,11 @@ impl WindowExtIOS for Window {
+     fn recognize_rotation_gesture(&self, should_recognize: bool) {
+         self.window.maybe_queue_on_main(move |w| w.recognize_rotation_gesture(should_recognize));
+     }
++
++    #[inline]
++    fn take_ime_delete_surrounding(&self) -> Option<ImeDeleteSurrounding> {
++        self.window.maybe_wait_on_main(|w| w.take_ime_delete_surrounding())
++    }
+ }
+ 
+ /// Additional methods on [`WindowAttributes`] that are specific to iOS.
+diff --git a/src/platform_impl/ios/ime.rs b/src/platform_impl/ios/ime.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..befa9068183438f0b50217671ee32b7321d6d200
+--- /dev/null
++++ b/src/platform_impl/ios/ime.rs
+@@ -0,0 +1,127 @@
++//! Helpers for the iOS `UITextInput` protocol implementation.
++//!
++//! UIKit requires that anything which can be the target of a multi-stage
++//! (CJK) input method adopt `UITextInput`, which talks in terms of opaque
++//! `UITextPosition` / `UITextRange` objects. iOS will call back into our view
++//! with these objects, so we need concrete subclasses we can downcast and read
++//! offsets from.
++//!
++//! Offsets are UTF-16 code units into the view's `ImeDocument`.
++//!
++//! Adapted from rust-windowing/winit PR #4592 (head e49d771a, Apache-2.0).
++
++use std::cell::Cell;
++
++use objc2::rc::Retained;
++use objc2::runtime::NSObjectProtocol;
++use objc2::{declare_class, msg_send_id, mutability, ClassType, DeclaredClass};
++use objc2_foundation::{MainThreadMarker, NSObject};
++use objc2_ui_kit::{UITextPosition, UITextRange};
++
++pub(crate) struct WinitTextPositionState {
++    offset: Cell<i64>,
++}
++
++declare_class!(
++    /// `UITextPosition` subclass carrying a UTF-16 offset into the document.
++    pub(crate) struct WinitTextPosition;
++
++    unsafe impl ClassType for WinitTextPosition {
++        #[inherits(NSObject)]
++        type Super = UITextPosition;
++        type Mutability = mutability::MainThreadOnly;
++        const NAME: &'static str = "WinitTextPosition";
++    }
++
++    impl DeclaredClass for WinitTextPosition {
++        type Ivars = WinitTextPositionState;
++    }
++);
++
++impl WinitTextPosition {
++    pub(crate) fn new(mtm: MainThreadMarker, offset: i64) -> Retained<Self> {
++        let this = mtm.alloc().set_ivars(WinitTextPositionState { offset: Cell::new(offset) });
++        unsafe { msg_send_id![super(this), init] }
++    }
++
++    pub(crate) fn offset(&self) -> i64 {
++        self.ivars().offset.get()
++    }
++}
++
++pub(crate) struct WinitTextRangeState {
++    start: Cell<i64>,
++    end: Cell<i64>,
++}
++
++declare_class!(
++    /// `UITextRange` subclass holding a `[start, end)` interval of UTF-16
++    /// offsets into the document.
++    pub(crate) struct WinitTextRange;
++
++    unsafe impl ClassType for WinitTextRange {
++        #[inherits(NSObject)]
++        type Super = UITextRange;
++        type Mutability = mutability::MainThreadOnly;
++        const NAME: &'static str = "WinitTextRange";
++    }
++
++    impl DeclaredClass for WinitTextRange {
++        type Ivars = WinitTextRangeState;
++    }
++
++    unsafe impl WinitTextRange {
++        #[method(isEmpty)]
++        fn is_empty(&self) -> bool {
++            self.ivars().start.get() == self.ivars().end.get()
++        }
++
++        #[method_id(start)]
++        fn start_position(&self) -> Retained<UITextPosition> {
++            let mtm = MainThreadMarker::new().expect("WinitTextRange used off the main thread");
++            let p = WinitTextPosition::new(mtm, self.ivars().start.get());
++            Retained::into_super(p)
++        }
++
++        #[method_id(end)]
++        fn end_position(&self) -> Retained<UITextPosition> {
++            let mtm = MainThreadMarker::new().expect("WinitTextRange used off the main thread");
++            let p = WinitTextPosition::new(mtm, self.ivars().end.get());
++            Retained::into_super(p)
++        }
++    }
++);
++
++impl WinitTextRange {
++    pub(crate) fn new(mtm: MainThreadMarker, start: i64, end: i64) -> Retained<Self> {
++        let this = mtm
++            .alloc()
++            .set_ivars(WinitTextRangeState { start: Cell::new(start), end: Cell::new(end) });
++        unsafe { msg_send_id![super(this), init] }
++    }
++
++    pub(crate) fn start_offset(&self) -> i64 {
++        self.ivars().start.get()
++    }
++
++    pub(crate) fn end_offset(&self) -> i64 {
++        self.ivars().end.get()
++    }
++}
++
++unsafe impl NSObjectProtocol for WinitTextPosition {}
++unsafe impl NSObjectProtocol for WinitTextRange {}
++
++/// Cast a `&UITextPosition` to our subclass if it is one (UIKit should only hand back positions
++/// we produced, but check anyway).
++pub(crate) fn downcast_position(position: &UITextPosition) -> Option<&WinitTextPosition> {
++    let is_kind: bool =
++        unsafe { objc2::msg_send![position, isKindOfClass: WinitTextPosition::class()] };
++    // SAFETY: `isKindOfClass:` returned true, so the pointer is our subclass.
++    is_kind.then(|| unsafe { &*(position as *const UITextPosition as *const WinitTextPosition) })
++}
++
++pub(crate) fn downcast_range(range: &UITextRange) -> Option<&WinitTextRange> {
++    let is_kind: bool = unsafe { objc2::msg_send![range, isKindOfClass: WinitTextRange::class()] };
++    is_kind.then(|| unsafe { &*(range as *const UITextRange as *const WinitTextRange) })
++}
+diff --git a/src/platform_impl/ios/ime_document.rs b/src/platform_impl/ios/ime_document.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..350267def77bd691e13549eb535501e66f7ab1dd
+--- /dev/null
++++ b/src/platform_impl/ios/ime_document.rs
+@@ -0,0 +1,343 @@
++//! The text that `WinitView` shows UIKit through `UITextInput`.
++//!
++//! winit doesn't see the app's text, so the view reports the text typed since the caret last moved
++//! for another reason (a tap, a field change, a reset), with the caret at its end and the marked
++//! (pre-edit) text after it. That is enough for what the keyboard does next to the caret:
++//! autocorrection replaces the word just typed, and a candidate replaces the marked text.
++//!
++//! Offsets are UTF-16 code units, as in `NSRange`. They keep growing across resets, so a range UIKit
++//! computed before a reset never matches text typed after it. Text before `start` is unknown.
++
++/// Text kept for replacements, in characters.
++const KEPT_CHARS: usize = 256;
++
++#[derive(Debug, Default)]
++pub(super) struct ImeDocument {
++    /// The text typed since the last reset; the caret is at its end.
++    typed: String,
++    /// The offset of `typed` in the document.
++    start: usize,
++    /// The composition after the caret.
++    marked: String,
++    /// The selection inside `marked`: location and length in UTF-16 units.
++    marked_selection: (usize, usize),
++}
++
++impl ImeDocument {
++    pub fn start(&self) -> usize {
++        self.start
++    }
++
++    /// The caret's offset, which is also where marked text starts.
++    pub fn caret(&self) -> usize {
++        self.start + utf16_len(&self.typed)
++    }
++
++    /// The end of the marked text, or the caret.
++    pub fn end(&self) -> usize {
++        self.caret() + utf16_len(&self.marked)
++    }
++
++    pub fn is_empty(&self) -> bool {
++        self.typed.is_empty() && self.marked.is_empty()
++    }
++
++    pub fn marked(&self) -> &str {
++        &self.marked
++    }
++
++    /// Forget the text: the caret may have moved. The composition is dropped too.
++    pub fn reset(&mut self) {
++        self.start = self.end();
++        self.typed.clear();
++        self.marked.clear();
++        self.marked_selection = (0, 0);
++    }
++
++    /// Text reached the app at the caret.
++    pub fn insert(&mut self, text: &str) {
++        self.typed.push_str(text);
++        let excess = self.typed.chars().count().saturating_sub(KEPT_CHARS);
++        if excess > 0 {
++            let cut = self.typed.char_indices().nth(excess).map_or(self.typed.len(), |(i, _)| i);
++            self.start += utf16_len(&self.typed[..cut]);
++            self.typed.drain(..cut);
++        }
++    }
++
++    /// The app deletes the character before the caret (Backspace). Text that may be a grapheme
++    /// cluster (joiners, combining marks, flags, skin tones) isn't deleted by one scalar: forget it.
++    pub fn delete_backward(&mut self) {
++        let mut tail = self.typed.chars().rev();
++        match (tail.next(), tail.next()) {
++            (Some(last), previous) if !is_cluster_part(last) && !previous.is_some_and(is_cluster_part) => {
++                self.typed.pop();
++            },
++            _ => self.reset(),
++        }
++    }
++
++    /// Replace the marked text. `selection` is `NSRange` units inside `text`.
++    pub fn set_marked(&mut self, text: String, selection: (usize, usize)) {
++        let len = utf16_len(&text);
++        let location = selection.0.min(len);
++        self.marked_selection = (location, selection.1.min(len - location));
++        self.marked = text;
++    }
++
++    /// The marked text is gone: committed or discarded by the caller.
++    pub fn take_marked(&mut self) -> String {
++        self.marked_selection = (0, 0);
++        std::mem::take(&mut self.marked)
++    }
++
++    /// The marked text without its last character (Backspace during a composition).
++    pub fn delete_marked_backward(&mut self) {
++        self.marked.pop();
++        let len = utf16_len(&self.marked);
++        self.marked_selection = (len, 0);
++    }
++
++    /// The selection inside the marked text as UTF-8 byte offsets, as `Ime::Preedit` wants it.
++    pub fn marked_selection_bytes(&self) -> (usize, usize) {
++        let (location, length) = self.marked_selection;
++        (utf16_to_byte(&self.marked, location), utf16_to_byte(&self.marked, location + length))
++    }
++
++    /// The selection to report: the caret, or the selection within the marked text.
++    pub fn selected_range(&self) -> (usize, usize) {
++        let (location, length) = self.marked_selection;
++        if self.marked.is_empty() {
++            (self.caret(), 0)
++        } else {
++            (self.caret() + location, length)
++        }
++    }
++
++    /// Move the selection inside the marked text. Anything else would need the app's own text.
++    pub fn select(&mut self, (location, length): (usize, usize)) {
++        let caret = self.caret();
++        if !self.marked.is_empty() && location >= caret && location + length <= self.end() {
++            self.marked_selection = (location - caret, length);
++        }
++    }
++
++    /// The known text (typed, then marked) in `range`, with the range it actually covers.
++    pub fn substring(&self, (location, length): (usize, usize)) -> Option<(String, (usize, usize))> {
++        let from = location.max(self.start);
++        let to = location.saturating_add(length).min(self.end());
++        if from >= to {
++            return None;
++        }
++        let all = format!("{}{}", self.typed, self.marked);
++        let from_byte = byte_offset(&all, self.start, from);
++        let to_byte = byte_offset(&all, self.start, to);
++        let text = &all[from_byte..to_byte];
++        let from = self.start + utf16_len(&all[..from_byte]);
++        Some((text.to_owned(), (from, utf16_len(text))))
++    }
++
++    /// Apply `replaceRange:withText:`: the replaced text is removed from the document and the
++    /// marked text is dropped. Returns how many bytes before the caret the app has to delete, or
++    /// `None` for a range the document can't answer.
++    ///
++    /// Only a range that reaches the caret is honoured: one that ends before it would need the app
++    /// to delete text behind the caret, and one that starts before `start` is text we never saw.
++    pub fn replace(&mut self, (location, length): (usize, usize)) -> Option<usize> {
++        let caret = self.caret();
++        let end = location.saturating_add(length);
++        if location < self.start || location > self.end() || end < caret {
++            return None;
++        }
++        self.marked.clear();
++        self.marked_selection = (0, 0);
++        if location >= caret {
++            return Some(0);
++        }
++        let from = byte_offset(&self.typed, self.start, location);
++        Some(self.typed.split_off(from).len())
++    }
++}
++
++/// The byte offset in `text` (which starts at document offset `start`) of a document offset,
++/// moved back to a character boundary.
++fn byte_offset(text: &str, start: usize, offset: usize) -> usize {
++    let mut units = start;
++    for (index, c) in text.char_indices() {
++        units += c.len_utf16();
++        if units > offset {
++            return index;
++        }
++    }
++    text.len()
++}
++
++fn utf16_len(text: &str) -> usize {
++    text.chars().map(char::len_utf16).sum()
++}
++
++/// UTF-8 byte offset in `text` of a UTF-16 offset, clamped to the text.
++pub(super) fn utf16_to_byte(text: &str, offset: usize) -> usize {
++    byte_offset(text, 0, offset)
++}
++
++/// A scalar that joins a grapheme cluster: combining marks, joiner, variation selectors, regional
++/// indicators, skin tone modifiers, keycap/enclosing marks (U+20E3) and emoji tags (flag sequences).
++fn is_cluster_part(c: char) -> bool {
++    matches!(c, '\u{300}'..='\u{36F}' | '\u{200D}' | '\u{20D0}'..='\u{20FF}' | '\u{FE00}'..='\u{FE0F}' | '\u{1F1E6}'..='\u{1F1FF}' | '\u{1F3FB}'..='\u{1F3FF}' | '\u{E0020}'..='\u{E007F}')
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn typed(text: &str) -> ImeDocument {
++        let mut document = ImeDocument::default();
++        document.insert(text);
++        document
++    }
++
++    #[test]
++    fn autocorrect_replaces_the_word_before_the_caret() {
++        let mut document = typed("see teh");
++        assert_eq!(document.substring((4, 3)), Some(("teh".to_owned(), (4, 3))));
++        assert_eq!(document.replace((4, 3)), Some(3));
++        document.insert("the ");
++        assert_eq!(document.substring((0, 20)), Some(("see the ".to_owned(), (0, 8))));
++    }
++
++    #[test]
++    fn a_candidate_replaces_the_marked_text() {
++        let mut document = typed("a");
++        document.set_marked("ni".to_owned(), (2, 0));
++        assert_eq!(document.selected_range(), (3, 0));
++        assert_eq!(document.end(), 3);
++        // The keyboard replaces exactly the marked range: nothing typed is deleted.
++        assert_eq!(document.replace((1, 2)), Some(0));
++        assert_eq!(document.marked(), "");
++        document.insert("你");
++        assert_eq!(document.caret(), 2);
++    }
++
++    #[test]
++    fn a_range_over_typed_and_marked_text_deletes_the_typed_part() {
++        let mut document = typed("e");
++        document.set_marked("n".to_owned(), (1, 0));
++        assert_eq!(document.replace((0, 2)), Some(1));
++        assert_eq!(document.caret(), 0);
++    }
++
++    #[test]
++    fn ranges_the_document_cannot_answer_are_ignored() {
++        let mut document = typed("abc");
++        for range in [(0, 1), (1, 1), (2, 0), (9, 1)] {
++            assert_eq!(document.replace(range), None, "{range:?}");
++        }
++        document.reset();
++        document.insert("x");
++        // A range from before the reset.
++        assert_eq!(document.replace((2, 1)), None);
++        assert_eq!(document.substring((0, 3)), None);
++        assert_eq!(document.replace((3, 1)), Some(1));
++    }
++
++    #[test]
++    fn offsets_count_utf16_units_and_bytes_are_exact() {
++        let mut document = typed("a😀b");
++        assert_eq!(document.caret(), 4);
++        // A range starting inside the surrogate pair takes the whole character.
++        assert_eq!(document.replace((2, 2)), Some("😀b".len()));
++        assert_eq!(document.caret(), 1);
++    }
++
++    #[test]
++    fn marked_selection_is_in_utf16_units() {
++        let mut document = ImeDocument::default();
++        document.set_marked("😀a".to_owned(), (2, 9));
++        assert_eq!(document.selected_range(), (2, 1));
++        assert_eq!(utf16_to_byte("😀a", 2), 4);
++        assert_eq!(document.marked_selection_bytes(), (4, 5));
++        document.select((0, 3));
++        assert_eq!(document.selected_range(), (0, 3));
++        document.select((5, 1));
++        assert_eq!(document.selected_range(), (0, 3));
++    }
++
++    #[test]
++    fn old_text_is_dropped_but_offsets_stay() {
++        let mut document = typed(&"a".repeat(KEPT_CHARS));
++        document.insert("bc");
++        assert_eq!(document.caret(), KEPT_CHARS + 2);
++        assert_eq!(document.substring((0, 2)), None);
++        assert_eq!(document.replace((KEPT_CHARS, 2)), Some(2));
++    }
++
++    #[test]
++    fn backspace_keeps_the_document_in_step() {
++        let mut document = typed("ab");
++        document.delete_backward();
++        assert_eq!(document.substring((0, 5)), Some(("a".to_owned(), (0, 1))));
++        // A cluster isn't one scalar for the app: forget instead of guessing.
++        let mut document = typed("a👍🏽");
++        document.delete_backward();
++        assert_eq!(document.substring((0, 9)), None);
++        assert_eq!(document.caret(), 5);
++        document.insert("é");
++        document.delete_backward();
++        assert_eq!(document.caret(), 5);
++    }
++
++    #[test]
++    fn backspace_in_a_composition_edits_only_the_marked_text() {
++        let mut document = typed("ab");
++        document.set_marked("ni".to_owned(), (2, 0));
++        document.delete_marked_backward();
++        assert_eq!(document.marked(), "n");
++        assert_eq!(document.take_marked(), "n");
++        assert_eq!(document.substring((0, 9)), Some(("ab".to_owned(), (0, 2))));
++    }
++
++    #[test]
++    fn reset_drops_composition_and_text() {
++        let mut document = typed("ab");
++        document.set_marked("c".to_owned(), (1, 0));
++        document.reset();
++        assert_eq!((document.start(), document.caret(), document.end()), (3, 3, 3));
++        assert_eq!(document.substring((0, 9)), None);
++    }
++    #[test]
++    fn backspace_after_keycap_tags_zwj_and_flags_forgets_the_text() {
++        // egui deletes the whole cluster; a single scalar here would put the document out of step.
++        for cluster in ["1\u{FE0F}\u{20E3}", "#\u{20E3}", "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}", "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}", "\u{1F1EE}\u{1F1F9}", "\u{1F44B}\u{1F3FD}"] {
++            let mut document = typed(&format!("a{cluster}"));
++            let caret = document.caret();
++            document.delete_backward();
++            assert_eq!(document.substring((0, 99)), None, "{cluster:?}");
++            assert_eq!(document.caret(), caret, "{cluster:?}");
++        }
++    }
++
++    #[test]
++    fn backspace_on_a_lone_emoji_next_to_cjk_and_rtl_text_removes_one_scalar() {
++        for text in ["\u{4F60}\u{597D}\u{1F44D}", "\u{5E9}\u{5DC}\u{5D5}\u{5DD}\u{1F44D}", "\u{645}\u{631}\u{62D}\u{628}\u{627}\u{1F44D}"] {
++            let mut document = typed(text);
++            document.delete_backward();
++            let kept = text.trim_end_matches('\u{1F44D}');
++            assert_eq!(document.substring((0, 99)).map(|(t, _)| t), Some(kept.to_owned()), "{text:?}");
++        }
++    }
++
++    #[test]
++    fn utf16_offsets_over_zwj_family_next_to_cjk_and_rtl() {
++        let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
++        for lead in ["\u{4F60}\u{597D}", "\u{5E9}\u{5DC}"] {
++            let mut document = typed(&format!("{lead}{family}"));
++            assert_eq!(document.caret(), 2 + 8); // 3 surrogate pairs + 2 joiners
++            // A range that starts inside the first surrogate pair takes the whole emoji.
++            assert_eq!(document.replace((3, 7)), Some(family.len()));
++            assert_eq!(document.substring((0, 99)).map(|(t, _)| t), Some(lead.to_owned()));
++        }
++        assert_eq!(utf16_to_byte(&format!("\u{4F60}{family}"), 1), 3);
++        assert_eq!(utf16_to_byte("1\u{FE0F}\u{20E3}", 2), 4);
++    }
++}
+diff --git a/src/platform_impl/ios/mod.rs b/src/platform_impl/ios/mod.rs
+index 69e79c921e61046b1d8cf236a50f4c53df7376aa..80a1fa50e658aaab32f38630f771c8b9aa50c2ef 100644
+--- a/src/platform_impl/ios/mod.rs
++++ b/src/platform_impl/ios/mod.rs
+@@ -2,6 +2,8 @@
+ 
+ mod app_state;
+ mod event_loop;
++mod ime;
++mod ime_document;
+ mod monitor;
+ mod notification_center;
+ mod view;
+diff --git a/src/platform_impl/ios/view.rs b/src/platform_impl/ios/view.rs
+index 418968c70cbf9bc64953dfba4b9c4830cc33ebe3..3776438dbfdbc9be048be5c5e265a161cd4b6491 100644
+--- a/src/platform_impl/ios/view.rs
++++ b/src/platform_impl/ios/view.rs
+@@ -1,21 +1,30 @@
+ #![allow(clippy::unnecessary_cast)]
+ use std::cell::{Cell, RefCell};
++use std::collections::VecDeque;
+ 
+ use objc2::rc::Retained;
+-use objc2::runtime::{NSObjectProtocol, ProtocolObject};
++use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
+ use objc2::{declare_class, msg_send, msg_send_id, mutability, sel, ClassType, DeclaredClass};
+-use objc2_foundation::{CGFloat, CGPoint, CGRect, MainThreadMarker, NSObject, NSSet, NSString};
++use objc2_foundation::{
++    CGFloat, CGPoint, CGRect, CGSize, MainThreadMarker, NSArray, NSAttributedStringKey,
++    NSComparisonResult, NSDictionary, NSInteger, NSObject, NSRange, NSSet, NSString,
++};
+ use objc2_ui_kit::{
+     UICoordinateSpace, UIEvent, UIForceTouchCapability, UIGestureRecognizer,
+     UIGestureRecognizerDelegate, UIGestureRecognizerState, UIKeyInput, UIPanGestureRecognizer,
+     UIPinchGestureRecognizer, UIResponder, UIRotationGestureRecognizer, UITapGestureRecognizer,
+-    UITextInputTraits, UITouch, UITouchPhase, UITouchType, UITraitEnvironment, UIView,
++    UITextAutocapitalizationType, UITextAutocorrectionType, UITextInput, UITextInputDelegate, UITextInputStringTokenizer,
++    UITextInputTokenizer, UITextInputTraits, UITextLayoutDirection, UITextPosition, UITextRange,
++    UITextSelectionRect, UITextSpellCheckingType, UITouch, UITouchPhase, UITouchType,
++    UITraitEnvironment, UIView,
+ };
+ 
+ use super::app_state::{self, EventWrapper};
++use super::ime::{downcast_position, downcast_range, WinitTextPosition, WinitTextRange};
++use super::ime_document::ImeDocument;
+ use super::window::WinitUIWindow;
+ use crate::dpi::PhysicalPosition;
+-use crate::event::{ElementState, Event, Force, KeyEvent, Touch, TouchPhase, WindowEvent};
++use crate::event::{ElementState, Event, Force, Ime, KeyEvent, Touch, TouchPhase, WindowEvent};
+ use crate::keyboard::{Key, KeyCode, KeyLocation, NamedKey, NativeKeyCode, PhysicalKey};
+ use crate::platform_impl::platform::DEVICE_ID;
+ use crate::platform_impl::KeyEventExtra;
+@@ -31,6 +40,19 @@ pub struct WinitViewState {
+     rotation_last_delta: Cell<CGFloat>,
+     pinch_last_delta: Cell<CGFloat>,
+     pan_last_delta: Cell<CGPoint>,
++
++    // `UITextInput`: the text the keyboard sees, driven by its callbacks.
++    ime: RefCell<ImeDocument>,
++    ime_allowed: Cell<bool>,
++    // Password fields: no suggestions, and the typed text isn't shown to UIKit.
++    ime_secure: Cell<bool>,
++    // URL / user id fields (`ImePurpose::Terminal`): no autocapitalisation, autocorrection or spell checking.
++    ime_raw: Cell<bool>,
++    // The cursor area from `Window::set_ime_cursor_area`, in points; empty until set.
++    ime_area: Cell<CGRect>,
++    ime_delegate: RefCell<Option<Retained<ProtocolObject<dyn UITextInputDelegate>>>>,
++    // One entry per `Ime::Commit` sent: the bytes before the caret it replaces.
++    ime_deletes: RefCell<VecDeque<Option<usize>>>,
+ }
+ 
+ declare_class!(
+@@ -150,6 +172,9 @@ declare_class!(
+ 
+         #[method(touchesBegan:withEvent:)]
+         fn touches_began(&self, touches: &NSSet<UITouch>, _event: Option<&UIEvent>) {
++            // A tap ends the composition, as in `UITextField`, and may move the caret.
++            self.commit_marked();
++            self.reset_ime();
+             self.handle_touches(touches)
+         }
+ 
+@@ -333,6 +358,37 @@ declare_class!(
+     }
+ 
+     unsafe impl UITextInputTraits for WinitView {
++        #[method(isSecureTextEntry)]
++        fn is_secure_text_entry(&self) -> bool {
++            self.ivars().ime_secure.get()
++        }
++
++        #[method(autocorrectionType)]
++        fn autocorrection_type(&self) -> UITextAutocorrectionType {
++            if self.ivars().ime_secure.get() || self.ivars().ime_raw.get() {
++                UITextAutocorrectionType::No
++            } else {
++                UITextAutocorrectionType::Default
++            }
++        }
++
++        #[method(autocapitalizationType)]
++        fn autocapitalization_type(&self) -> UITextAutocapitalizationType {
++            if self.ivars().ime_secure.get() || self.ivars().ime_raw.get() {
++                UITextAutocapitalizationType::None
++            } else {
++                UITextAutocapitalizationType::Sentences
++            }
++        }
++
++        #[method(spellCheckingType)]
++        fn spell_checking_type(&self) -> UITextSpellCheckingType {
++            if self.ivars().ime_secure.get() || self.ivars().ime_raw.get() {
++                UITextSpellCheckingType::No
++            } else {
++                UITextSpellCheckingType::Default
++            }
++        }
+     }
+ 
+     unsafe impl UIKeyInput for WinitView {
+@@ -351,6 +407,341 @@ declare_class!(
+             self.handle_delete_backward()
+         }
+     }
++
++    // UIKit needs `UITextInput` on top of `UIKeyInput` to run multi-stage input methods (Chinese,
++    // Japanese, Korean, ...) and to autocorrect: without it the keyboard drops composed text.
++    // Adapted from rust-windowing/winit PR #4592 (head e49d771a). The "document" it reports is
++    // `ImeDocument`: the text typed since the caret last moved, then the marked text.
++    unsafe impl UITextInput for WinitView {
++        // --- marked text (preedit) -----------------------------------
++
++        #[method(setMarkedText:selectedRange:)]
++        unsafe fn set_marked_text(&self, marked_text: Option<&NSString>, selected_range: NSRange) {
++            let text = marked_text.map(|s| s.to_string()).unwrap_or_default();
++            // nil or empty removes the composition (the last letter was deleted): it isn't committed.
++            if text.is_empty() {
++                self.discard_marked();
++                return;
++            }
++            let was_marked = !self.ivars().ime.borrow().marked().is_empty();
++            self.ivars()
++                .ime
++                .borrow_mut()
++                .set_marked(text, (selected_range.location, selected_range.length));
++            if !was_marked {
++                self.emit_ime_event(Ime::Enabled);
++            }
++            self.emit_preedit();
++        }
++
++        #[method(unmarkText)]
++        unsafe fn unmark_text(&self) {
++            // The marked text becomes real text, as in `UITextField`.
++            self.commit_marked();
++        }
++
++        #[method_id(markedTextRange)]
++        unsafe fn marked_text_range(&self) -> Option<Retained<UITextRange>> {
++            let doc = self.ivars().ime.borrow();
++            let mtm = MainThreadMarker::new().unwrap();
++            (!doc.marked().is_empty()).then(|| {
++                Retained::into_super(WinitTextRange::new(
++                    mtm,
++                    doc.caret() as i64,
++                    doc.end() as i64,
++                ))
++            })
++        }
++
++        #[method_id(markedTextStyle)]
++        unsafe fn marked_text_style(
++            &self,
++        ) -> Option<Retained<NSDictionary<NSAttributedStringKey, AnyObject>>> {
++            None
++        }
++
++        #[method(setMarkedTextStyle:)]
++        unsafe fn set_marked_text_style(
++            &self,
++            _: Option<&NSDictionary<NSAttributedStringKey, AnyObject>>,
++        ) {
++        }
++
++        // --- text storage queries --------------------------------------
++
++        #[method_id(textInRange:)]
++        unsafe fn text_in_range(&self, range: &UITextRange) -> Option<Retained<NSString>> {
++            downcast_range(range).map(|range| {
++                let (start, end) = (range.start_offset().max(0), range.end_offset().max(0));
++                let text = if self.ivars().ime_secure.get() {
++                    None
++                } else {
++                    self.ivars()
++                        .ime
++                        .borrow()
++                        .substring((start as usize, end.saturating_sub(start) as usize))
++                };
++                NSString::from_str(text.as_ref().map_or("", |(text, _)| text))
++            })
++        }
++
++        #[method(replaceRange:withText:)]
++        unsafe fn replace_range_with_text(&self, range: &UITextRange, text: &NSString) {
++            // Autocorrection and candidate selection: the range reaches the caret (see
++            // `ImeDocument::replace`). The text replaces it as a commit that deletes the replaced
++            // text, once.
++            let Some(range) = downcast_range(range) else { return };
++            let (start, end) = (range.start_offset().max(0) as usize, range.end_offset().max(0) as usize);
++            let was_marked = !self.ivars().ime.borrow().marked().is_empty();
++            let Some(delete) = self.ivars().ime.borrow_mut().replace((start, end.saturating_sub(start))) else {
++                return;
++            };
++            if was_marked {
++                self.emit_ime_event(Ime::Preedit(String::new(), None));
++            }
++            let text = text.to_string();
++            if !text.is_empty() || delete > 0 {
++                self.type_text(&text);
++                self.queue_commit(text, Some(delete).filter(|&n| n > 0));
++            }
++        }
++
++        // --- selection ---------------------------------------------------
++
++        #[method_id(selectedTextRange)]
++        unsafe fn selected_text_range(&self) -> Option<Retained<UITextRange>> {
++            let (location, length) = self.ivars().ime.borrow().selected_range();
++            let mtm = MainThreadMarker::new().unwrap();
++            Some(Retained::into_super(WinitTextRange::new(
++                mtm,
++                location as i64,
++                (location + length) as i64,
++            )))
++        }
++
++        #[method(setSelectedTextRange:)]
++        unsafe fn set_selected_text_range(&self, range: Option<&UITextRange>) {
++            let Some(range) = range.and_then(|r| downcast_range(r)) else { return };
++            let (start, end) = (range.start_offset().max(0) as usize, range.end_offset().max(0) as usize);
++            self.ivars().ime.borrow_mut().select((start, end.saturating_sub(start)));
++        }
++
++        // --- document boundaries -----------------------------------------
++
++        #[method_id(beginningOfDocument)]
++        unsafe fn beginning_of_document(&self) -> Retained<UITextPosition> {
++            let mtm = MainThreadMarker::new().unwrap();
++            let start = self.ivars().ime.borrow().start() as i64;
++            Retained::into_super(WinitTextPosition::new(mtm, start))
++        }
++
++        #[method_id(endOfDocument)]
++        unsafe fn end_of_document(&self) -> Retained<UITextPosition> {
++            let mtm = MainThreadMarker::new().unwrap();
++            let end = self.ivars().ime.borrow().end() as i64;
++            Retained::into_super(WinitTextPosition::new(mtm, end))
++        }
++
++        // --- position / range arithmetic -----------------------------------
++
++        #[method_id(textRangeFromPosition:toPosition:)]
++        unsafe fn text_range_from_position(
++            &self,
++            from: &UITextPosition,
++            to: &UITextPosition,
++        ) -> Option<Retained<UITextRange>> {
++            let mtm = MainThreadMarker::new().unwrap();
++            let offsets = downcast_position(from).zip(downcast_position(to));
++            offsets.map(|(f, t)| {
++                let (f, t) = (f.offset(), t.offset());
++                Retained::into_super(WinitTextRange::new(mtm, f.min(t), f.max(t)))
++            })
++        }
++
++        #[method_id(positionFromPosition:offset:)]
++        unsafe fn position_from_position_offset(
++            &self,
++            position: &UITextPosition,
++            offset: NSInteger,
++        ) -> Option<Retained<UITextPosition>> {
++            self.moved_position(position, offset as i64)
++        }
++
++        #[method_id(positionFromPosition:inDirection:offset:)]
++        unsafe fn position_from_position_in_direction_offset(
++            &self,
++            position: &UITextPosition,
++            direction: UITextLayoutDirection,
++            offset: NSInteger,
++        ) -> Option<Retained<UITextPosition>> {
++            // Right (2) and down (3) move forward; left (1) and up (0) backward.
++            let signed = match direction.0 {
++                2 | 3 => offset as i64,
++                _ => -(offset as i64),
++            };
++            self.moved_position(position, signed)
++        }
++
++        #[method(comparePosition:toPosition:)]
++        unsafe fn compare_position_to_position(
++            &self,
++            position: &UITextPosition,
++            other: &UITextPosition,
++        ) -> NSComparisonResult {
++            let a = downcast_position(position).map(|p| p.offset()).unwrap_or(0);
++            let b = downcast_position(other).map(|p| p.offset()).unwrap_or(0);
++            if a < b {
++                NSComparisonResult::Ascending
++            } else if a > b {
++                NSComparisonResult::Descending
++            } else {
++                NSComparisonResult::Same
++            }
++        }
++
++        #[method(offsetFromPosition:toPosition:)]
++        unsafe fn offset_from_position_to_position(
++            &self,
++            from: &UITextPosition,
++            to: &UITextPosition,
++        ) -> NSInteger {
++            let a = downcast_position(from).map(|p| p.offset()).unwrap_or(0);
++            let b = downcast_position(to).map(|p| p.offset()).unwrap_or(0);
++            (b - a) as NSInteger
++        }
++
++        // --- delegate / tokenizer ---------------------------------------
++
++        #[method_id(inputDelegate)]
++        unsafe fn input_delegate(
++            &self,
++        ) -> Option<Retained<ProtocolObject<dyn UITextInputDelegate>>> {
++            self.ivars().ime_delegate.borrow().as_deref().map(retained)
++        }
++
++        #[method(setInputDelegate:)]
++        unsafe fn set_input_delegate(
++            &self,
++            delegate: Option<&ProtocolObject<dyn UITextInputDelegate>>,
++        ) {
++            *self.ivars().ime_delegate.borrow_mut() = delegate.map(retained);
++        }
++
++        #[method_id(tokenizer)]
++        unsafe fn tokenizer(&self) -> Retained<ProtocolObject<dyn UITextInputTokenizer>> {
++            let mtm = MainThreadMarker::new().unwrap();
++            let responder: &UIResponder = self.as_super();
++            let tokenizer =
++                unsafe { UITextInputStringTokenizer::initWithTextInput(mtm.alloc(), responder) };
++            ProtocolObject::from_retained(tokenizer)
++        }
++
++        // --- direction queries ----------------------------------------
++
++        #[method_id(positionWithinRange:farthestInDirection:)]
++        unsafe fn position_within_range_in_direction(
++            &self,
++            range: &UITextRange,
++            direction: UITextLayoutDirection,
++        ) -> Option<Retained<UITextPosition>> {
++            let mtm = MainThreadMarker::new().unwrap();
++            downcast_range(range).map(|r| {
++                let off = match direction.0 {
++                    2 | 3 => r.end_offset(),
++                    _ => r.start_offset(),
++                };
++                Retained::into_super(WinitTextPosition::new(mtm, off))
++            })
++        }
++
++        #[method_id(characterRangeByExtendingPosition:inDirection:)]
++        unsafe fn character_range_by_extending(
++            &self,
++            position: &UITextPosition,
++            direction: UITextLayoutDirection,
++        ) -> Option<Retained<UITextRange>> {
++            let (start, end) = {
++                let doc = self.ivars().ime.borrow();
++                (doc.start() as i64, doc.end() as i64)
++            };
++            let mtm = MainThreadMarker::new().unwrap();
++            downcast_position(position).map(|p| {
++                let pos = p.offset();
++                let (from, to) = match direction.0 {
++                    2 | 3 => (pos, end),
++                    _ => (start, pos),
++                };
++                Retained::into_super(WinitTextRange::new(mtm, from, to))
++            })
++        }
++
++        // --- geometry: the candidate bar sits at the area from `set_ime_cursor_area` ----
++
++        #[method(firstRectForRange:)]
++        unsafe fn first_rect_for_range(&self, _range: &UITextRange) -> CGRect {
++            self.ime_rect()
++        }
++
++        #[method(caretRectForPosition:)]
++        unsafe fn caret_rect_for_position(&self, _position: &UITextPosition) -> CGRect {
++            self.ime_rect()
++        }
++
++        #[method_id(selectionRectsForRange:)]
++        unsafe fn selection_rects_for_range(
++            &self,
++            _range: &UITextRange,
++        ) -> Retained<NSArray<UITextSelectionRect>> {
++            NSArray::new()
++        }
++
++        // --- hit testing ---------------------------------------------
++
++        #[method_id(closestPositionToPoint:)]
++        unsafe fn closest_position_to_point(
++            &self,
++            _point: CGPoint,
++        ) -> Option<Retained<UITextPosition>> {
++            let mtm = MainThreadMarker::new().unwrap();
++            let caret = self.ivars().ime.borrow().caret() as i64;
++            Some(Retained::into_super(WinitTextPosition::new(mtm, caret)))
++        }
++
++        #[method_id(closestPositionToPoint:withinRange:)]
++        unsafe fn closest_position_to_point_within(
++            &self,
++            _point: CGPoint,
++            range: &UITextRange,
++        ) -> Option<Retained<UITextPosition>> {
++            let mtm = MainThreadMarker::new().unwrap();
++            let off = downcast_range(range).map(|r| r.start_offset()).unwrap_or(0);
++            Some(Retained::into_super(WinitTextPosition::new(mtm, off)))
++        }
++
++        #[method_id(characterRangeAtPoint:)]
++        unsafe fn character_range_at_point(
++            &self,
++            _point: CGPoint,
++        ) -> Option<Retained<UITextRange>> {
++            let mtm = MainThreadMarker::new().unwrap();
++            let caret = self.ivars().ime.borrow().caret() as i64;
++            Some(Retained::into_super(WinitTextRange::new(mtm, caret, caret)))
++        }
++
++        // Required by the protocol, but the `NSWritingDirection` binding sits behind the `NSText`
++        // feature: declare them against `NSInteger` (natural direction == 0).
++        #[method(baseWritingDirectionForPosition:inDirection:)]
++        unsafe fn base_writing_direction(
++            &self,
++            _position: &UITextPosition,
++            _direction: NSInteger,
++        ) -> NSInteger {
++            0
++        }
++
++        #[method(setBaseWritingDirection:forRange:)]
++        unsafe fn set_base_writing_direction(&self, _direction: NSInteger, _range: &UITextRange) {}
++    }
+ );
+ 
+ impl WinitView {
+@@ -368,6 +759,14 @@ impl WinitView {
+             rotation_last_delta: Cell::new(0.0),
+             pinch_last_delta: Cell::new(0.0),
+             pan_last_delta: Cell::new(CGPoint { x: 0.0, y: 0.0 }),
++
++            ime: RefCell::new(ImeDocument::default()),
++            ime_allowed: Cell::new(false),
++            ime_secure: Cell::new(false),
++            ime_raw: Cell::new(false),
++            ime_area: Cell::new(CGRect { origin: CGPoint { x: 0.0, y: 0.0 }, size: CGSize { width: 0.0, height: 0.0 } }),
++            ime_delegate: RefCell::new(None),
++            ime_deletes: RefCell::new(VecDeque::new()),
+         });
+         let this: Retained<Self> = unsafe { msg_send_id![super(this), initWithFrame: frame] };
+ 
+@@ -541,6 +940,9 @@ impl WinitView {
+     }
+ 
+     fn handle_insert_text(&self, text: &NSString) {
++        // `insertText:` replaces the marked text.
++        self.discard_marked();
++        self.type_text(&text.to_string());
+         let window = self.window().unwrap();
+         let window_id = RootWindowId(window.id());
+         let mtm = MainThreadMarker::new().unwrap();
+@@ -579,6 +981,17 @@ impl WinitView {
+     }
+ 
+     fn handle_delete_backward(&self) {
++        // Backspace in a composition edits only the composition.
++        if !self.ivars().ime.borrow().marked().is_empty() {
++            self.ivars().ime.borrow_mut().delete_marked_backward();
++            if self.ivars().ime.borrow().marked().is_empty() {
++                self.discard_marked();
++            } else {
++                self.emit_preedit();
++            }
++            return;
++        }
++        self.ivars().ime.borrow_mut().delete_backward();
+         let window = self.window().unwrap();
+         let window_id = RootWindowId(window.id());
+         let mtm = MainThreadMarker::new().unwrap();
+@@ -605,3 +1018,165 @@ impl WinitView {
+         );
+     }
+ }
++
++impl WinitView {
++    fn emit_ime_event(&self, ime: Ime) {
++        self.emit_window_event(WindowEvent::Ime(ime));
++    }
++
++    fn emit_window_event(&self, event: WindowEvent) {
++        let Some(window) = self.window() else {
++            return;
++        };
++        let mtm = MainThreadMarker::new().unwrap();
++        app_state::handle_nonuser_event(
++            mtm,
++            EventWrapper::StaticEvent(Event::WindowEvent {
++                window_id: RootWindowId(window.id()),
++                event,
++            }),
++        );
++    }
++
++    fn emit_preedit(&self) {
++        let (text, selection) = {
++            let doc = self.ivars().ime.borrow();
++            (doc.marked().to_owned(), doc.marked_selection_bytes())
++        };
++        self.emit_ime_event(Ime::Preedit(text, Some(selection)));
++    }
++
++    /// Text reached the app at the caret.
++    fn type_text(&self, text: &str) {
++        if !self.ivars().ime_secure.get() {
++            self.ivars().ime.borrow_mut().insert(text);
++        }
++    }
++
++    /// Send `Ime::Commit`; `delete` is the bytes before the caret it replaces, for
++    /// `take_ime_delete_surrounding`.
++    fn queue_commit(&self, text: String, delete: Option<usize>) {
++        {
++            let mut deletes = self.ivars().ime_deletes.borrow_mut();
++            // Bounded: an app that never takes them would grow it forever.
++            if deletes.len() >= 32 {
++                deletes.pop_front();
++            }
++            deletes.push_back(delete);
++        }
++        self.emit_ime_event(Ime::Commit(text));
++    }
++
++    pub(crate) fn take_ime_delete_surrounding(&self) -> Option<usize> {
++        self.ivars().ime_deletes.borrow_mut().pop_front().flatten()
++    }
++
++    /// The composition is gone and nothing is committed.
++    fn discard_marked(&self) {
++        let marked = self.ivars().ime.borrow_mut().take_marked();
++        if !marked.is_empty() {
++            self.emit_ime_event(Ime::Preedit(String::new(), None));
++        }
++    }
++
++    /// The composition becomes text.
++    fn commit_marked(&self) {
++        let marked = self.ivars().ime.borrow_mut().take_marked();
++        if !marked.is_empty() {
++            self.emit_ime_event(Ime::Preedit(String::new(), None));
++            self.type_text(&marked);
++            self.queue_commit(marked, None);
++        }
++    }
++
++    /// Forget the text and drop the composition without committing it: the caret moved or the
++    /// field changed. UIKit is told, so the keyboard stops composing and reads the document again.
++    pub(crate) fn reset_ime(&self) {
++        if self.ivars().ime.borrow().is_empty() {
++            return;
++        }
++        let had_marked = !self.ivars().ime.borrow().marked().is_empty();
++        self.changing_text(|| self.ivars().ime.borrow_mut().reset());
++        if had_marked {
++            self.emit_ime_event(Ime::Preedit(String::new(), None));
++        }
++    }
++
++    pub(crate) fn reset_ime_with_request(&self, request_id: u64) {
++        if !self.ivars().ime_allowed.get() {
++            return;
++        }
++        self.reset_ime();
++        // Same queue as the preedit above, so the fence comes after it.
++        self.emit_window_event(WindowEvent::ImeResetCompleted { request_id });
++    }
++
++    pub(crate) fn set_ime_allowed(&self, allowed: bool) {
++        if self.ivars().ime_allowed.replace(allowed) != allowed {
++            self.reset_ime();
++        }
++    }
++
++    pub(crate) fn set_ime_secure(&self, secure: bool, raw: bool) {
++        let changed = self.ivars().ime_raw.replace(raw) != raw;
++        if self.ivars().ime_secure.replace(secure) != secure || changed {
++            self.reset_ime();
++            unsafe {
++                if self.isFirstResponder() {
++                    self.reloadInputViews();
++                }
++            }
++        }
++    }
++
++    pub(crate) fn set_ime_area(&self, area: CGRect) {
++        self.ivars().ime_area.set(area);
++    }
++
++    /// Where the keyboard puts its candidates: the cursor area, or the whole view before one is set.
++    fn ime_rect(&self) -> CGRect {
++        let area = self.ivars().ime_area.get();
++        if area.size.width > 0.0 || area.size.height > 0.0 {
++            area
++        } else {
++            unsafe { msg_send![self, bounds] }
++        }
++    }
++
++    /// `position` moved by `offset` characters (UTF-16 units), if it stays in the document.
++    fn moved_position(&self, position: &UITextPosition, offset: i64) -> Option<Retained<UITextPosition>> {
++        let target = downcast_position(position)?.offset().saturating_add(offset);
++        let (start, end) = {
++            let doc = self.ivars().ime.borrow();
++            (doc.start() as i64, doc.end() as i64)
++        };
++        let mtm = MainThreadMarker::new().unwrap();
++        (start..=end)
++            .contains(&target)
++            .then(|| Retained::into_super(WinitTextPosition::new(mtm, target)))
++    }
++
++    /// Run an app-side change of the text, bracketed by the notifications UIKit expects.
++    fn changing_text(&self, change: impl FnOnce()) {
++        let delegate = self.ivars().ime_delegate.borrow().as_deref().map(retained);
++        let this: &ProtocolObject<dyn UITextInput> = ProtocolObject::from_ref(self);
++        if let Some(delegate) = &delegate {
++            unsafe {
++                delegate.selectionWillChange(Some(this));
++                delegate.textWillChange(Some(this));
++            }
++        }
++        change();
++        if let Some(delegate) = &delegate {
++            unsafe {
++                delegate.textDidChange(Some(this));
++                delegate.selectionDidChange(Some(this));
++            }
++        }
++    }
++}
++
++fn retained<T: objc2::Message>(object: &T) -> Retained<T> {
++    // SAFETY: a reference is a live object, so retaining it can't fail.
++    unsafe { Retained::retain(object as *const T as *mut T) }.unwrap()
++}
+diff --git a/src/platform_impl/ios/window.rs b/src/platform_impl/ios/window.rs
+index 73e0946017b826b1143006966ae283d3f2095abd..b56de93e25140ad29654c4b21ba864b13c58f3dc 100644
+--- a/src/platform_impl/ios/window.rs
++++ b/src/platform_impl/ios/window.rs
+@@ -374,8 +374,15 @@ impl Inner {
+         warn!("`Window::set_window_icon` is ignored on iOS")
+     }
+ 
+-    pub fn set_ime_cursor_area(&self, _position: Position, _size: Size) {
+-        warn!("`Window::set_ime_cursor_area` is ignored on iOS")
++    /// Where the keyboard puts its candidates (`UITextInput` `firstRectForRange:`).
++    pub fn set_ime_cursor_area(&self, position: Position, size: Size) {
++        let scale_factor = self.scale_factor();
++        let position = position.to_logical::<f64>(scale_factor);
++        let size = size.to_logical::<f64>(scale_factor);
++        self.view.set_ime_area(CGRect {
++            origin: CGPoint { x: position.x, y: position.y },
++            size: CGSize { width: size.width, height: size.height },
++        });
+     }
+ 
+     /// Show / hide the keyboard. To show the keyboard, we call `becomeFirstResponder`,
+@@ -383,6 +390,7 @@ impl Inner {
+     /// [objc2_ui_kit::UIKeyInput], the keyboard will be shown.
+     /// <https://developer.apple.com/documentation/uikit/uiresponder/1621113-becomefirstresponder>
+     pub fn set_ime_allowed(&self, allowed: bool) {
++        self.view.set_ime_allowed(allowed);
+         if allowed {
+             unsafe {
+                 self.view.becomeFirstResponder();
+@@ -394,14 +402,26 @@ impl Inner {
+         }
+     }
+ 
+-    pub fn set_ime_purpose(&self, _purpose: ImePurpose) {
+-        warn!("`Window::set_ime_purpose` is ignored on iOS")
++    /// `Password`: no suggestions or autocorrection, and the typed text isn't shown to UIKit.
++    /// `Terminal`: no autocapitalisation, autocorrection or spell checking (URL, user id).
++    pub fn set_ime_purpose(&self, purpose: ImePurpose) {
++        self.view.set_ime_secure(matches!(purpose, ImePurpose::Password), matches!(purpose, ImePurpose::Terminal));
+     }
+ 
+-    pub fn reset_ime(&self) {}
++    pub fn reset_ime(&self) {
++        self.view.reset_ime();
++    }
+ 
+     #[inline]
+-    pub fn reset_ime_with_request(&self, _request_id: u64) {}
++    pub fn reset_ime_with_request(&self, request_id: u64) {
++        self.view.reset_ime_with_request(request_id);
++    }
++
++    pub(crate) fn take_ime_delete_surrounding(&self) -> Option<crate::platform::ios::ImeDeleteSurrounding> {
++        self.view
++            .take_ime_delete_surrounding()
++            .map(|before_bytes| crate::platform::ios::ImeDeleteSurrounding { before_bytes, after_bytes: 0 })
++    }
+ 
+     pub fn focus_window(&self) {
+         warn!("`Window::set_focus` is ignored on iOS")
+diff --git a/tests/ios_ime_document.rs b/tests/ios_ime_document.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..cada2133d62b6ab9cece04349186a4ac52bdc6a5
+--- /dev/null
++++ b/tests/ios_ime_document.rs
+@@ -0,0 +1,5 @@
++//! Host-side tests of the iOS `UITextInput` document model (the iOS view itself needs a device).
++#![allow(dead_code)]
++
++#[path = "../src/platform_impl/ios/ime_document.rs"]
++mod ime_document;

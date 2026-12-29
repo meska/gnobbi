@@ -1,0 +1,193 @@
+Purpose: IME purposes Username, Url, LoginPassword and Search for password AutoFill and search fields.
+Upstream: yes (after the matching winit ImePurpose values exist upstream)
+
+diff --git a/crates/eframe/src/web/text_agent.rs b/crates/eframe/src/web/text_agent.rs
+index 7d885ee188a1dcbf54cc46b8beb384fe61af336e..d1aa9f67f04b29f15dd5f19520a52f7444d5388b 100644
+--- a/crates/eframe/src/web/text_agent.rs
++++ b/crates/eframe/src/web/text_agent.rs
+@@ -935,7 +935,7 @@ impl InputState {
+         if self
+             .ime_output
+             .as_ref()
+-            .is_some_and(|ime| ime.purpose == egui::IMEPurpose::Password)
++            .is_some_and(|ime| ime.purpose.is_secret())
+         {
+             self.handle_input_event_password(event, events);
+             return;
+diff --git a/crates/egui-winit/src/ime_surrounding.rs b/crates/egui-winit/src/ime_surrounding.rs
+index 45006f876f2e2a9ec1253afa3f635d2c459f3d43..b0cd13b897ee22c04cf50970e9c9159e676e9ee3 100644
+--- a/crates/egui-winit/src/ime_surrounding.rs
++++ b/crates/egui-winit/src/ime_surrounding.rs
+@@ -415,7 +415,7 @@ impl<'a> NormalizedIme<'a> {
+ 
+         // Password fields never publish text, even if a caller built an `Available` payload by
+         // hand. This is the last line of defense against stale password text in public output.
+-        let payload = if ime.purpose == IMEPurpose::Password {
++        let payload = if ime.purpose.is_secret() {
+             None
+         } else {
+             ime.surrounding_text
+diff --git a/crates/egui-winit/src/lib.rs b/crates/egui-winit/src/lib.rs
+index fb4902c10c70f43cbb05e4dd17ee1e03bfc769f9..6235b7b1a5fc6e796f3f5cbf306f46fb471aa5f1 100644
+--- a/crates/egui-winit/src/lib.rs
++++ b/crates/egui-winit/src/lib.rs
+@@ -2071,6 +2071,13 @@ impl State {
+         self.install_pending_image_copy(window);
+         self.drain_clipboard_pastes(window);
+ 
++        // iOS Passwords AutoFill: what it put into the hidden sign-in fields (username, password) is handed to the app
++        // through egui's data store under `Id::new("winit_autofill_credentials")`, as `(Option<String>, Option<String>)`.
++        #[cfg(target_os = "ios")]
++        if let Some(credentials) = winit::platform::ios::take_autofill_credentials() {
++            self.egui_ctx.data_mut(|data| data.insert_temp(egui::Id::new("winit_autofill_credentials"), credentials));
++        }
++
+         // All events for this batch have been dispatched by now, including any click-to-focus
+         // keyboard enter. Capture the final claimable input origin exactly once, using the
+         // generation current at preparation. The slot is consumed by platform output below.
+@@ -3456,6 +3463,13 @@ impl State {
+                 self.pressed_processed_physical_keys.clear();
+             }
+ 
++            // iOS: UIKit reads the AutoFill traits (content type) when the view becomes first responder and ignores a later change
++            // from `reloadInputViews`, so the purpose goes first.
++            #[cfg(target_os = "ios")]
++            if allow_ime && let Some(ime) = &ime && ime.purpose != self.old_ime_purpose {
++                self.old_ime_purpose = ime.purpose;
++                window.set_ime_purpose(to_winit_ime_purpose(ime.purpose));
++            }
+             profiling::scope!("set_ime_allowed");
+             window.set_ime_allowed(allow_ime);
+         }
+@@ -4662,6 +4676,18 @@ fn to_winit_ime_purpose(purpose: egui::IMEPurpose) -> winit::window::ImePurpose
+     match purpose {
+         egui::IMEPurpose::Password => winit::window::ImePurpose::Password,
+         egui::IMEPurpose::Terminal => winit::window::ImePurpose::Terminal,
++        egui::IMEPurpose::Search => winit::window::ImePurpose::Search,
++        // Only the iOS view tells these apart; every other platform sees the plain secret / terminal field.
++        #[cfg(target_os = "ios")]
++        egui::IMEPurpose::Username => winit::window::ImePurpose::Username,
++        #[cfg(target_os = "ios")]
++        egui::IMEPurpose::Url => winit::window::ImePurpose::Url,
++        #[cfg(target_os = "ios")]
++        egui::IMEPurpose::LoginPassword => winit::window::ImePurpose::LoginPassword,
++        #[cfg(not(target_os = "ios"))]
++        egui::IMEPurpose::Url | egui::IMEPurpose::Username => winit::window::ImePurpose::Terminal,
++        #[cfg(not(target_os = "ios"))]
++        egui::IMEPurpose::LoginPassword => winit::window::ImePurpose::Password,
+         egui::IMEPurpose::Normal => winit::window::ImePurpose::Normal,
+     }
+ }
+diff --git a/crates/egui/src/ime_context.rs b/crates/egui/src/ime_context.rs
+index 53a152569ed5446bb09f712073c77d7be6e7240b..f09d9bb1385ea24917432d41890467b7b614c9a0 100644
+--- a/crates/egui/src/ime_context.rs
++++ b/crates/egui/src/ime_context.rs
+@@ -570,7 +570,7 @@ impl ImeContextTracker {
+         let Some(context) = state.context.as_ref() else {
+             return false;
+         };
+-        if !context.focused || context.target != target || context.purpose == IMEPurpose::Password {
++        if !context.focused || context.target != target || context.purpose.is_secret() {
+             return false;
+         }
+ 
+@@ -700,14 +700,14 @@ impl ImeContextTracker {
+             }
+         };
+ 
+-        let mut stamp = if purpose == IMEPurpose::Password {
++        let mut stamp = if purpose.is_secret() {
+             // Password text is never retained, and an unavailable revision must not survive
+             // the privacy boundary either.
+             ImeMutationStamp::unavailable()
+         } else {
+             committed.map_or_else(ImeMutationStamp::unavailable, |committed| committed.stamp())
+         };
+-        if purpose != IMEPurpose::Password
++        if !purpose.is_secret()
+             && matches!(&stamp.snapshot, IMESurroundingText::Unavailable)
+             && let Some(revision) = unavailable_revision
+         {
+diff --git a/crates/egui/src/viewport.rs b/crates/egui/src/viewport.rs
+index 2dda4cf956be3e2e2fcce5509df0259cbeffb145..6e549b4e08769cf49a9083541362b987e754e9c5 100644
+--- a/crates/egui/src/viewport.rs
++++ b/crates/egui/src/viewport.rs
+@@ -1033,8 +1033,24 @@ pub enum X11WindowType {
+ pub enum IMEPurpose {
+     #[default]
+     Normal,
++    /// A secret: never published, no suggestions.
+     Password,
+     Terminal,
++    /// Account name of a sign-in form: lets the OS offer saved credentials (iOS Passwords AutoFill).
++    Username,
++    /// Server address.
++    Url,
++    /// Password of a sign-in form: a secret like [`Self::Password`] that the OS may fill from its saved credentials.
++    LoginPassword,
++    /// A search field: the OS must not change its text by itself (iOS: no autocorrection, spell checking, autocapitalisation).
++    Search,
++}
++
++impl IMEPurpose {
++    /// The text of the field must never leave the app.
++    pub fn is_secret(self) -> bool {
++        matches!(self, Self::Password | Self::LoginPassword)
++    }
+ }
+ 
+ #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+diff --git a/crates/egui/src/widgets/text_edit/builder.rs b/crates/egui/src/widgets/text_edit/builder.rs
+index 6f8695eae8ccc62b4431bbaffc7d593ab87c11f7..cd4707fd663f66925dba2288f0debeb2e09bc0dd 100644
+--- a/crates/egui/src/widgets/text_edit/builder.rs
++++ b/crates/egui/src/widgets/text_edit/builder.rs
+@@ -82,6 +82,7 @@ pub struct TextEdit<'t> {
+     layouter: Option<LayouterFn<'t>>,
+     password: bool,
+     raw_input: bool,
++    ime_purpose: Option<IMEPurpose>,
+     frame: Option<Frame>,
+     margin: Option<Margin>,
+     multiline: bool,
+@@ -141,6 +142,7 @@ impl<'t> TextEdit<'t> {
+             layouter: None,
+             password: false,
+             raw_input: false,
++            ime_purpose: None,
+             frame: None,
+             margin: None,
+             multiline: true,
+@@ -261,6 +263,14 @@ impl<'t> TextEdit<'t> {
+         self
+     }
+ 
++    /// Tell the OS what the field is for ([`IMEPurpose::Username`], [`IMEPurpose::LoginPassword`], [`IMEPurpose::Url`]), so it can
++    /// offer saved credentials. Wins over [`Self::password`] and [`Self::raw_input`] for the purpose only; display is unchanged.
++    #[inline]
++    pub fn ime_purpose(mut self, purpose: IMEPurpose) -> Self {
++        self.ime_purpose = Some(purpose);
++        self
++    }
++
+     /// Pick a [`crate::FontId`] or [`TextStyle`].
+     #[inline]
+     pub fn font(mut self, font_selection: impl Into<FontSelection>) -> Self {
+@@ -516,6 +526,7 @@ impl<'t> TextEdit<'t> {
+             layouter,
+             password,
+             raw_input,
++            ime_purpose,
+             frame,
+             margin,
+             multiline,
+@@ -639,7 +650,9 @@ impl<'t> TextEdit<'t> {
+             state.cursor_purpose = TextEditCursorPurpose::Selection;
+             state.note_ime_application_change(ime_frame_nr);
+         }
+-        let ime_purpose = if password {
++        let ime_purpose = if let Some(purpose) = ime_purpose {
++            purpose
++        } else if password {
+             IMEPurpose::Password
+         } else if raw_input {
+             IMEPurpose::Terminal

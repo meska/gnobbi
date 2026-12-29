@@ -1,0 +1,71 @@
+Purpose: Let the application scroll the view in use with PageUp, PageDown, Home and End.
+Upstream: no (application hook; upstream would need a designed ScrollArea feature)
+
+diff --git a/crates/egui/src/containers/scroll_area.rs b/crates/egui/src/containers/scroll_area.rs
+index 25758fa768aa12a33ac1ca0a10598f9692e58bbc..46aa166c7d5bf65dc77b8bb47422602898c72050 100644
+--- a/crates/egui/src/containers/scroll_area.rs
++++ b/crates/egui/src/containers/scroll_area.rs
+@@ -747,6 +747,16 @@ impl ScrollArea {
+     }
+ }
+ 
++/// Temporary data: `Vec<(Id, LayerId, Rect)>`, every vertical [`ScrollArea`] with something to scroll, as shown in this pass of `viewport`.
++pub fn key_scroll_targets(viewport: crate::ViewportId) -> Id {
++    Id::new(("key_scroll_targets", viewport))
++}
++
++/// Temporary data: `(Id, f32)`, the area of `viewport` a key asked to scroll vertically and by how much (infinite: to that end).
++pub fn key_scroll_request(viewport: crate::ViewportId) -> Id {
++    Id::new(("key_scroll_request", viewport))
++}
++
+ struct Prepared {
+     id: Id,
+     state: State,
+@@ -1459,6 +1469,29 @@ impl Prepared {
+             }
+         }
+ 
++        if direction_enabled[1]
++            && content_is_too_large[1]
++            && scroll_source.mouse_wheel
++            && ui.is_enabled()
++        {
++            let (viewport, layer) = (ui.ctx().viewport_id(), ui.layer_id());
++            let request = ui.ctx().data_mut(|d| {
++                d.get_temp_mut_or_default::<Vec<(Id, crate::LayerId, Rect)>>(key_scroll_targets(viewport))
++                    .push((id, layer, inner_rect));
++                d.get_temp::<(Id, f32)>(key_scroll_request(viewport))
++            });
++            if let Some((target, delta)) = request
++                && target == id
++            {
++                state.offset[1] = (state.offset[1] + delta).clamp(0.0, max_offset[1].max(0.0));
++                state.vel[1] = 0.0;
++                state.offset_target[1] = None;
++                state.scroll_stuck_to_end[1] = false;
++                had_explicit_scroll_adjustment[1] = true;
++                ui.request_repaint();
++            }
++        }
++
+         let show_scroll_this_frame = match scroll_bar_visibility {
+             ScrollBarVisibility::AlwaysHidden => Vec2b::FALSE,
+             ScrollBarVisibility::VisibleWhenNeeded => content_is_too_large,
+diff --git a/crates/egui/src/widgets/text_edit/builder.rs b/crates/egui/src/widgets/text_edit/builder.rs
+index acfa4aad5bd7eda26c33006feb9dace23437a729..f3749d795c0ec5ec0f1045f8cb32f506561f58a8 100644
+--- a/crates/egui/src/widgets/text_edit/builder.rs
++++ b/crates/egui/src/widgets/text_edit/builder.rs
+@@ -1041,6 +1041,12 @@ impl<'t> TextEdit<'t> {
+             state.text_offset = align_offset;
+         }
+ 
++        // For key handlers that must leave Home/End to a field being written in.
++        if ui.memory(|mem| mem.has_focus(id)) {
++            let written = !text.as_str().is_empty();
++            ui.data_mut(|d| d.insert_temp(Id::new("focused_text_written"), (id, written)));
++        }
++
+         let selection_changed = if let (Some(cursor_range), Some(prev_cursor_range)) =
+             (cursor_range, prev_cursor_range)
+         {

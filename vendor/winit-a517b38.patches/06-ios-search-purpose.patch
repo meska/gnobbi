@@ -1,0 +1,166 @@
+Purpose: ImePurpose::Search: no autocorrection on iOS, Search return key.
+Upstream: yes (winit, together with the other new ImePurpose values)
+
+diff --git a/PATCHES.md b/PATCHES.md
+index c295a1329ec562305078a616543b5bdb5028f374..05665ca7a16ce65a6e0bc9a3f2904677fb95e323 100644
+--- a/PATCHES.md
++++ b/PATCHES.md
+@@ -34,7 +34,7 @@ input lives in `craft-tablet`).
+ | W25 | `eb4007da` | X11/Wayland: `platform::latin_layout::KeyEventExtLatinLayout`, the key on the first Latin layout group for shortcuts on non-Latin layouts | none; to be proposed | upstream release with an equivalent | storytold/winit PR #5; craft-libs#198 (K2) |
+ | W26 | `2b9cd1cf` | macOS: replaced text is deleted by UTF-8 byte count with the commit (`WindowExtMacOS::take_ime_delete_surrounding`, same shape as W27) | master: `Ime::DeleteSurrounding` (a new `Ime` variant breaks 0.30 matchers) | the egui → 0.31 move | storytold/winit PR #6 (`d103edae`) |
+ | W27 | `f40c76a2` | Wayland: text-input-v3 surrounding text (`WindowExtWayland::set_ime_surrounding_text`, `set_ime_surrounding_text_with_change_cause`, `clear_ime_surrounding_text`), delete-surrounding attached to the commit (`take_ime_delete_surrounding` → `ImeDeleteSurrounding { before_bytes, after_bytes }`), per-seat preedit ownership and outgoing state waiting for a matching `done` (E21b) | master has both as core API (`Ime::DeleteSurrounding`) | the egui → 0.31 move | storytold/winit PR #7; craft-libs#198 (I7) |
+-| W28 | local integration | iOS: `UITextInput` on `WinitView` (marked text → `Ime::Preedit`/`Commit`, autocorrection via a typed-text document, candidate rect from `set_ime_cursor_area`, `Password` purpose, `WindowExtIOS::take_ime_delete_surrounding`) | #4592 (0.30), open; the document and delete-surrounding link are ours | upstream release with #4592 | see `GNOBBI-VENDOR.md`; `tests/ios_ime_document.rs` |
++| W28 | local integration | iOS: `UITextInput` on `WinitView` (marked text → `Ime::Preedit`/`Commit`, autocorrection via a typed-text document, candidate rect from `set_ime_cursor_area`, `Password` purpose, `WindowExtIOS::take_ime_delete_surrounding`) | #4592 (0.30), open; the document and delete-surrounding link are ours | upstream release with #4592 | see `GNOBBI-VENDOR.md` (also `ImePurpose::Search`: raw traits + Search return key); `tests/ios_ime_document.rs`, `tests/ios_ime_traits.rs` |
+ 
+ Conflict resolved by hand: `wayland/seat/mod.rs` `remove_seat` keeps all three cleanups — cancel a
+ file drag (W15), remove the seat from winit's clipboard (W15), destroy the seat's text input (W2).
+diff --git a/src/platform_impl/ios/ime_traits.rs b/src/platform_impl/ios/ime_traits.rs
+index a05ad26bb0e3493565afeb163f7abfb72dad4129..11410a09fbb1471a140518964506067785a3b34e 100644
+--- a/src/platform_impl/ios/ime_traits.rs
++++ b/src/platform_impl/ios/ime_traits.rs
+@@ -17,6 +17,9 @@ pub(super) struct Traits {
+     pub secret: bool,
+     /// No autocapitalisation, autocorrection or spell checking.
+     pub raw: bool,
++    /// A search field: on top of `raw`, no smart quotes/dashes/insert-delete and a Search return key. Nothing in the field may
++    /// change by itself, least of all when it loses the focus (the results are looked up from its text).
++    pub search: bool,
+     /// `UITextContentTypeURL` on the main view (server address); every other field leaves the content type unspecified, which
+     /// keeps the Passwords bar away from the composer, search and the like.
+     pub url: bool,
+@@ -24,9 +27,10 @@ pub(super) struct Traits {
+ }
+ 
+ pub(super) fn traits(purpose: ImePurpose) -> Traits {
+-    let t = |secret, raw, url, credential| Traits { images: purpose == ImePurpose::Message, secret, raw, url, credential };
++    let t = |secret, raw, url, credential| Traits { images: purpose == ImePurpose::Message, search: purpose == ImePurpose::Search, secret, raw, url, credential };
+     match purpose {
+         ImePurpose::Terminal => t(false, true, false, None),
++        ImePurpose::Search => t(false, true, false, None),
+         ImePurpose::Url => t(false, true, true, None),
+         // Other secrets (passphrase, recovery key): kept internal, no AutoFill.
+         ImePurpose::Password => t(true, true, false, None),
+diff --git a/src/platform_impl/ios/view.rs b/src/platform_impl/ios/view.rs
+index 635bbee2db21dac3286dc6495fc5badacd6753ec..9e13dd0a8344d2ce8081eb32883477021ae50e84 100644
+--- a/src/platform_impl/ios/view.rs
++++ b/src/platform_impl/ios/view.rs
+@@ -16,7 +16,7 @@ use objc2_ui_kit::{
+     UIGraphicsImageRenderer, UIGraphicsImageRendererContext, UIGraphicsImageRendererFormat,
+     UIGraphicsImageRendererFormatRange,
+     UIPinchGestureRecognizer, UIResponder, UIRotationGestureRecognizer, UITapGestureRecognizer,
+-    UITextAutocapitalizationType, UITextAutocorrectionType, UITextInput, UITextInputDelegate, UITextInputStringTokenizer,
++    UIReturnKeyType, UITextAutocapitalizationType, UITextAutocorrectionType, UITextSmartDashesType, UITextSmartInsertDeleteType, UITextSmartQuotesType, UITextInput, UITextInputDelegate, UITextInputStringTokenizer,
+     UITextInputTokenizer, UITextInputTraits, UITextLayoutDirection, UITextPosition, UITextRange,
+     UITextContentTypePassword, UITextContentTypeURL, UITextContentTypeUsername, UITextSelectionRect, UITextSpellCheckingType, UITouch, UITouchPhase, UITouchType,
+     UITraitEnvironment, UIView,
+@@ -739,6 +739,26 @@ declare_class!(
+                 UITextSpellCheckingType::Default
+             }
+         }
++
++        #[method(smartQuotesType)]
++        fn smart_quotes_type(&self) -> UITextSmartQuotesType {
++            if self.ivars().ime_traits.get().search { UITextSmartQuotesType::No } else { UITextSmartQuotesType::Default }
++        }
++
++        #[method(smartDashesType)]
++        fn smart_dashes_type(&self) -> UITextSmartDashesType {
++            if self.ivars().ime_traits.get().search { UITextSmartDashesType::No } else { UITextSmartDashesType::Default }
++        }
++
++        #[method(smartInsertDeleteType)]
++        fn smart_insert_delete_type(&self) -> UITextSmartInsertDeleteType {
++            if self.ivars().ime_traits.get().search { UITextSmartInsertDeleteType::No } else { UITextSmartInsertDeleteType::Default }
++        }
++
++        #[method(returnKeyType)]
++        fn return_key_type(&self) -> UIReturnKeyType {
++            if self.ivars().ime_traits.get().search { UIReturnKeyType::UIReturnKeySearch } else { UIReturnKeyType::UIReturnKeyDefault }
++        }
+     }
+ 
+     unsafe impl UIKeyInput for WinitView {
+diff --git a/src/platform_impl/linux/wayland/seat/text_input/mod.rs b/src/platform_impl/linux/wayland/seat/text_input/mod.rs
+index 35d94c68a52df1ff69eaaa3a8c2f23f912fee4d7..b5b18f1a0eea640587314a647babad94c7a6e369 100644
+--- a/src/platform_impl/linux/wayland/seat/text_input/mod.rs
++++ b/src/platform_impl/linux/wayland/seat/text_input/mod.rs
+@@ -333,7 +333,7 @@ pub(crate) trait TextInputRequests {
+ 
+ fn content_type(purpose: ImePurpose) -> (ContentHint, ContentPurpose) {
+     match purpose {
+-        ImePurpose::Normal | ImePurpose::Message | ImePurpose::Username | ImePurpose::Url => (ContentHint::None, ContentPurpose::Normal),
++        ImePurpose::Normal | ImePurpose::Message | ImePurpose::Search | ImePurpose::Username | ImePurpose::Url => (ContentHint::None, ContentPurpose::Normal),
+         ImePurpose::Password | ImePurpose::LoginPassword => (ContentHint::SensitiveData, ContentPurpose::Password),
+         ImePurpose::Terminal => (ContentHint::None, ContentPurpose::Terminal),
+     }
+diff --git a/src/window.rs b/src/window.rs
+index 58ec66deae45b80b2cd1ad97f57f97242b758b90..6584a181c6ed5aa54d0ea505d253b9ad4d91ab23 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -1895,6 +1895,9 @@ pub enum ImePurpose {
+     /// Password of a sign-in form (iOS: `UITextContentTypePassword` + `isSecureTextEntry`, Passwords AutoFill).
+     /// Elsewhere it is [`ImePurpose::Password`].
+     LoginPassword,
++    /// A search field (iOS: no autocorrection, spell checking, autocapitalisation or smart punctuation, Search return key).
++    /// Elsewhere it is [`ImePurpose::Normal`].
++    Search,
+ }
+ 
+ /// An opaque token used to activate the [`Window`].
+diff --git a/tests/ios_ime_traits.rs b/tests/ios_ime_traits.rs
+index ae8c527ab2798cab2c8a3da212f2eba41d3d0f95..fd4a64ee4af66e6c27d830f03a8425c8a5fb4316 100644
+--- a/tests/ios_ime_traits.rs
++++ b/tests/ios_ime_traits.rs
+@@ -12,6 +12,7 @@ mod window {
+         Username,
+         Url,
+         LoginPassword,
++        Search,
+     }
+ }
+ 
+@@ -26,14 +27,14 @@ fn only_the_sign_in_fields_are_backed_by_a_native_field() {
+     assert_eq!(traits(Username).credential, Some(Credential::Username));
+     assert_eq!(traits(LoginPassword).credential, Some(Credential::Password));
+     // Composer, search, passphrase, server, terminal: the main view alone, so no Passwords bar there.
+-    for p in [Normal, Password, Terminal, Url] {
++    for p in [Normal, Password, Terminal, Url, Search] {
+         assert_eq!(traits(p).credential, None, "{p:?}");
+     }
+ }
+ 
+ #[test]
+ fn only_the_server_asks_for_the_url_content_type() {
+-    for p in [Normal, Password, Terminal, Username, Url, LoginPassword] {
++    for p in [Normal, Password, Terminal, Username, Url, LoginPassword, Search] {
+         assert_eq!(traits(p).url, p == Url, "{p:?}");
+     }
+ }
+@@ -47,7 +48,7 @@ fn secrets_stay_internal_and_raw() {
+ 
+ #[test]
+ fn images_require_explicit_message_purpose() {
+-    for purpose in [Normal, Message, Password, Terminal, Username, Url, LoginPassword] {
++    for purpose in [Normal, Message, Password, Terminal, Username, Url, LoginPassword, Search] {
+         assert_eq!(traits(purpose).images, purpose == Message);
+     }
+     assert!(!traits(Message).secret);
+@@ -74,3 +75,18 @@ fn username_glued_before_the_password_is_cut_off() {
+     assert_eq!(split_autofill(None, some("hunter2"), Some("afuser")), (None, some("hunter2")));
+     assert_eq!(split_autofill(None, some("hunter2"), Some("")), (None, some("hunter2")), "no known username: nothing to cut");
+ }
++
++#[test]
++fn search_and_the_sign_in_fields_never_autocorrect() {
++    for p in [Search, Username, Url, LoginPassword, Password, Terminal] {
++        assert!(traits(p).raw, "{p:?}");
++    }
++    // Message and Normal keep autocorrection: the composer needs it.
++    for p in [Normal, Message] {
++        assert!(!traits(p).raw, "{p:?}");
++    }
++    for p in [Normal, Message, Password, Terminal, Username, Url, LoginPassword] {
++        assert!(!traits(p).search, "{p:?}");
++    }
++    assert!(traits(Search).search && !traits(Search).secret && traits(Search).credential.is_none() && !traits(Search).images);
++}

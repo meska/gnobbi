@@ -1,0 +1,50 @@
+Purpose: iOS: size the wgpu surface to the full screen (outer_size), like the egui screen rect, not the safe area.
+Upstream: yes (egui; verify on a device first)
+
+diff --git a/crates/eframe/src/native/wgpu_integration.rs b/crates/eframe/src/native/wgpu_integration.rs
+index 2880c3697e7638de6ef9c9ad0a8b772691863307..a6fc661b8ffac8602fa1cf891b009e17f4aa389e 100644
+--- a/crates/eframe/src/native/wgpu_integration.rs
++++ b/crates/eframe/src/native/wgpu_integration.rs
+@@ -1013,7 +1013,9 @@ impl WgpuWinitRunning<'_> {
+                 let physical_size = viewport_id
+                     .and_then(|id| shared.viewports.get(&id))
+                     .and_then(|viewport| viewport.window.as_ref())
+-                    .map_or(*physical_size, |window| window.inner_size());
++                    .map_or(*physical_size, |window| {
++                        if cfg!(target_os = "ios") { window.outer_size() } else { window.inner_size() }
++                    });
+ 
+                 // Resize with 0 width and height is used by winit to signal a minimize event on Windows.
+                 // See: https://github.com/rust-windowing/winit/issues/208
+diff --git a/crates/egui-wgpu/src/winit.rs b/crates/egui-wgpu/src/winit.rs
+index af98c19455f5794908cb76989a9aa63c9ae72802..c0183c0d3cf72d50280f9d73c2a8c4cb26612391 100644
+--- a/crates/egui-wgpu/src/winit.rs
++++ b/crates/egui-wgpu/src/winit.rs
+@@ -285,7 +285,7 @@ impl Painter {
+         profiling::scope!("Painter::set_window"); // profile_function gives bad names for async functions
+ 
+         if let Some(window) = window {
+-            let size = window.inner_size();
++            let size = surface_size(&window);
+             if !self.surfaces.contains_key(&viewport_id) {
+                 let surface = self.instance.create_surface(window)?;
+                 self.add_surface(surface, viewport_id, size).await?;
+@@ -311,7 +311,7 @@ impl Painter {
+         profiling::scope!("Painter::set_window_unsafe"); // profile_function gives bad names for async functions
+ 
+         if let Some(window) = window {
+-            let size = window.inner_size();
++            let size = surface_size(window);
+             if !self.surfaces.contains_key(&viewport_id) {
+                 let surface = unsafe {
+                     self.instance
+@@ -952,3 +952,9 @@ mod tests {
+         assert_eq!(surface_fit(10, 10, 0), (1, 1, 0.1));
+     }
+ }
++
++/// Surface size in pixels. On iOS `inner_size` is the safe area, but egui lays out on the whole screen
++/// (see `egui_winit::screen_size_in_pixels`), so the surface must match or the output is stretched.
++pub(crate) fn surface_size(window: &::winit::window::Window) -> ::winit::dpi::PhysicalSize<u32> {
++    if cfg!(target_os = "ios") { window.outer_size() } else { window.inner_size() }
++}

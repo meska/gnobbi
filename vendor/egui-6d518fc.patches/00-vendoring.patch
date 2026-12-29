@@ -1,0 +1,32 @@
+Purpose: Trim the workspace members to the vendored crates.
+Upstream: no (vendoring only)
+
+diff --git a/Cargo.toml b/Cargo.toml
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -2,24 +2,15 @@
+ resolver = "2"
+ members = [
+   "crates/ecolor",
+-  "crates/egui_demo_app",
+-  "crates/egui_demo_lib",
+-  "crates/egui_extras",
+   "crates/egui_glow",
+-  "crates/egui_inspection",
+-  "crates/egui_kittest",
+   "crates/egui_system_font_provider",
+   "crates/egui-wgpu",
+   "crates/egui-winit",
+   "crates/egui",
++  "crates/eframe",
+   "crates/emath",
+   "crates/epaint",
+   "crates/epaint_default_fonts",
+-
+-  "examples/*",
+-  "tests/*",
+-
+-  "xtask",
+ ]
+ 
+ [workspace.package]

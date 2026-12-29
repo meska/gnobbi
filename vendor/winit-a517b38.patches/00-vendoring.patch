@@ -1,0 +1,15 @@
+Purpose: Reword a comment that points to a file dropped from the vendored copy.
+Upstream: no (vendoring only)
+
+diff --git a/src/platform_impl/linux/wayland/clipboard.rs b/src/platform_impl/linux/wayland/clipboard.rs
+--- a/src/platform_impl/linux/wayland/clipboard.rs
++++ b/src/platform_impl/linux/wayland/clipboard.rs
+@@ -3482,7 +3482,7 @@ fn receive_primary_offer(raw: &dyn PrimaryOfferProxy, mime: String) -> io::Resul
+     // `Proxy::send_request` on the raw PRIMARY offer is the checked request. SCTK 0.19.2's
+     // `PrimarySelectionOffer::receive_to_fd` discards that result, which let a dead offer look
+     // like a present empty selection. The interception that supplies `raw` is documented in
+-    // docs/egui-037-migration-plan.md section 5.3.2b.
++    // the egui-037-migration-plan notes section 5.3.2b.
+     checked_receive(|| raw.is_alive(), |fd| raw.request_receive(mime, fd))
+ }
+ 

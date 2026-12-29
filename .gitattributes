@@ -9,3 +9,5 @@ vendor/webrtc-sys-0.4.2/libwebrtc/*.sh text eol=lf
 vendor/webrtc-sys-0.4.2/libwebrtc/.gclient text eol=lf
 vendor/webrtc-sys-0.4.2/libwebrtc/patches/*.patch text eol=lf
 vendor/webrtc-sys-0.4.2/libwebrtc/build_windows.cmd text eol=crlf
+# Patches of the vendored forks: applied byte for byte.
+vendor/*.patches/*.patch -text

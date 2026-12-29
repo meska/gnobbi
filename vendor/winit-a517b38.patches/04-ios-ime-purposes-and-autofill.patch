@@ -1,0 +1,712 @@
+Purpose: iOS: IME purposes Username, Url, LoginPassword and Passwords AutoFill through hidden native fields.
+Upstream: yes (the ImePurpose values only; the hidden fields are a workaround and stay here)
+
+diff --git a/Cargo.toml b/Cargo.toml
+index 84d2d4c04b98c0d540ade45460f4515ab44def28..9f32df374d0b25a87d5f0e44d472387dc381f517 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -210,6 +210,8 @@ features = [
+     "UILongPressGestureRecognizer",
+     "UIPasteboard",
+     "UIGestureRecognizer",
++    "UIControl",
++    "UITextField",
+     "UITextInput",
+     "UITextInputTraits",
+     "UIOrientation",
+diff --git a/src/platform/ios.rs b/src/platform/ios.rs
+index 6de0271f79338862710d4c6c24bce1548d023c1f..9a696585f296a946e365141ba85fc0ab6aa3d2d0 100644
+--- a/src/platform/ios.rs
++++ b/src/platform/ios.rs
+@@ -206,6 +206,13 @@ pub trait WindowExtIOS {
+     fn take_ime_delete_surrounding(&self) -> Option<ImeDeleteSurrounding>;
+ }
+ 
++/// What Passwords AutoFill put into the sign-in fields since the last call: `(username, password)`, `None` for a field it left
++/// empty. The fill goes to two hidden `UITextField`s that exist only while a field of purpose `ImePurpose::Username` or
++/// `ImePurpose::LoginPassword` has the focus; the view then asks for a redraw.
++pub fn take_autofill_credentials() -> Option<(Option<String>, Option<String>)> {
++    crate::platform_impl::take_autofill_credentials()
++}
++
+ /// Text the keyboard asks to delete around the cursor, in bytes of UTF-8 text.
+ #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+ pub struct ImeDeleteSurrounding {
+diff --git a/src/platform_impl/ios/ime_traits.rs b/src/platform_impl/ios/ime_traits.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..c8d496bb12f8ba055facc93f86b9368a7abfec05
+--- /dev/null
++++ b/src/platform_impl/ios/ime_traits.rs
+@@ -0,0 +1,48 @@
++//! Which UIKit text-input traits a field purpose asks for (pure, host-tested in `tests/ios_ime_traits.rs`).
++use crate::window::ImePurpose;
++
++/// Sign-in fields that are backed by a real, hidden `UITextField` while they have the focus: only a native field pair lets
++/// Passwords AutoFill fill username and password together.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(super) enum Credential {
++    Username,
++    Password,
++}
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(super) struct Traits {
++    /// The typed text is never kept or shown to UIKit (document stays empty).
++    pub secret: bool,
++    /// No autocapitalisation, autocorrection or spell checking.
++    pub raw: bool,
++    /// `UITextContentTypeURL` on the main view (server address); every other field leaves the content type unspecified, which
++    /// keeps the Passwords bar away from the composer, search and the like.
++    pub url: bool,
++    pub credential: Option<Credential>,
++}
++
++pub(super) fn traits(purpose: ImePurpose) -> Traits {
++    let t = |secret, raw, url, credential| Traits { secret, raw, url, credential };
++    match purpose {
++        ImePurpose::Terminal => t(false, true, false, None),
++        ImePurpose::Url => t(false, true, true, None),
++        // Other secrets (passphrase, recovery key): kept internal, no AutoFill.
++        ImePurpose::Password => t(true, true, false, None),
++        ImePurpose::Username => t(false, true, false, Some(Credential::Username)),
++        ImePurpose::LoginPassword => t(true, true, false, Some(Credential::Password)),
++        _ => t(false, false, false, None),
++    }
++}
++
++/// Routes what AutoFill left in the two hidden fields to the two sign-in fields: `(username, password)`. Each value goes only to
++/// its own field and is never joined. Seen on a real iPhone: the password field received the username followed by the password;
++/// that username (the one in the username field, else `last_user`) is cut off, and a password field holding only the username gets nothing.
++pub(super) fn split_autofill(user: Option<String>, pass: Option<String>, last_user: Option<&str>) -> (Option<String>, Option<String>) {
++    let known = user.as_deref().or(last_user).filter(|u| !u.is_empty());
++    let pass = pass.and_then(|p| match known {
++        Some(u) if p == u => None,
++        Some(u) => Some(p.strip_prefix(u).map_or(p.clone(), str::to_owned)),
++        None => Some(p),
++    });
++    (user, pass)
++}
+diff --git a/src/platform_impl/ios/mod.rs b/src/platform_impl/ios/mod.rs
+index 80a1fa50e658aaab32f38630f771c8b9aa50c2ef..328a2f14ba1e8ee169b28f67258c7be7f44a42e5 100644
+--- a/src/platform_impl/ios/mod.rs
++++ b/src/platform_impl/ios/mod.rs
+@@ -4,6 +4,7 @@ mod app_state;
+ mod event_loop;
+ mod ime;
+ mod ime_document;
++mod ime_traits;
+ mod monitor;
+ mod notification_center;
+ mod view;
+@@ -18,6 +19,7 @@ pub(crate) use self::event_loop::{
+     ActiveEventLoop, EventLoop, EventLoopProxy, OwnedDisplayHandle,
+     PlatformSpecificEventLoopAttributes,
+ };
++pub(crate) use self::view::take_autofill_credentials;
+ pub(crate) use self::monitor::{MonitorHandle, VideoModeHandle};
+ pub(crate) use self::window::{PlatformSpecificWindowAttributes, Window, WindowId};
+ pub(crate) use crate::cursor::{
+diff --git a/src/platform_impl/ios/view.rs b/src/platform_impl/ios/view.rs
+index 95072554ef1ae2484a94c98ff889c12d950ae7bc..8b004e5888e5625647211cc63273a950013a1da0 100644
+--- a/src/platform_impl/ios/view.rs
++++ b/src/platform_impl/ios/view.rs
+@@ -4,25 +4,34 @@ use std::collections::VecDeque;
+ 
+ use objc2::rc::Retained;
+ use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject, Sel};
+-use objc2::{declare_class, msg_send, msg_send_id, mutability, sel, ClassType, DeclaredClass};
++use objc2::{class, declare_class, msg_send, msg_send_id, mutability, sel, ClassType, DeclaredClass};
+ use objc2_foundation::{
+     CGFloat, CGPoint, CGRect, CGSize, MainThreadMarker, NSArray, NSAttributedStringKey,
+     NSComparisonResult, NSDictionary, NSInteger, NSObject, NSRange, NSSet, NSString,
+ };
+ use objc2_ui_kit::{
+-    UICoordinateSpace, UIEditMenuConfiguration, UIEditMenuInteraction, UIEvent, UIForceTouchCapability,
++    UIControl, UITextField, UICoordinateSpace, UIEditMenuConfiguration, UIEditMenuInteraction, UIEvent, UIForceTouchCapability,
+     UIGestureRecognizer, UIGestureRecognizerDelegate, UIGestureRecognizerState, UIKeyInput,
+     UILongPressGestureRecognizer, UIPanGestureRecognizer, UIPasteboard,
+     UIPinchGestureRecognizer, UIResponder, UIRotationGestureRecognizer, UITapGestureRecognizer,
+     UITextAutocapitalizationType, UITextAutocorrectionType, UITextInput, UITextInputDelegate, UITextInputStringTokenizer,
+     UITextInputTokenizer, UITextInputTraits, UITextLayoutDirection, UITextPosition, UITextRange,
+-    UITextSelectionRect, UITextSpellCheckingType, UITouch, UITouchPhase, UITouchType,
++    UITextContentTypePassword, UITextContentTypeURL, UITextContentTypeUsername, UITextSelectionRect, UITextSpellCheckingType, UITouch, UITouchPhase, UITouchType,
+     UITraitEnvironment, UIView,
+ };
+ 
+ use super::app_state::{self, EventWrapper};
++
++/// Permanent, cheap trace of the traits handed to UIKit on each focus change (Console / `log stream`).
++fn nslog(message: &str) {
++    extern "C" {
++        fn NSLog(format: &NSString, ...);
++    }
++    unsafe { NSLog(&NSString::from_str("%@"), &*NSString::from_str(message)) }
++}
+ use super::ime::{downcast_position, downcast_range, WinitTextPosition, WinitTextRange};
+ use super::ime_document::ImeDocument;
++use super::ime_traits::{split_autofill, traits, Credential, Traits};
+ use super::window::WinitUIWindow;
+ use crate::dpi::PhysicalPosition;
+ use crate::event::{ElementState, Event, Force, Ime, KeyEvent, Modifiers, Touch, TouchPhase, WindowEvent};
+@@ -30,7 +39,7 @@ use crate::keyboard::ModifiersState;
+ use crate::keyboard::{Key, KeyCode, KeyLocation, NamedKey, NativeKeyCode, PhysicalKey};
+ use crate::platform_impl::platform::DEVICE_ID;
+ use crate::platform_impl::KeyEventExtra;
+-use crate::window::{WindowAttributes, WindowId as RootWindowId};
++use crate::window::{ImePurpose, WindowAttributes, WindowId as RootWindowId};
+ 
+ pub struct WinitViewState {
+     pinch_gesture_recognizer: RefCell<Option<Retained<UIPinchGestureRecognizer>>>,
+@@ -46,10 +55,11 @@ pub struct WinitViewState {
+     // `UITextInput`: the text the keyboard sees, driven by its callbacks.
+     ime: RefCell<ImeDocument>,
+     ime_allowed: Cell<bool>,
+-    // Password fields: no suggestions, and the typed text isn't shown to UIKit.
+-    ime_secure: Cell<bool>,
+-    // URL / user id fields (`ImePurpose::Terminal`): no autocapitalisation, autocorrection or spell checking.
+-    ime_raw: Cell<bool>,
++    // What the focused field asks of UIKit (content type, no autocorrection, native field for sign-in): see `ime_traits.rs`.
++    ime_traits: Cell<Traits>,
++    // Real, nearly invisible `UITextField`s (username, password) present while a sign-in field has the focus: UIKit's Passwords
++    // AutoFill finds them in the window and fills them with the saved credential, which one custom `UITextInput` view can't take.
++    autofill: RefCell<Option<(Retained<WinitAutofillField>, Retained<WinitAutofillField>)>>,
+     // The cursor area from `Window::set_ime_cursor_area`, in points; empty until set.
+     ime_area: Cell<CGRect>,
+     ime_delegate: RefCell<Option<Retained<ProtocolObject<dyn UITextInputDelegate>>>>,
+@@ -60,6 +70,200 @@ pub struct WinitViewState {
+     edit_menu_at: Cell<CGPoint>,
+ }
+ 
++declare_class!(
++    /// A real, nearly invisible `UITextField` that UIKit's Passwords AutoFill finds in the window and fills. Its traits are
++    /// answered by overrides: UIKit resolves the `UITextInputTraits` setters on `UITextField` at run time.
++    pub(crate) struct WinitAutofillField;
++
++    unsafe impl ClassType for WinitAutofillField {
++        #[inherits(UIControl, UIView, UIResponder, NSObject)]
++        type Super = UITextField;
++        type Mutability = mutability::MainThreadOnly;
++        const NAME: &'static str = "WinitAutofillField";
++    }
++
++    impl DeclaredClass for WinitAutofillField {
++        // The password field (secure, content type password); the other one is the username.
++        type Ivars = bool;
++    }
++
++    unsafe impl WinitAutofillField {
++        #[method_id(textContentType)]
++        fn text_content_type(&self) -> Option<Retained<NSString>> {
++            unsafe {
++                let content = if *self.ivars() { UITextContentTypePassword } else { UITextContentTypeUsername };
++                Retained::retain(content as *const NSString as *mut NSString)
++            }
++        }
++
++        #[method(isSecureTextEntry)]
++        fn is_secure_text_entry(&self) -> bool {
++            *self.ivars()
++        }
++
++        #[method(autocorrectionType)]
++        fn autocorrection_type(&self) -> UITextAutocorrectionType {
++            UITextAutocorrectionType::No
++        }
++
++        #[method(autocapitalizationType)]
++        fn autocapitalization_type(&self) -> UITextAutocapitalizationType {
++            UITextAutocapitalizationType::None
++        }
++
++        // Never takes a touch: egui gets them all through the main view.
++        #[method(pointInside:withEvent:)]
++        fn point_inside(&self, _point: CGPoint, _event: Option<&UIEvent>) -> bool {
++            false
++        }
++
++        // What the person types goes to egui through the main view, exactly as for any other field. Typed characters never
++        // reach the hidden field's own text, so nothing stale piles up in it; a whole value in one go is Passwords AutoFill.
++        #[method(insertText:)]
++        fn insert_text(&self, text: &NSString) {
++            if text.to_string().chars().count() > 1 {
++                let _: () = unsafe { msg_send![super(self), insertText: text] };
++                self.collect_soon();
++            } else if let Some(view) = self.view() {
++                view.handle_insert_text(text);
++            }
++        }
++
++        // AutoFill may fill the OTHER field of the pair with `setText:` instead (seen: password left empty on a real iPhone).
++        #[method(setText:)]
++        fn set_text_override(&self, text: Option<&NSString>) {
++            let _: () = unsafe { msg_send![super(self), setText: text] };
++            if text.is_some_and(|t| t.to_string().chars().count() > 1) {
++                self.collect_soon();
++            }
++        }
++
++        // Test hook, debug builds only: GNOBBI_AF_INJECT=<text> is inserted into the password field once, as one value, 25 s after it
++        // exists (simulates AutoFill delivering username + password together, which the simulator never does).
++        #[method(gnobbiInject)]
++        fn gnobbi_inject(&self) {
++            if cfg!(debug_assertions) && *self.ivars() {
++                if let Ok(value) = std::env::var("GNOBBI_AF_INJECT") {
++                    let _: () = unsafe { msg_send![self, insertText: &*NSString::from_str(&value)] };
++                }
++            }
++        }
++
++        // Runs a moment after a fill, when UIKit has finished writing both fields of the pair.
++        #[method(gnobbiCollect)]
++        fn gnobbi_collect(&self) {
++            self.collect_pair();
++        }
++
++        #[method(deleteBackward)]
++        fn delete_backward(&self) {
++            if let Some(view) = self.view() {
++                view.handle_delete_backward();
++            }
++            let _: () = unsafe { msg_send![super(self), deleteBackward] };
++        }
++
++        // The system edit menu acts on the egui text through the main view.
++        #[method(canPerformAction:withSender:)]
++        fn can_perform_action(&self, action: Sel, sender: Option<&AnyObject>) -> bool {
++            match self.view() {
++                Some(view) => unsafe { msg_send![&*view, canPerformAction: action, withSender: sender] },
++                None => false,
++            }
++        }
++
++        #[method(paste:)]
++        fn paste(&self, sender: Option<&AnyObject>) {
++            if let Some(view) = self.view() {
++                let _: () = unsafe { msg_send![&*view, paste: sender] };
++            }
++        }
++
++        #[method(copy:)]
++        fn copy(&self, sender: Option<&AnyObject>) {
++            if let Some(view) = self.view() {
++                let _: () = unsafe { msg_send![&*view, copy: sender] };
++            }
++        }
++
++        #[method(cut:)]
++        fn cut(&self, sender: Option<&AnyObject>) {
++            if let Some(view) = self.view() {
++                let _: () = unsafe { msg_send![&*view, cut: sender] };
++            }
++        }
++
++        #[method(selectAll:)]
++        fn select_all(&self, sender: Option<&AnyObject>) {
++            if let Some(view) = self.view() {
++                let _: () = unsafe { msg_send![&*view, selectAll: sender] };
++            }
++        }
++    }
++);
++
++/// UIKit's AutoFill pairing reads the field's own stored traits, not the overridden getters; `UITextField` forwards these
++/// setters at run time, which objc2's checked `msg_send!` refuses in debug builds, so call `objc_msgSend` directly.
++fn set_real_traits(field: &WinitAutofillField, secure: bool) {
++    extern "C" {
++        fn objc_msgSend();
++    }
++    unsafe {
++        let obj = field as *const WinitAutofillField as *const AnyObject;
++        let content = if secure { UITextContentTypePassword } else { UITextContentTypeUsername } as *const NSString as *const AnyObject;
++        let set_object: extern "C" fn(*const AnyObject, Sel, *const AnyObject) = std::mem::transmute(objc_msgSend as *const ());
++        set_object(obj, sel!(setTextContentType:), content);
++        let set_bool: extern "C" fn(*const AnyObject, Sel, bool) = std::mem::transmute(objc_msgSend as *const ());
++        set_bool(obj, sel!(setSecureTextEntry:), secure);
++    }
++}
++
++impl WinitAutofillField {
++    fn collect_soon(&self) {
++        let _: () = unsafe { msg_send![self, performSelector: sel!(gnobbiCollect), withObject: None::<&AnyObject>, afterDelay: 0.1f64] };
++    }
++
++    /// Reads what AutoFill left in each hidden field, routes each value to its own sign-in field and empties both.
++    fn collect_pair(&self) {
++        let Some(view) = self.view() else { return };
++        let Some((user, pass)) = view.ivars().autofill.borrow().clone() else { return };
++        let text = |f: &WinitAutofillField| unsafe { f.text() }.map(|t| t.to_string()).filter(|t| !t.is_empty());
++        let (got_user, got_pass) = (text(&user), text(&pass));
++        if got_user.is_none() && got_pass.is_none() {
++            return;
++        }
++        let mut last = LAST_USER.lock().unwrap();
++        let (u, p) = split_autofill(got_user.clone(), got_pass.clone(), Some(last.as_str()));
++        nslog(&format!(
++            "gnobbi autofill fields: username proxy {} chars, password proxy {} chars -> username {} chars, password {} chars",
++            got_user.as_ref().map_or(0, |t| t.chars().count()),
++            got_pass.as_ref().map_or(0, |t| t.chars().count()),
++            u.as_ref().map_or(0, |t| t.chars().count()),
++            p.as_ref().map_or(0, |t| t.chars().count()),
++        ));
++        if let Some(u) = &u {
++            *last = u.clone();
++        }
++        drop(last);
++        unsafe {
++            user.setText(None);
++            pass.setText(None);
++        }
++        let mut slot = AUTOFILL.lock().unwrap();
++        let (slot_user, slot_pass) = slot.get_or_insert((None, None));
++        if u.is_some() { *slot_user = u; }
++        if p.is_some() { *slot_pass = p; }
++        drop(slot);
++        // egui reads the credentials in its next frame.
++        unsafe { let _: () = msg_send![&*view, setNeedsDisplay]; }
++    }
++
++    fn view(&self) -> Option<Retained<WinitView>> {
++        // Only `WinitView::sync_autofill_fields` adds these fields, always to a `WinitView`.
++        unsafe { self.superview().map(|view| Retained::cast::<WinitView>(view)) }
++    }
++}
++
+ declare_class!(
+     pub(crate) struct WinitView;
+ 
+@@ -356,7 +560,7 @@ declare_class!(
+                 self.ivars().ime_allowed.get()
+             } else if action == sel!(copy:) || action == sel!(cut:) {
+                 // Nothing leaves a password field.
+-                self.ivars().ime_allowed.get() && !self.ivars().ime_secure.get()
++                self.ivars().ime_allowed.get() && !self.ivars().ime_traits.get().secret
+             } else {
+                 unsafe { msg_send![super(self), canPerformAction: action, withSender: sender] }
+             }
+@@ -431,18 +635,26 @@ declare_class!(
+     }
+ 
+     unsafe impl UITextInputTraits for WinitView {
+-        // Never true: once UIKit has seen `isSecureTextEntry` on this (single) view it keeps the Passwords AutoFill bar on every
+-        // field that follows, the chat composer included (measured in the simulator). A password field is protected here by
+-        // `ime_secure` instead: no autocorrection or learning, the document stays empty. shortcut: a third-party keyboard is
+-        // allowed there; split the password field into its own UIView to get the system's secure keyboard back.
++        // Always false on the main view: once UIKit has seen it true here it keeps the Passwords bar on every later field. The
++        // sign-in password is a real secure `UITextField` (`WinitAutofillField`) while it has the focus.
+         #[method(isSecureTextEntry)]
+         fn is_secure_text_entry(&self) -> bool {
+             false
+         }
+ 
++        #[method_id(textContentType)]
++        fn text_content_type(&self) -> Option<Retained<NSString>> {
++            // Unspecified (nil) except for the server address.
++            if self.ivars().ime_traits.get().url {
++                unsafe { Retained::retain(UITextContentTypeURL as *const NSString as *mut NSString) }
++            } else {
++                None
++            }
++        }
++
+         #[method(autocorrectionType)]
+         fn autocorrection_type(&self) -> UITextAutocorrectionType {
+-            if self.ivars().ime_secure.get() || self.ivars().ime_raw.get() {
++            if self.ivars().ime_traits.get().raw {
+                 UITextAutocorrectionType::No
+             } else {
+                 UITextAutocorrectionType::Default
+@@ -451,7 +663,7 @@ declare_class!(
+ 
+         #[method(autocapitalizationType)]
+         fn autocapitalization_type(&self) -> UITextAutocapitalizationType {
+-            if self.ivars().ime_secure.get() || self.ivars().ime_raw.get() {
++            if self.ivars().ime_traits.get().raw {
+                 UITextAutocapitalizationType::None
+             } else {
+                 UITextAutocapitalizationType::Sentences
+@@ -460,7 +672,7 @@ declare_class!(
+ 
+         #[method(spellCheckingType)]
+         fn spell_checking_type(&self) -> UITextSpellCheckingType {
+-            if self.ivars().ime_secure.get() || self.ivars().ime_raw.get() {
++            if self.ivars().ime_traits.get().raw {
+                 UITextSpellCheckingType::No
+             } else {
+                 UITextSpellCheckingType::Default
+@@ -550,7 +762,7 @@ declare_class!(
+         unsafe fn text_in_range(&self, range: &UITextRange) -> Option<Retained<NSString>> {
+             downcast_range(range).map(|range| {
+                 let (start, end) = (range.start_offset().max(0), range.end_offset().max(0));
+-                let text = if self.ivars().ime_secure.get() {
++                let text = if self.ivars().ime_traits.get().secret {
+                     None
+                 } else {
+                     self.ivars()
+@@ -821,7 +1033,76 @@ declare_class!(
+     }
+ );
+ 
++/// What AutoFill put into the sign-in fields: (username, password), `None` for a field it left empty.
++static LAST_USER: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
++static AUTOFILL: std::sync::Mutex<Option<(Option<String>, Option<String>)>> = std::sync::Mutex::new(None);
++
++pub(crate) fn take_autofill_credentials() -> Option<(Option<String>, Option<String>)> {
++    AUTOFILL.lock().unwrap().take()
++}
++
+ impl WinitView {
++    /// The sign-in fields are real, hidden `UITextField`s (username, password) while a sign-in field has the focus: UIKit's
++    /// Passwords AutoFill fills a native pair together and offers its suggestions per first responder. They are attached
++    /// when a sign-in field takes the focus and dropped, with their text, when another kind of field does.
++    fn sync_autofill_fields(&self, want: bool) {
++        let mut fields = self.ivars().autofill.borrow_mut();
++        if want && fields.is_none() {
++            let mtm = MainThreadMarker::new().unwrap();
++            // One above the other like a real form: UIKit pairs a username with the password field next to it.
++            let make = |secure: bool| -> Retained<WinitAutofillField> {
++                unsafe {
++                    let this = mtm.alloc().set_ivars(secure);
++                    let field: Retained<WinitAutofillField> = msg_send_id![super(this), initWithFrame: CGRect {
++                        origin: CGPoint { x: 0.0, y: if secure { 40.0 } else { 0.0 } },
++                        size: CGSize { width: 120.0, height: 30.0 },
++                    }];
++                    field.setAlpha(0.02);
++                    set_real_traits(&field, secure);
++                    if cfg!(debug_assertions) && secure && std::env::var_os("GNOBBI_AF_INJECT").is_some() {
++                        let _: () = msg_send![&*field, performSelector: sel!(gnobbiInject), withObject: None::<&AnyObject>, afterDelay: 25.0f64];
++                    }
++                    self.addSubview(&field);
++                    field
++                }
++            };
++            *fields = Some((make(false), make(true)));
++        } else if !want {
++            if let Some((user, pass)) = fields.take() {
++                for field in [user, pass] {
++                    unsafe { field.removeFromSuperview(); }
++                }
++                LAST_USER.lock().unwrap().clear();
++            }
++        }
++    }
++
++    /// The native field that stands in for the focused sign-in field, if one does.
++    fn credential_field(&self) -> Option<Retained<WinitAutofillField>> {
++        let credential = self.ivars().ime_traits.get().credential?;
++        self.ivars().autofill.borrow().as_ref().map(|(user, pass)| if credential == Credential::Username { user } else { pass }.clone())
++    }
++
++    /// Show the keyboard for whichever view takes the input: the native field of a sign-in field, the view itself otherwise.
++    pub(crate) fn become_input_responder(&self) {
++        unsafe {
++            match self.credential_field() {
++                Some(field) => field.becomeFirstResponder(),
++                None => self.becomeFirstResponder(),
++            };
++        }
++    }
++
++    pub(crate) fn resign_input_responder(&self) {
++        unsafe {
++            if let Some((user, pass)) = self.ivars().autofill.borrow().as_ref() {
++                user.resignFirstResponder();
++                pass.resignFirstResponder();
++            }
++            self.resignFirstResponder();
++        }
++    }
++
+     pub(crate) fn new(
+         mtm: MainThreadMarker,
+         window_attributes: &WindowAttributes,
+@@ -839,8 +1120,8 @@ impl WinitView {
+ 
+             ime: RefCell::new(ImeDocument::default()),
+             ime_allowed: Cell::new(false),
+-            ime_secure: Cell::new(false),
+-            ime_raw: Cell::new(false),
++            ime_traits: Cell::new(traits(ImePurpose::Normal)),
++            autofill: RefCell::new(None),
+             ime_area: Cell::new(CGRect { origin: CGPoint { x: 0.0, y: 0.0 }, size: CGSize { width: 0.0, height: 0.0 } }),
+             ime_delegate: RefCell::new(None),
+             ime_deletes: RefCell::new(VecDeque::new()),
+@@ -880,7 +1161,7 @@ impl WinitView {
+ 
+     fn present_edit_menu(&self, at: CGPoint) {
+         self.ivars().edit_menu_at.set(at);
+-        unsafe { self.becomeFirstResponder() };
++        self.become_input_responder();
+         if let Some(menu) = self.ivars().edit_menu.borrow().as_ref() {
+             let mtm = MainThreadMarker::from(self);
+             unsafe {
+@@ -1181,7 +1462,7 @@ impl WinitView {
+ 
+     /// Text reached the app at the caret.
+     fn type_text(&self, text: &str) {
+-        if !self.ivars().ime_secure.get() {
++        if !self.ivars().ime_traits.get().secret {
+             self.ivars().ime.borrow_mut().insert(text);
+         }
+     }
+@@ -1250,14 +1531,20 @@ impl WinitView {
+         }
+     }
+ 
+-    pub(crate) fn set_ime_secure(&self, secure: bool, raw: bool) {
+-        let changed = self.ivars().ime_raw.replace(raw) != raw;
+-        if self.ivars().ime_secure.replace(secure) != secure || changed {
++    /// A field with another purpose took the focus (or the field changed its kind): hand UIKit the new traits. `reloadInputViews`
++    /// only when the traits really change, so a tap in the focused field leaves the keyboard alone.
++    pub(crate) fn set_ime_purpose(&self, purpose: ImePurpose) {
++        let new = traits(purpose);
++        let old = self.ivars().ime_traits.replace(new);
++        if old != new {
++            nslog(&format!("gnobbi ime traits: {purpose:?} -> {new:?}"));
++            self.sync_autofill_fields(new.credential.is_some());
+             self.reset_ime();
+-            unsafe {
+-                if self.isFirstResponder() {
+-                    self.reloadInputViews();
+-                }
++            if self.ivars().ime_allowed.get() && old.credential != new.credential {
++                // Another view takes the input (the keyboard stays up, UIKit reads its traits).
++                self.become_input_responder();
++            } else if new.credential.is_none() && unsafe { self.isFirstResponder() } {
++                unsafe { self.reloadInputViews() };
+             }
+         }
+     }
+diff --git a/src/platform_impl/ios/window.rs b/src/platform_impl/ios/window.rs
+index b56de93e25140ad29654c4b21ba864b13c58f3dc..10cead2ec75bac5e3bf2dcbab2867178b8313112 100644
+--- a/src/platform_impl/ios/window.rs
++++ b/src/platform_impl/ios/window.rs
+@@ -392,20 +392,15 @@ impl Inner {
+     pub fn set_ime_allowed(&self, allowed: bool) {
+         self.view.set_ime_allowed(allowed);
+         if allowed {
+-            unsafe {
+-                self.view.becomeFirstResponder();
+-            }
++            self.view.become_input_responder();
+         } else {
+-            unsafe {
+-                self.view.resignFirstResponder();
+-            }
++            self.view.resign_input_responder();
+         }
+     }
+ 
+-    /// `Password`: no suggestions or autocorrection, and the typed text isn't shown to UIKit.
+-    /// `Terminal`: no autocapitalisation, autocorrection or spell checking (URL, user id).
++    /// The UIKit traits per purpose are in `ime_traits.rs`.
+     pub fn set_ime_purpose(&self, purpose: ImePurpose) {
+-        self.view.set_ime_secure(matches!(purpose, ImePurpose::Password), matches!(purpose, ImePurpose::Terminal));
++        self.view.set_ime_purpose(purpose);
+     }
+ 
+     pub fn reset_ime(&self) {
+diff --git a/src/platform_impl/linux/wayland/seat/text_input/mod.rs b/src/platform_impl/linux/wayland/seat/text_input/mod.rs
+index c592c17a03a76150c0ceb14f28fd63909356265e..88022293f4b6136f13189ae1833daa867eac9a11 100644
+--- a/src/platform_impl/linux/wayland/seat/text_input/mod.rs
++++ b/src/platform_impl/linux/wayland/seat/text_input/mod.rs
+@@ -333,8 +333,8 @@ pub(crate) trait TextInputRequests {
+ 
+ fn content_type(purpose: ImePurpose) -> (ContentHint, ContentPurpose) {
+     match purpose {
+-        ImePurpose::Normal => (ContentHint::None, ContentPurpose::Normal),
+-        ImePurpose::Password => (ContentHint::SensitiveData, ContentPurpose::Password),
++        ImePurpose::Normal | ImePurpose::Username | ImePurpose::Url => (ContentHint::None, ContentPurpose::Normal),
++        ImePurpose::Password | ImePurpose::LoginPassword => (ContentHint::SensitiveData, ContentPurpose::Password),
+         ImePurpose::Terminal => (ContentHint::None, ContentPurpose::Terminal),
+     }
+ }
+diff --git a/src/window.rs b/src/window.rs
+index 4602943af695e5088011d27af1b03624b54f8ef1..02890a72df5dba3e63693f96b34635f3b9ba24df 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -1886,6 +1886,13 @@ pub enum ImePurpose {
+     ///
+     /// For example, that could alter OSK on Wayland to show extra buttons.
+     Terminal,
++    /// Account name of a sign-in form (iOS: `UITextContentTypeUsername`, so Passwords AutoFill can fill it).
++    Username,
++    /// Server address (iOS: `UITextContentTypeURL`, no autocapitalisation or autocorrection).
++    Url,
++    /// Password of a sign-in form (iOS: `UITextContentTypePassword` + `isSecureTextEntry`, Passwords AutoFill).
++    /// Elsewhere it is [`ImePurpose::Password`].
++    LoginPassword,
+ }
+ 
+ /// An opaque token used to activate the [`Window`].
+diff --git a/tests/ios_ime_traits.rs b/tests/ios_ime_traits.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..bfddf1297afe3b16f4601938b4530bc6fbb8bc77
+--- /dev/null
++++ b/tests/ios_ime_traits.rs
+@@ -0,0 +1,66 @@
++//! Host-side test of the purpose -> UIKit traits mapping (the iOS view itself needs a device).
++#![allow(dead_code)]
++
++// Stand-in for `crate::window::ImePurpose` (same variants), so the iOS module compiles on the host.
++mod window {
++    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
++    pub enum ImePurpose {
++        Normal,
++        Password,
++        Terminal,
++        Username,
++        Url,
++        LoginPassword,
++    }
++}
++
++#[path = "../src/platform_impl/ios/ime_traits.rs"]
++mod ime_traits;
++
++use ime_traits::{split_autofill, traits, Credential};
++use window::ImePurpose::*;
++
++#[test]
++fn only_the_sign_in_fields_are_backed_by_a_native_field() {
++    assert_eq!(traits(Username).credential, Some(Credential::Username));
++    assert_eq!(traits(LoginPassword).credential, Some(Credential::Password));
++    // Composer, search, passphrase, server, terminal: the main view alone, so no Passwords bar there.
++    for p in [Normal, Password, Terminal, Url] {
++        assert_eq!(traits(p).credential, None, "{p:?}");
++    }
++}
++
++#[test]
++fn only_the_server_asks_for_the_url_content_type() {
++    for p in [Normal, Password, Terminal, Username, Url, LoginPassword] {
++        assert_eq!(traits(p).url, p == Url, "{p:?}");
++    }
++}
++
++#[test]
++fn secrets_stay_internal_and_raw() {
++    assert!(traits(Password).secret && traits(LoginPassword).secret);
++    assert!(!traits(Username).secret && !traits(Normal).secret);
++    assert!(traits(Username).raw && traits(Url).raw && traits(Password).raw && !traits(Normal).raw);
++}
++
++fn some(s: &str) -> Option<String> {
++    Some(s.to_owned())
++}
++
++#[test]
++fn autofill_values_go_to_their_own_field() {
++    assert_eq!(split_autofill(some("afuser"), some("hunter2"), None), (some("afuser"), some("hunter2")));
++    assert_eq!(split_autofill(some("afuser"), None, None), (some("afuser"), None), "username only: password untouched");
++    assert_eq!(split_autofill(None, some("hunter2"), None), (None, some("hunter2")));
++}
++
++#[test]
++fn username_glued_before_the_password_is_cut_off() {
++    // Second AutoFill on the password field: username + password both landed in the password proxy.
++    assert_eq!(split_autofill(None, some("afuserhunter2"), Some("afuser")), (None, some("hunter2")));
++    assert_eq!(split_autofill(some("afuser"), some("afuserhunter2"), None), (some("afuser"), some("hunter2")));
++    assert_eq!(split_autofill(None, some("afuser"), Some("afuser")), (None, None), "only the username arrived there");
++    assert_eq!(split_autofill(None, some("hunter2"), Some("afuser")), (None, some("hunter2")));
++    assert_eq!(split_autofill(None, some("hunter2"), Some("")), (None, some("hunter2")), "no known username: nothing to cut");
++}

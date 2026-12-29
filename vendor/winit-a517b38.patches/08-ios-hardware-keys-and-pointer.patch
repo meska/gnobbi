@@ -1,0 +1,326 @@
+Purpose: iPadOS: hardware Return and Enter as key events, pointer hover and secondary click.
+Upstream: yes (winit; after a device test)
+
+diff --git a/Cargo.toml b/Cargo.toml
+index 5ede912a37903860fc2ae3e408ee6f0b96d91651..820873d14673307f90811b3ceeee344f0b5a0782 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -210,6 +210,9 @@ features = [
+     "UIInteraction",
+     "UILongPressGestureRecognizer",
+     "UIPasteboard",
++    "UIPress",
++    "UIPressesEvent",
++    "UIKey",
+     "UIImage",
+     "UIGraphicsImageRenderer",
+     "UIGraphicsRenderer",
+diff --git a/src/platform/ios.rs b/src/platform/ios.rs
+index 5a2589ba9f7e2fa9c7c9a8245c74821cc33a3389..bad3362b6cdaf40ca0eb363d7c448281e5c3b0aa 100644
+--- a/src/platform/ios.rs
++++ b/src/platform/ios.rs
+@@ -218,6 +218,11 @@ pub fn take_autofill_credentials() -> Option<(Option<String>, Option<String>)> {
+     crate::platform_impl::take_autofill_credentials()
+ }
+ 
++/// Whether a trackpad or mouse pointer is over the view (and no finger is down): hover states make sense then.
++pub fn pointer_hover() -> bool {
++    crate::platform_impl::pointer_hover()
++}
++
+ /// Text the keyboard asks to delete around the cursor, in bytes of UTF-8 text.
+ #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+ pub struct ImeDeleteSurrounding {
+diff --git a/src/platform_impl/ios/mod.rs b/src/platform_impl/ios/mod.rs
+index 7ea74027f118cef9eef1e2b7c16956e585f98a81..18cc2ded98b3ac3939e051c7f0f48ad16126efc4 100644
+--- a/src/platform_impl/ios/mod.rs
++++ b/src/platform_impl/ios/mod.rs
+@@ -21,7 +21,7 @@ pub(crate) use self::event_loop::{
+     ActiveEventLoop, EventLoop, EventLoopProxy, OwnedDisplayHandle,
+     PlatformSpecificEventLoopAttributes,
+ };
+-pub(crate) use self::view::take_autofill_credentials;
++pub(crate) use self::view::{pointer_hover, take_autofill_credentials};
+ pub(crate) use self::monitor::{MonitorHandle, VideoModeHandle};
+ pub(crate) use self::window::{PlatformSpecificWindowAttributes, Window, WindowId};
+ pub(crate) use crate::cursor::{
+diff --git a/src/platform_impl/ios/view.rs b/src/platform_impl/ios/view.rs
+index 9e13dd0a8344d2ce8081eb32883477021ae50e84..50996104f3656e0bb6e55ab84cafb8ca42bd6e9f 100644
+--- a/src/platform_impl/ios/view.rs
++++ b/src/platform_impl/ios/view.rs
+@@ -1,6 +1,6 @@
+ #![allow(clippy::unnecessary_cast)]
+ use std::cell::{Cell, RefCell};
+-use std::collections::VecDeque;
++use std::collections::{HashSet, VecDeque};
+ 
+ use objc2::rc::Retained;
+ use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject, Sel};
+@@ -15,7 +15,7 @@ use objc2_ui_kit::{
+     UILongPressGestureRecognizer, UIPanGestureRecognizer, UIPasteboard, UIImage,
+     UIGraphicsImageRenderer, UIGraphicsImageRendererContext, UIGraphicsImageRendererFormat,
+     UIGraphicsImageRendererFormatRange,
+-    UIPinchGestureRecognizer, UIResponder, UIRotationGestureRecognizer, UITapGestureRecognizer,
++    UIPinchGestureRecognizer, UIPress, UIPressesEvent, UIEventButtonMask, UIResponder, UIRotationGestureRecognizer, UITapGestureRecognizer,
+     UIReturnKeyType, UITextAutocapitalizationType, UITextAutocorrectionType, UITextSmartDashesType, UITextSmartInsertDeleteType, UITextSmartQuotesType, UITextInput, UITextInputDelegate, UITextInputStringTokenizer,
+     UITextInputTokenizer, UITextInputTraits, UITextLayoutDirection, UITextPosition, UITextRange,
+     UITextContentTypePassword, UITextContentTypeURL, UITextContentTypeUsername, UITextSelectionRect, UITextSpellCheckingType, UITouch, UITouchPhase, UITouchType,
+@@ -37,7 +37,7 @@ use super::ime_traits::{split_autofill, traits, Credential, Traits};
+ use super::image_insertion::{ImageInsertions, MAX_BYTES, valid_dimensions};
+ use super::window::WinitUIWindow;
+ use crate::dpi::PhysicalPosition;
+-use crate::event::{ElementState, Event, Force, Ime, KeyEvent, Modifiers, Touch, TouchPhase, WindowEvent};
++use crate::event::{ElementState, Event, Force, Ime, KeyEvent, Modifiers, MouseButton, Touch, TouchPhase, WindowEvent};
+ use crate::keyboard::ModifiersState;
+ use crate::keyboard::{Key, KeyCode, KeyLocation, NamedKey, NativeKeyCode, PhysicalKey};
+ use crate::platform_impl::platform::DEVICE_ID;
+@@ -74,6 +74,8 @@ pub struct WinitViewState {
+     // System edit menu (Cut/Copy/Paste/Select All) on long press and double tap in a text field.
+     edit_menu: RefCell<Option<Retained<UIEditMenuInteraction>>>,
+     edit_menu_at: Cell<CGPoint>,
++    // Touches of a secondary click (see `secondary_button`), dropped from Began to Ended.
++    dropped_touches: RefCell<HashSet<u64>>,
+ }
+ 
+ declare_class!(
+@@ -270,6 +272,11 @@ impl WinitAutofillField {
+     }
+ }
+ 
++/// A secondary click of a mouse or trackpad also arrives as a touch; it is the `secondaryClick:` recognizer's, not a tap.
++fn secondary_button(event: Option<&UIEvent>) -> bool {
++    event.is_some_and(|e| unsafe { e.buttonMask() }.contains(UIEventButtonMask::Secondary))
++}
++
+ declare_class!(
+     pub(crate) struct WinitView;
+ 
+@@ -386,26 +393,26 @@ declare_class!(
+         }
+ 
+         #[method(touchesBegan:withEvent:)]
+-        fn touches_began(&self, touches: &NSSet<UITouch>, _event: Option<&UIEvent>) {
++        fn touches_began(&self, touches: &NSSet<UITouch>, event: Option<&UIEvent>) {
+             // A tap ends the composition, as in `UITextField`, and may move the caret.
+             self.commit_marked();
+             self.reset_ime();
+-            self.handle_touches(touches)
++            self.handle_touches(touches, event)
+         }
+ 
+         #[method(touchesMoved:withEvent:)]
+-        fn touches_moved(&self, touches: &NSSet<UITouch>, _event: Option<&UIEvent>) {
+-            self.handle_touches(touches)
++        fn touches_moved(&self, touches: &NSSet<UITouch>, event: Option<&UIEvent>) {
++            self.handle_touches(touches, event)
+         }
+ 
+         #[method(touchesEnded:withEvent:)]
+-        fn touches_ended(&self, touches: &NSSet<UITouch>, _event: Option<&UIEvent>) {
+-            self.handle_touches(touches)
++        fn touches_ended(&self, touches: &NSSet<UITouch>, event: Option<&UIEvent>) {
++            self.handle_touches(touches, event)
+         }
+ 
+         #[method(touchesCancelled:withEvent:)]
+-        fn touches_cancelled(&self, touches: &NSSet<UITouch>, _event: Option<&UIEvent>) {
+-            self.handle_touches(touches)
++        fn touches_cancelled(&self, touches: &NSSet<UITouch>, event: Option<&UIEvent>) {
++            self.handle_touches(touches, event)
+         }
+ 
+         #[method(pinchGesture:)]
+@@ -680,6 +687,57 @@ declare_class!(
+             self.present_edit_menu(at);
+         }
+ 
++        // Trackpad / mouse (iPadOS): hovering moves the cursor, a secondary click (right button or two-finger tap on the trackpad) is a right click.
++        #[method(pointerHover:)]
++        fn pointer_hover_gesture(&self, recognizer: &UIGestureRecognizer) {
++            let state = recognizer.state();
++            if state == UIGestureRecognizerState::Began || state == UIGestureRecognizerState::Changed {
++                POINTER_HOVER.store(true, std::sync::atomic::Ordering::Relaxed);
++                let at = self.physical_at(recognizer);
++                self.emit_window_event(WindowEvent::CursorMoved { device_id: DEVICE_ID, position: at });
++            } else if state == UIGestureRecognizerState::Ended || state == UIGestureRecognizerState::Cancelled {
++                POINTER_HOVER.store(false, std::sync::atomic::Ordering::Relaxed);
++                self.emit_window_event(WindowEvent::CursorLeft { device_id: DEVICE_ID });
++            }
++        }
++
++        #[method(secondaryClick:)]
++        fn secondary_click(&self, recognizer: &UIGestureRecognizer) {
++            if recognizer.state() != UIGestureRecognizerState::Ended {
++                return;
++            }
++            let at = self.physical_at(recognizer);
++            self.emit_window_event(WindowEvent::CursorMoved { device_id: DEVICE_ID, position: at });
++            for state in [ElementState::Pressed, ElementState::Released] {
++                self.emit_window_event(WindowEvent::MouseInput { device_id: DEVICE_ID, state, button: MouseButton::Right });
++            }
++        }
++
++        // Hardware keyboard: Return / keypad Enter (with Shift if held) arrive as a key with a physical code, so the app can tell
++        // them from the on-screen Return, which only inserts text. Other keys keep UIKit's own path (insertText:).
++        #[method(pressesBegan:withEvent:)]
++        fn presses_began(&self, presses: &NSSet<UIPress>, event: Option<&UIPressesEvent>) {
++            // With marked text (IME) UIKit gets the Return that confirms the composition.
++            if !self.ivars().ime.borrow().marked().is_empty() || !self.handle_return(presses, true) {
++                let _: () = unsafe { msg_send![super(self), pressesBegan: presses, withEvent: event] };
++            }
++        }
++
++        // A cancelled Return (app switch) ends like a released one: it must not leave Shift held.
++        #[method(pressesCancelled:withEvent:)]
++        fn presses_cancelled(&self, presses: &NSSet<UIPress>, event: Option<&UIPressesEvent>) {
++            if !self.handle_return(presses, false) {
++                let _: () = unsafe { msg_send![super(self), pressesCancelled: presses, withEvent: event] };
++            }
++        }
++
++        #[method(pressesEnded:withEvent:)]
++        fn presses_ended(&self, presses: &NSSet<UIPress>, event: Option<&UIPressesEvent>) {
++            if !self.handle_return(presses, false) {
++                let _: () = unsafe { msg_send![super(self), pressesEnded: presses, withEvent: event] };
++            }
++        }
++
+         #[method(canBecomeFirstResponder)]
+         fn can_become_first_responder(&self) -> bool {
+             true
+@@ -1115,6 +1173,13 @@ declare_class!(
+ );
+ 
+ /// What AutoFill put into the sign-in fields: (username, password), `None` for a field it left empty.
++/// A trackpad or mouse pointer is over the view and no finger is down.
++static POINTER_HOVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++
++pub(crate) fn pointer_hover() -> bool {
++    POINTER_HOVER.load(std::sync::atomic::Ordering::Relaxed)
++}
++
+ static LAST_USER: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+ static AUTOFILL: std::sync::Mutex<Option<(Option<String>, Option<String>)>> = std::sync::Mutex::new(None);
+ 
+@@ -1211,12 +1276,14 @@ impl WinitView {
+             ime_deletes: RefCell::new(VecDeque::new()),
+             edit_menu: RefCell::new(None),
+             edit_menu_at: Cell::new(CGPoint { x: 0.0, y: 0.0 }),
++            dropped_touches: RefCell::new(HashSet::new()),
+         });
+         let this: Retained<Self> = unsafe { msg_send_id![super(this), initWithFrame: frame] };
+ 
+         this.setMultipleTouchEnabled(true);
+         this.update_paste_configuration(false);
+         this.install_edit_menu(mtm);
++        this.install_pointer(mtm);
+ 
+         if let Some(scale_factor) = window_attributes.platform_specific.scale_factor {
+             this.setContentScaleFactor(scale_factor as _);
+@@ -1225,6 +1292,24 @@ impl WinitView {
+         this
+     }
+ 
++    /// iPadOS pointer: hover (the cursor moves) and secondary click. A finger triggers neither.
++    fn install_pointer(&self, mtm: MainThreadMarker) {
++        unsafe {
++            let hover: Retained<UIGestureRecognizer> = msg_send_id![msg_send_id![class!(UIHoverGestureRecognizer), alloc], initWithTarget: self, action: sel!(pointerHover:)];
++            let click = UITapGestureRecognizer::initWithTarget_action(mtm.alloc(), Some(self), Some(sel!(secondaryClick:)));
++            click.setButtonMaskRequired(UIEventButtonMask::Secondary);
++            // UITouchTypeIndirectPointer
++            let indirect: Retained<NSArray<objc2_foundation::NSNumber>> = NSArray::from_vec(vec![objc2_foundation::NSNumber::new_isize(3)]);
++            let _: () = msg_send![&*click, setAllowedTouchTypes: &*indirect];
++            for r in [&*hover, &**click as &UIGestureRecognizer] {
++                r.setCancelsTouchesInView(false);
++                r.setDelaysTouchesEnded(false);
++                r.setDelegate(Some(ProtocolObject::from_ref(self)));
++                self.addGestureRecognizer(r);
++            }
++        }
++    }
++
+     /// Long press and double tap open the system edit menu (the interaction is shown by `showEditMenu:`).
+     fn install_edit_menu(&self, mtm: MainThreadMarker) {
+         unsafe {
+@@ -1274,6 +1359,48 @@ impl WinitView {
+         }
+     }
+ 
++    /// Where the gesture is, in physical pixels like the touches.
++    fn physical_at(&self, recognizer: &UIGestureRecognizer) -> PhysicalPosition<f64> {
++        let at = unsafe { recognizer.locationInView(Some(self)) };
++        PhysicalPosition::from_logical::<(f64, f64), f64>((at.x as _, at.y as _), self.contentScaleFactor() as f64)
++    }
++
++    /// Emits Return / keypad Enter presses as a key event; false when `presses` holds no such key (nothing is emitted then).
++    fn handle_return(&self, presses: &NSSet<UIPress>, down: bool) -> bool {
++        let mtm = MainThreadMarker::from(self);
++        let mut shift = None;
++        for press in presses {
++            let Some(key) = (unsafe { press.key(mtm) }) else { continue };
++            let (code, flags): (isize, isize) = unsafe { (msg_send![&*key, keyCode], msg_send![&*key, modifierFlags]) };
++            // UIKeyboardHIDUsage: 0x28 Return, 0x58 keypad Enter. UIKeyModifierShift = 1 << 17.
++            if code == 0x28 || code == 0x58 {
++                shift = Some(flags & (1 << 17) != 0);
++            }
++        }
++        let Some(shift) = shift else { return false };
++        let state = if down { ElementState::Pressed } else { ElementState::Released };
++        if down && shift {
++            self.emit_window_event(WindowEvent::ModifiersChanged(Modifiers::from(ModifiersState::SHIFT)));
++        }
++        self.emit_window_event(WindowEvent::KeyboardInput {
++            device_id: DEVICE_ID,
++            event: KeyEvent {
++                state,
++                logical_key: Key::Named(NamedKey::Enter),
++                physical_key: PhysicalKey::Code(KeyCode::Enter),
++                platform_specific: KeyEventExtra {},
++                repeat: false,
++                location: KeyLocation::Standard,
++                text: None,
++            },
++            is_synthetic: false,
++        });
++        if !down {
++            self.emit_window_event(WindowEvent::ModifiersChanged(Modifiers::default()));
++        }
++        true
++    }
++
+     fn emit_named_key(&self, key: NamedKey) {
+         self.emit_key(Key::Named(key), PhysicalKey::Unidentified(NativeKeyCode::Unidentified));
+     }
+@@ -1372,13 +1499,16 @@ impl WinitView {
+         }
+     }
+ 
+-    fn handle_touches(&self, touches: &NSSet<UITouch>) {
++    fn handle_touches(&self, touches: &NSSet<UITouch>, event: Option<&UIEvent>) {
+         let window = self.window().unwrap();
+         let mut touch_events = Vec::new();
+         let os_supports_force = app_state::os_capabilities().force_touch;
+         for touch in touches {
+             let logical_location = touch.locationInView(None);
+             let touch_type = touch.r#type();
++            if touch_type == UITouchType::Direct {
++                POINTER_HOVER.store(false, std::sync::atomic::Ordering::Relaxed);
++            }
+             let force = if os_supports_force {
+                 let trait_collection = self.traitCollection();
+                 let touch_capability = trait_collection.forceTouchCapability();
+@@ -1407,6 +1537,14 @@ impl WinitView {
+             };
+             let touch_id = touch as *const UITouch as u64;
+             let phase = touch.phase();
++            // Decided at Began, when the button is down; at Ended the mask is empty, so the touch is remembered.
++            let mut dropped = self.ivars().dropped_touches.borrow_mut();
++            let ended = matches!(phase, UITouchPhase::Ended | UITouchPhase::Cancelled);
++            if (phase == UITouchPhase::Began && secondary_button(event)) || dropped.contains(&touch_id) {
++                if ended { dropped.remove(&touch_id); } else { dropped.insert(touch_id); }
++                continue;
++            }
++            drop(dropped);
+             let phase = match phase {
+                 UITouchPhase::Began => TouchPhase::Started,
+                 UITouchPhase::Moved => TouchPhase::Moved,
