@@ -24,6 +24,8 @@ pub enum Status {
     /// Previous display name of the member (None = had none), new one in `subject`.
     DisplayName { old: Option<String>, new: Option<String> },
     MemberAvatar,
+    /// An RTC call notification: `mine` = we rang; `live` = it is the newest one and the call is still on.
+    Call { mine: bool, live: bool },
 }
 
 /// Longest fallback taken from an ID before it is cut with an ellipsis.

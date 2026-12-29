@@ -781,6 +781,8 @@ pub enum OperationResult {
     },
     #[cfg(feature = "sdk")]
     EventChecked {
+        /// `Some`: the event is never a row; see `shown_instead`.
+        instead: Option<Option<String>>,
         scope: RoomScope,
         event_id: String,
         exists: bool,
@@ -2522,13 +2524,42 @@ async fn server_read_receipt(client: &matrix_sdk::Client, room: &matrix_sdk::Roo
 /// One SDK fetch (`Room::event`, bounded) of an event of a joined room of this account. `None`: it is not there or cannot
 /// be read; `Some` carries the thread root it replies in, if any (`m.relates_to` is readable on encrypted events too).
 #[cfg(feature = "sdk")]
-pub(crate) async fn event_exists(client: &matrix_sdk::Client, account: matrix_domain::AccountId, scope: &RoomScope, event_id: &str) -> Option<Option<String>> {
+pub(crate) async fn event_exists(client: &matrix_sdk::Client, account: matrix_domain::AccountId, scope: &RoomScope, event_id: &str) -> Option<(Option<String>, Option<Option<String>>)> {
     use matrix_sdk::ruma::{EventId, RoomId};
     let (room_id, event_id) = (RoomId::parse(scope.room_id.as_str()).ok()?, EventId::parse(event_id).ok()?);
     let room = client.get_room(&room_id).filter(|_| scope.account_id == account)?;
     let event = tokio::time::timeout(std::time::Duration::from_secs(20), room.event(&event_id, None)).await.ok()?.ok()?;
     let content = event.raw().get_field::<serde_json::Value>("content").ok().flatten().unwrap_or_default();
-    Some(thread_root_of(&content))
+    let kind = event.raw().get_field::<String>("type").ok().flatten().unwrap_or_default();
+    Some((thread_root_of(&content), shown_instead(&kind, &content)))
+}
+
+/// `None`: the event is a row of the timeline. Else it never will be (edit, reaction, decline, call membership…) and
+/// jumping to it would wait for nothing: the row it is about, or `Some(None)` for just the room.
+#[cfg(feature = "sdk")]
+fn shown_instead(kind: &str, content: &serde_json::Value) -> Option<Option<String>> {
+    let row = matches!(kind, "m.room.message" | "m.room.encrypted" | "m.sticker" | "m.poll.start" | "org.matrix.msc3381.poll.start"
+        | "m.rtc.notification" | "org.matrix.msc4075.rtc.notification"
+        | "m.room.member" | "m.room.create" | "m.room.name" | "m.room.topic" | "m.room.avatar" | "org.matrix.msc3672.beacon_info");
+    let relation = &content["m.relates_to"];
+    let edit = relation["rel_type"] == "m.replace";
+    (!row || edit).then(|| {
+        let about = edit || relation["rel_type"] == "m.annotation" || relation["rel_type"] == "m.reference";
+        relation["event_id"].as_str().filter(|_| about).map(str::to_owned)
+    })
+}
+
+#[cfg(all(test, feature = "sdk"))]
+#[test]
+fn an_event_that_is_not_a_row_points_at_the_one_it_is_about() {
+    let related = |kind: &str| serde_json::json!({"m.relates_to": {"rel_type": kind, "event_id": "$a"}});
+    let none = serde_json::json!({});
+    assert_eq!(shown_instead("org.matrix.msc4075.rtc.notification", &none), None);
+    assert_eq!(shown_instead("m.room.message", &related("m.thread")), None);
+    assert_eq!(shown_instead("m.room.message", &related("m.replace")), Some(Some("$a".to_owned())));
+    assert_eq!(shown_instead("m.reaction", &related("m.annotation")), Some(Some("$a".to_owned())));
+    assert_eq!(shown_instead("org.matrix.msc4310.rtc.decline", &related("m.reference")), Some(Some("$a".to_owned())));
+    assert_eq!(shown_instead("m.rtc.member", &none), Some(None));
 }
 
 #[cfg(feature = "sdk")]

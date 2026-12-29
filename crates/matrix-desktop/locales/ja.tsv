@@ -592,6 +592,7 @@ menu	Bring All to Front	すべてを手前に移動
 	Location	位置情報
 	Message without text	テキストなしのメッセージ
 	Call	通話
+	Call back	かけ直す
 	Room update	ルームの更新
 	Image.png	Image.png
 	invalid staging	無効なステージング

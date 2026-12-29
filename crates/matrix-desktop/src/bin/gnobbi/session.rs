@@ -294,6 +294,9 @@ pub struct Session {
     pending_open: Option<PendingOpen>,
     /// The jump of a notification tap and when the tap arrived: it waits for the sync, not for the history's start.
     tap_jump: Option<(EventId, std::time::Instant)>,
+    /// A tapped notification's event: if its row turns out to be a call still on, the answer card comes up.
+    #[cfg(feature = "calls")]
+    tap_call: Option<(EventId, std::time::Instant)>,
     /// The notified reply, to light in the thread panel once it is there.
     pub thread_flash: Option<EventId>,
     pub sidebar: matrix_desktop::Sidebar,
@@ -820,6 +823,8 @@ impl Session {
             peers: Vec::new(),
             pending_open: None,
             tap_jump: None,
+            #[cfg(feature = "calls")]
+            tap_call: None,
             thread_flash: None,
             history: HistorySession::new(),
             windows: Default::default(),
@@ -1129,6 +1134,40 @@ impl Session {
         }
     }
 
+    /// What the call rows of the open chat may offer: the same chats as the header's «Call».
+    #[cfg(feature = "calls")]
+    pub fn call_offer(&self) -> crate::timeline::CallOffer {
+        let direct = self.sidebar.selected().is_some_and(|r| r.info.dm_user_id.is_some() && r.info.joined_members == 2);
+        let free = direct && !self.calls.model.busy();
+        crate::timeline::CallOffer { answer: free, back: free && self.calls.model.capable, ringing: self.calls.model.ring.as_ref().map(|r| r.event.clone()) }
+    }
+
+    /// «Answer» (`answer`) or «Call back» of the call row `id` in the open chat.
+    #[cfg(feature = "calls")]
+    pub fn press_call_row(&mut self, id: &EventId, answer: bool) {
+        let Some(room) = self.sidebar.selected().map(|r| r.scope.room_id.as_str().to_owned()) else { return };
+        if answer {
+            // Past its 30 s the ring is gone but the call is not: join it as the pushed answer does, without ringing back.
+            self.calls.ring_pushed(room, id.as_str().to_owned());
+            self.call(None);
+        } else {
+            self.call(Some(&room));
+        }
+    }
+
+    /// The tapped notification was a call: once its row says it is still on, ring here (answer or decline).
+    #[cfg(feature = "calls")]
+    fn ring_tapped_call(&mut self) {
+        let Some((id, since)) = &self.tap_call else { return };
+        let live = self.messages.as_ref().and_then(|m| m.row(id)).is_some_and(|e| matches!(e.status_row.as_ref().map(|r| &r.status), Some(matrix_engine::status_line::Status::Call { mine: false, live: true })));
+        if live && let Some(room) = self.messages.as_ref().map(|m| m.scope().room_id.as_str().to_owned()) {
+            self.calls.ring_pushed(room, id.as_str().to_owned());
+            self.tap_call = None;
+        } else if since.elapsed() > TAP_CALL_WAIT {
+            self.tap_call = None;
+        }
+    }
+
     /// Calls: news from the service, and the sound and notification that follow the ring.
     /// Start the call of `room` (`None`: answer the one ringing). On a phone the microphone is asked for first.
     #[cfg(feature = "calls")]
@@ -1163,6 +1202,7 @@ impl Session {
             self.call(None);
             changed = true;
         }
+        self.ring_tapped_call();
         let now = std::time::Instant::now();
         let ring = self.calls.model.ring.as_ref();
         if ring.map(|r| &r.event) != self.ringing.as_ref().map(|r| &r.event) {
@@ -2450,17 +2490,23 @@ impl Session {
         if !jump.1 { self.thread = None; }
         self.thread_flash = p.target.event.filter(|event| jump.1 && *event != jump.0);
         self.tap_jump = Some((jump.0.clone(), p.since));
+        #[cfg(feature = "calls")]
+        { self.tap_call = (!jump.1).then(|| (jump.0.clone(), std::time::Instant::now())); }
         self.search_jump = Some(jump);
         true
     }
 
     /// The SDK's answer on the notified event. A failure is asked again until the tap expires (the app just started).
-    fn tap_event_checked(&mut self, scope: &matrix_domain::RoomScope, event_id: &str, exists: bool, thread_root: Option<&str>) -> bool {
+    fn tap_event_checked(&mut self, scope: &matrix_domain::RoomScope, event_id: &str, exists: bool, thread_root: Option<&str>, instead: Option<&Option<String>>) -> bool {
         let Some(p) = &mut self.pending_open else { return false };
         if p.ask_after.is_none() || p.target.scope != *scope || p.target.event.as_ref().is_none_or(|e| e.as_str() != event_id) {
             return false;
         }
-        if exists {
+        if let (true, Some(about)) = (exists, instead) {
+            // Never a row: go to the one it is about (asked again, it may sit in a thread), else just the room.
+            p.target.event = about.as_deref().map(EventId::new);
+            p.ask_after = None;
+        } else if exists {
             p.target.thread = thread_root.map(EventId::new);
             p.resolved = true;
         } else {
@@ -3554,12 +3600,25 @@ impl Session {
             }
             return changed;
         }
-        if let OperationResult::EventChecked { scope, event_id, exists, thread_root } = &result {
-            if self.tap_event_checked(scope, event_id, *exists, thread_root.as_deref()) {
+        if let OperationResult::EventChecked { scope, event_id, exists, thread_root, instead } = &result {
+            if self.tap_event_checked(scope, event_id, *exists, thread_root.as_deref(), instead.as_ref()) {
                 return true;
             }
             if self.link_check.as_ref().is_some_and(|(s, e)| s == scope && e.as_str() == event_id) {
-                self.link_event_checked(scope, *exists);
+                match instead {
+                    // Not a row of the chat: nothing to jump to, the room opens.
+                    Some(None) => {
+                        (self.link_check, self.link_jump, self.link_started) = (None, None, None);
+                        self.open_room(scope);
+                    }
+                    other => {
+                        if let Some(Some(about)) = other {
+                            self.link_check = Some((scope.clone(), EventId::new(about.as_str())));
+                            self.link_jump = Some(EventId::new(about.as_str()));
+                        }
+                        self.link_event_checked(scope, *exists);
+                    }
+                }
                 return true;
             }
             return false;
@@ -6090,6 +6149,10 @@ mod viewer_paging_tests;
 #[cfg(test)]
 mod viewer_anim_tests;
 
+/// How long after a tap its call row may still turn out to be live (the membership comes with the first sync).
+#[cfg(feature = "calls")]
+const TAP_CALL_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// How long a tapped hit waits for its room to show in the list of the account that just came forward.
 const HIT_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 /// How long a tapped notification waits for the sync before its message is opened on its own.
@@ -7317,7 +7380,7 @@ mod leave_tests {
         for _ in 0..3 { s.poll(&ctx, false, false); }
     }
     fn looked_up(s: &mut Session, event: &str, exists: bool, root: Option<&str>) {
-        s.handle_result(OperationResult::EventChecked { scope: scope(OTHER), event_id: event.into(), exists, thread_root: root.map(str::to_owned) });
+        s.handle_result(OperationResult::EventChecked { scope: scope(OTHER), event_id: event.into(), exists, thread_root: root.map(str::to_owned), instead: None });
         frames(s);
     }
     fn row(s: &mut Session, id: &str) {
@@ -7365,7 +7428,7 @@ mod leave_tests {
         tap(&mut s, OTHER, "$msg", None);
         frames(&mut s);
         assert!(open_room_is(&s, OTHER) && s.search_jump.is_none(), "first ask whether it replies in a thread");
-        s.handle_result(OperationResult::EventChecked { scope: bots(), event_id: "$msg".into(), exists: true, thread_root: None });
+        s.handle_result(OperationResult::EventChecked { scope: bots(), event_id: "$msg".into(), exists: true, thread_root: None, instead: None });
         looked_up(&mut s, "$other", true, None);
         assert!(s.search_jump.is_none(), "another room's or event's answer is not this tap's");
         s.thread = Some(ThreadState::open(EventId::new("$t"), None)); // a plain jump closes it
@@ -7584,6 +7647,39 @@ mod leave_tests {
         row(&mut s, OTHER);
         frames(&mut s);
         assert!(open_room_is(&s, OTHER));
+    }
+
+    #[test]
+    fn a_tap_on_an_event_that_is_not_a_row_opens_the_room_and_never_waits() {
+        let mut s = session();
+        s.rest_in(&scope(OTHER), 3);
+        frames(&mut s);
+        tap(&mut s, OTHER, "$reaction", None);
+        frames(&mut s);
+        s.handle_result(OperationResult::EventChecked { scope: scope(OTHER), event_id: "$reaction".into(), exists: true, thread_root: None, instead: Some(None) });
+        frames(&mut s);
+        assert!(s.pending_open.is_none() && s.search_jump.is_none() && s.room_error.is_none() && open_room_is(&s, OTHER));
+        tap(&mut s, OTHER, "$edit", None);
+        frames(&mut s);
+        s.handle_result(OperationResult::EventChecked { scope: scope(OTHER), event_id: "$edit".into(), exists: true, thread_root: None, instead: Some(Some("$msg".into())) });
+        frames(&mut s);
+        s.handle_result(OperationResult::EventChecked { scope: scope(OTHER), event_id: "$msg".into(), exists: true, thread_root: None, instead: None });
+        frames(&mut s);
+        assert_eq!(s.search_jump, Some((EventId::new("$msg"), false)), "the message it is about");
+    }
+
+    #[cfg(feature = "calls")]
+    #[test]
+    fn a_tapped_call_rings_here_only_while_it_is_on() {
+        for (live, rings) in [(true, true), (false, false)] {
+            let mut s = session();
+            s.rest_in(&scope(OTHER), 0);
+            frames(&mut s);
+            s.tap_call = Some((EventId::new("$call0:fixture.invalid"), std::time::Instant::now()));
+            s.messages.as_mut().unwrap().refresh_server(vec![crate::timeline::demo_call(0, false, live)]);
+            s.ring_tapped_call();
+            assert_eq!(s.calls.model.ring.is_some(), rings, "live {live}");
+        }
     }
 
     #[test]
@@ -8919,7 +9015,7 @@ mod leave_tests {
         let mut s = session();
         s.open_link_event(bots(), "$gone:t.invalid");
         assert!(s.search_jump.is_none() && s.jump_after_open.is_none(), "nothing pages before the SDK has answered");
-        s.handle_result(OperationResult::EventChecked { scope: bots(), event_id: "$gone:t.invalid".into(), exists: false, thread_root: None });
+        s.handle_result(OperationResult::EventChecked { scope: bots(), event_id: "$gone:t.invalid".into(), exists: false, thread_root: None, instead: None });
         assert!(s.search_jump.is_none() && s.jump_after_open.is_none(), "no jump, so no page");
         assert_eq!(s.notice.as_deref(), Some(i18n::t("Message not found or inaccessible")));
         assert_eq!(s.sidebar.selected().map(|r| r.scope.clone()), Some(bots()), "the room is open");
@@ -8931,9 +9027,9 @@ mod leave_tests {
         let mut s = session();
         s.open_link_event(bots(), "$here:t.invalid");
         // an answer for another event is not this link's
-        s.handle_result(OperationResult::EventChecked { scope: bots(), event_id: "$other:t.invalid".into(), exists: true, thread_root: None });
+        s.handle_result(OperationResult::EventChecked { scope: bots(), event_id: "$other:t.invalid".into(), exists: true, thread_root: None, instead: None });
         assert!(s.search_jump.is_none() && s.jump_after_open.is_none());
-        s.handle_result(OperationResult::EventChecked { scope: bots(), event_id: "$here:t.invalid".into(), exists: true, thread_root: None });
+        s.handle_result(OperationResult::EventChecked { scope: bots(), event_id: "$here:t.invalid".into(), exists: true, thread_root: None, instead: None });
         assert!(s.search_jump.is_some() || s.jump_after_open.is_some());
         assert!(s.notice.is_none());
     }

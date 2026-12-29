@@ -60,7 +60,7 @@ async fn blocker_with(client: &Client, features: &BTreeSet<FeatureFlag>) -> Resu
 }
 
 /// Somebody else of the room has joined its call.
-fn joined(room: &Room, who: impl Fn(&UserId, Option<&str>) -> bool) -> bool {
+pub(crate) fn joined(room: &Room, who: impl Fn(&UserId, Option<&str>) -> bool) -> bool {
     room.sticky_events().live().iter().any(|event| {
         event.key.event_type.to_string() == wire::MEMBER_TYPE
             && who(

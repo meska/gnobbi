@@ -935,7 +935,9 @@ impl RoomListWorker {
                                 }
                                 OperationCommand::EventExists { scope, event_id } => {
                                     let found = crate::operations::event_exists(&operation_client, account, &scope, &event_id).await;
-                                    OperationResult::EventChecked { scope, event_id, exists: found.is_some(), thread_root: found.flatten() }
+                                    let exists = found.is_some();
+                                    let (thread_root, instead) = found.unwrap_or_default();
+                                    OperationResult::EventChecked { scope, event_id, exists, thread_root, instead }
                                 }
                                 OperationCommand::MemberRights { scope, user_id } => {
                                     let (client, timelines) = (operation_client.clone(), operation_timelines.clone());
@@ -3033,6 +3035,8 @@ pub(crate) async fn loaded(room: &matrix_sdk::Room, timeline: &std::sync::Arc<ma
     };
     let items = timeline.items().await;
     let mut senders = Senders::new();
+    // Only the newest call notification can still be the call that is on.
+    let latest_call = items.iter().rev().filter_map(|i| i.as_event()).find(|e| matches!(e.content(), matrix_sdk_ui::timeline::TimelineItemContent::RtcNotification { .. })).and_then(|e| e.event_id().map(ToOwned::to_owned));
     // The originals of replies that are already loaded (what a click on the quote scrolls to).
     let by_id: std::collections::HashMap<&str, &matrix_sdk_ui::timeline::EventTimelineItem> =
         items.iter().filter_map(|i| i.as_event()).filter_map(|e| Some((e.event_id()?.as_str(), e))).collect();
@@ -3051,7 +3055,7 @@ pub(crate) async fn loaded(room: &matrix_sdk::Room, timeline: &std::sync::Arc<ma
         };
         let Some(content) = event.content().as_msglike() else {
             // Membership, profile and room-state items: shown as status rows, never as bubbles.
-            if let Some(row) = status_row(room, event, id, &mut senders).await {
+            if let Some(row) = status_row(room, event, id, latest_call.as_deref() == Some(id), &mut senders).await {
                 out.rows.push(row);
             }
             continue;
@@ -3481,6 +3485,7 @@ async fn status_row(
     room: &matrix_sdk::Room,
     event: &matrix_sdk_ui::timeline::EventTimelineItem,
     id: &matrix_sdk::ruma::EventId,
+    latest_call: bool,
     senders: &mut Senders,
 ) -> Option<crate::history::HistoryEvent> {
     use crate::status_line::{Status, StatusRow};
@@ -3532,10 +3537,19 @@ async fn status_row(
             let name = label(&actor);
             (status, actor.clone(), name)
         }
+        C::RtcNotification { active_call_info, .. } => {
+            let own = room.own_user_id();
+            let mine = event.sender() == own;
+            // The SDK's `active_call_info` sees only the state memberships (`m.call.member`); our calls and Element
+            // Call with sticky events join with `m.rtc.member`, which only the SDK's sticky map holds.
+            let live = latest_call && (active_call_info.is_some() || crate::call::ringing::joined(room, |who, _| mine || who != own));
+            (Status::Call { mine, live }, actor.clone(), label(&actor))
+        }
         _ => return None,
     };
     // An invitation for you needs attention: `highlighted` keeps it out of the «hide status rows» filter.
-    let for_me = matches!(status, Status::Invited) && shown.id == room.own_user_id().as_str();
+    // A call always stays too: its row is where it is answered.
+    let for_me = matches!(status, Status::Call { .. }) || matches!(status, Status::Invited) && shown.id == room.own_user_id().as_str();
     Some(crate::history::HistoryEvent {
         forwarded: false,
         poll: None, location: None,
@@ -3570,7 +3584,7 @@ async fn oldest_shown(room: &matrix_sdk::Room) -> Option<matrix_sdk::ruma::Owned
         let raw = e.raw();
         let kind = raw.get_field::<String>("type").ok().flatten();
         let related = raw.get_field::<serde_json::Value>("content").ok().flatten().is_some_and(|c| !c["m.relates_to"]["rel_type"].is_null());
-        !related && (matches!(kind.as_deref(), Some("m.room.message" | "m.room.encrypted" | "m.sticker" | "org.matrix.msc3381.poll.start")) || raw.get_field::<String>("state_key").ok().flatten().is_some())
+        !related && (matches!(kind.as_deref(), Some("m.room.message" | "m.room.encrypted" | "m.sticker" | "org.matrix.msc3381.poll.start" | "org.matrix.msc4075.rtc.notification" | "m.rtc.notification")) || raw.get_field::<String>("state_key").ok().flatten().is_some())
     })?.event_id().map(ToOwned::to_owned)
 }
 

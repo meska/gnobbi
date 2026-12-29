@@ -116,6 +116,8 @@ pub fn status_row_text(row: &StatusRow) -> String {
             (_, None) => two(i18n::t("{subject} removed their display name")),
         },
         MemberAvatar => two(i18n::t("{subject} changed their avatar")),
+        Call { mine: false, live: true } => i18n::t("Incoming call").to_owned(),
+        Call { .. } => i18n::t("Call").to_owned(),
     };
     match row.reason.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
         Some(r) => fill(i18n::t("{text} (reason: {reason})"), &[("text", &text), ("reason", r)]),

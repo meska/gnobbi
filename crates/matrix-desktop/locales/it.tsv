@@ -778,6 +778,7 @@ message	Unpin	Sgancia
 	Location	Posizione
 	Message without text	Messaggio senza testo
 	Call	Chiamata
+	Call back	Richiama
 	Room update	Aggiornamento della stanza
 	Image.png	Immagine.png
 

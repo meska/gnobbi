@@ -36,7 +36,21 @@ pub fn previous_room_shows(status: matrix_desktop::HistoryStatus, predecessor: O
 
 /// Poll clicks of this frame: (poll start, option index).
 #[derive(Default)]
+pub struct CallOffer {
+    /// No call of ours runs, in a chat that can be called.
+    pub answer: bool,
+    /// And the server can start one.
+    pub back: bool,
+    /// The notification ringing now: its membership may not have synced yet.
+    pub ringing: Option<String>,
+}
+
+#[derive(Default)]
 pub struct Acts {
+    /// Set by the app before drawing: what the call rows may offer.
+    pub calls: CallOffer,
+    /// «Answer» (true) or «Call back» (false) of a call row was pressed.
+    pub call: Option<(matrix_domain::EventId, bool)>,
     #[cfg(feature = "stt-whisper")]
     pub speech: crate::transcription::View,
     /// Translations to draw, and what the rows ask for.
@@ -155,6 +169,32 @@ pub fn test_media(id: &str, kind: matrix_engine::history::MediaKind, label: &str
         highlighted: false, thread: None, thread_root: None, reply_to: None, status: false, status_row: None, utd: false,
         video: None, audio: None, poll: None, attachment_name: None, attachment_size: size, sender: None, time: String::new(),
         media: Some(matrix_engine::history::Media { kind, label: label.into(), animated: false, encrypted: false, dims: None, album: None, thumb: None, sticker: None }),
+    }
+}
+
+/// A call row for the screenshot view and the tests.
+#[cfg(any(test, debug_assertions))]
+pub fn demo_call(n: usize, mine: bool, live: bool) -> matrix_engine::history::HistoryEvent {
+    use matrix_engine::status_line::{Status, StatusRow};
+    matrix_engine::history::HistoryEvent {
+        forwarded: false, poll: None, location: None, event_id: matrix_domain::EventId::new(format!("$call{n}:fixture.invalid")), body: String::new(), outgoing: false, redacted: false,
+        timestamp_ms: 1_760_000_000_000 + n as u64 * 60_000,
+        sender: matrix_engine::history::HistorySender { id: "@anna:fixture.invalid".into(), name: Some("Anna".into()), avatar: None },
+        video: None, audio: None, media: None, styles: Vec::new(), mentions: Vec::new(), highlighted: true, thread: None, thread_root: None, reply_to: None, status: true,
+        status_row: Some(StatusRow { status: Status::Call { mine, live }, actor: "Anna".into(), subject: "Anna".into(), reason: None }),
+        reactions: Vec::new(), utd: false, attachment_name: None, attachment_size: None,
+    }
+}
+
+/// `GNOBBI_EGUI_VIEW=call-rows`: theirs over, ours over, ours running, theirs ringing, as the timeline draws them.
+#[cfg(debug_assertions)]
+pub fn demo_call_rows(ui: &mut egui::Ui, t: &DesignTokens) {
+    let scope = matrix_domain::RoomScope { account_id: matrix_domain::AccountId::new(1), room_id: matrix_domain::RoomId::new("!demo:fixture.invalid") };
+    let mut history = matrix_desktop::DemoHistory::new(scope, 0);
+    history.refresh_server([(false, false), (true, false), (true, true), (false, true)].into_iter().enumerate().map(|(i, (mine, live))| demo_call(i, mine, live)).collect());
+    let mut acts = Acts { calls: CallOffer { answer: true, back: true, ringing: None }, ..Default::default() };
+    for e in history.events() {
+        row(ui, e, &Default::default(), &Default::default(), &mut acts, None, (false, false), false, &[], &[], t);
     }
 }
 
@@ -317,6 +357,51 @@ mod tests {
             for still in [Some((id.clone(), false)), Some((matrix_domain::EventId::new("$other:t.invalid"), true)), None] {
                 assert_eq!(asked(still.clone()), Duration::MAX, "{viewport:?}: no frames for {still:?}");
             }
+        }
+    }
+
+    /// The timeline row of a call on a phone and on a desktop: the words on screen, and what a click on `press` reports.
+    #[test]
+    fn a_call_row_offers_answer_while_it_is_on_and_call_back_after() {
+        let tokens = matrix_desktop::Theme::Dark.tokens();
+        let draw = |width: f32, mine: bool, live: bool, ringing: bool| {
+            let mut history = matrix_desktop::DemoHistory::new(matrix_domain::RoomScope { account_id: matrix_domain::AccountId::new(1), room_id: matrix_domain::RoomId::new("!r:t.invalid") }, 0);
+            history.refresh_server(vec![super::demo_call(0, mine, live)]);
+            let e = history.events()[0].clone();
+            let ctx = crate::icons::test_context();
+            let mut acts = super::Acts { calls: super::CallOffer { answer: true, back: true, ringing: ringing.then(|| "$call0:fixture.invalid".to_owned()) }, ..Default::default() };
+            let mut frame = |events: Vec<egui::Event>, acts: &mut super::Acts| {
+                let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 600.))), events, ..Default::default() };
+                let mut out = ctx.run_ui(input, |ui| { super::row(ui, &e, &Default::default(), &Default::default(), acts, None, (false, false), false, &[], &[], &tokens); });
+                out.textures_delta.clear();
+                out.shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some((t.galley.text().to_owned(), t.visual_bounding_rect())) } else { None }).collect::<Vec<_>>()
+            };
+            frame(vec![], &mut acts);
+            let seen = frame(vec![], &mut acts);
+            let words = [matrix_desktop::i18n::t("Answer"), matrix_desktop::i18n::t("Call back")];
+            let button = seen.iter().find(|(text, _)| words.contains(&text.as_str())).cloned();
+            if let Some((_, at)) = &button {
+                let pos = at.center();
+                let press = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+                for events in [vec![egui::Event::PointerMoved(pos)], vec![press(true)], vec![press(false)]] {
+                    frame(events, &mut acts);
+                }
+            }
+            (seen.iter().map(|(text, _)| text.clone()).collect::<Vec<_>>().join("|"), button.map(|(text, _)| text), acts.call.map(|(_, answer)| answer))
+        };
+        let t = matrix_desktop::i18n::t;
+        for width in [436., 1280.] {
+            let (line, button, pressed) = draw(width, false, true, false);
+            assert!(line.contains(&format!("{} · ", t("Incoming call"))), "with the time: {line}");
+            assert_eq!((button.as_deref(), pressed), (Some(t("Answer")), Some(true)));
+            let (line, button, pressed) = draw(width, false, false, false);
+            assert!(line.contains(&format!("{} · ", t("Call"))), "{line}");
+            assert_eq!((button.as_deref(), pressed), (Some(t("Call back")), Some(false)));
+            // The ring is here before the caller's membership.
+            assert_eq!(draw(width, false, false, true).2, Some(true));
+            // Who called has nothing to answer.
+            assert_eq!(draw(width, true, true, false).1, None);
+            assert_eq!(draw(width, true, false, false).2, Some(false));
         }
     }
 
@@ -1472,7 +1557,21 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
         let avail = ui.available_width();
         let gap = crate::metrics::get().gap;
         // A line longer than the column wraps inside it: unwrapped, it would widen the whole timeline past the visible edge.
-        let status_text = e.status_row.as_ref().map_or_else(|| e.text.clone(), matrix_desktop::row_text::status_row_text);
+        let ringing = |id: &str| acts.calls.ringing.as_deref() == Some(id);
+        let call = match (&e.status_row, &e.id.id) {
+            (Some(r), matrix_domain::TimelineId::Server(id)) => match r.status {
+                matrix_engine::status_line::Status::Call { mine, live } => Some((id, mine, live || ringing(id.as_str()))),
+                _ => None,
+            },
+            _ => None,
+        };
+        let status_text = match (&e.status_row, call) {
+            // The ring says it first: the membership that makes the row live may still be on its way.
+            (Some(_), Some((_, false, true))) => i18n::t("Incoming call").to_owned(),
+            (Some(r), _) => matrix_desktop::row_text::status_row_text(r),
+            (None, _) => e.text.clone(),
+        };
+        let status_text = if call.is_some() { matrix_desktop::row_text::status_with_time(&status_text, &e.time) } else { status_text };
         let status_text = crate::list::clean_single_line(&status_text);
         let lead = if e.sender.is_some() { 18. } else { 0. };
         let text_w = ui.painter().layout(status_text.clone(), egui::FontId::proportional(size), Color32::WHITE, (avail - lead - 2. * gap).max(40.)).size().x;
@@ -1487,6 +1586,21 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
             // A point of slack: the label must not wrap a line the measure above kept whole.
             ui.allocate_ui(Vec2::new(text_w + 1., 0.), |ui| ui.add(egui::Label::new(RichText::new(status_text).size(size).color(rgb(t.secondary))).wrap()));
         });
+        if let Some((id, mine, live)) = call {
+            // Who rang has nothing to answer while it rings.
+            let button = if !live { acts.calls.back.then_some((false, i18n::t("Call back"))) } else { (!mine && acts.calls.answer).then(|| (true, i18n::t("Answer"))) };
+            if let Some((answer, label)) = button {
+                let high = crate::metrics::button();
+                let wide = (ui.painter().layout_no_wrap(label.to_owned(), egui::TextStyle::Button.resolve(ui.style()), Color32::WHITE).size().x + 4. * gap).min(avail);
+                let (row, _) = ui.allocate_exact_size(Vec2::new(avail, high), egui::Sense::hover());
+                let rect = egui::Rect::from_center_size(row.center(), Vec2::new(wide.max(2. * high), high));
+                let accent = rgb(t.accent);
+                let (fill, ink) = if answer { (accent, rgb(t.on_accent)) } else { (Color32::TRANSPARENT, accent) };
+                if crate::invite::button(ui, rect, label, fill, ink, accent, true, t) {
+                    acts.call = Some((id.clone(), answer));
+                }
+            }
+        }
         return (None, false, false);
     }
     if e.redacted {

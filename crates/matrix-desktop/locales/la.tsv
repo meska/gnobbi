@@ -377,6 +377,7 @@ message	Unpin	Solve
 	Location	Locus
 	Message without text	Nuntius sine textu
 	Call	Vocatio
+	Call back	Revoca
 	Room update	Mutatio cubiculi
 	Update failed: {cause}	Renovatio defecit: {cause}
 	Update available · {version}	Renovatio praesto · {version}
