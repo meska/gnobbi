@@ -884,6 +884,7 @@ emoji	Pin	Alfiler
 	Model	Modelo
 	From file	De archivo
 	Load from file	Cargar desde archivo
+	Instructions	Instrucciones
 	From language	Idioma de origen
 	To language	Idioma de destino
 	Invalid model	Modelo no válido

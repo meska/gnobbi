@@ -987,6 +987,7 @@ room_access	Public	Publicum
 	Model	Exemplar
 	From file	E tabella
 	Load from file	E tabella onerare
+	Instructions	Praecepta
 	From language	Lingua fontis
 	To language	Lingua metae
 	Invalid model	Exemplar invalidum

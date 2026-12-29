@@ -1075,6 +1075,7 @@ message	Unpin	Lösen
 	Model	Modell
 	From file	Aus Datei
 	Load from file	Aus Datei laden
+	Instructions	Anleitung
 	From language	Ausgangssprache
 	To language	Zielsprache
 	Invalid model	Ungültiges Modell

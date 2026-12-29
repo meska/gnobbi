@@ -823,6 +823,7 @@ emoji	Pin	ピン
 	Model	モデル
 	From file	ファイル
 	Load from file	ファイルから読み込む
+	Instructions	手順
 	From language	翻訳元の言語
 	To language	翻訳先の言語
 	Invalid model	無効なモデル

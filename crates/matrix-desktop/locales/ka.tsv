@@ -843,6 +843,7 @@ tab	Join	შესვლა
 	Model	მოდელი
 	From file	ფაილიდან
 	Load from file	ფაილიდან ჩატვირთვა
+	Instructions	ინსტრუქცია
 	From language	საწყისი ენა
 	To language	სამიზნე ენა
 	Invalid model	არასწორი მოდელი

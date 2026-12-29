@@ -758,6 +758,7 @@ tab	Join	Pridruži
 	Model	Model
 	From file	Iz datoteke
 	Load from file	Učitaj iz datoteke
+	Instructions	Uputstva
 	From language	Izvorni jezik
 	To language	Ciljni jezik
 	Invalid model	Neispravan model

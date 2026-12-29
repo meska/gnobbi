@@ -238,15 +238,23 @@ pub fn info(ui: &mut Ui, what: &Download) {
             egui::ScrollArea::vertical().max_height(ui.ctx().content_rect().height() * 0.6).show(ui, |ui| {
                 for line in what.lines() { ui.add(egui::Label::new(line).wrap()); }
                 for model in what.sources() { source(ui, model); }
+                if matches!(what, Download::Translation(_)) { link(ui, i18n::t("Instructions"), GUIDE); }
             });
         });
     });
 }
 
+/// How to make and load one's own translation models.
+const GUIDE: &str = "https://github.com/meska/gnobbi/blob/main/TRANSLATION_MODELS.md";
+
 fn source(ui: &mut Ui, model: &Catalogued) {
-    let Some(url) = matrix_desktop::SafeWebUrl::parse(model.url) else { return };
     let host = model.url.split('/').nth(2).unwrap_or_default();
-    let text = RichText::new(format!("{} · {host}", model.id)).color(ui.visuals().hyperlink_color);
+    link(ui, &format!("{} · {host}", model.id), model.url);
+}
+
+fn link(ui: &mut Ui, label: &str, url: &str) {
+    let Some(url) = matrix_desktop::SafeWebUrl::parse(url) else { return };
+    let text = RichText::new(label).color(ui.visuals().hyperlink_color);
     let link = egui::Button::new(text).frame_when_inactive(false).wrap().min_size(egui::vec2(0., crate::metrics::button()));
     if crate::metrics::clickable(ui.add(link)).clicked() {
         ui.data_mut(|d| d.insert_temp(source_link(), url));
@@ -956,6 +964,18 @@ mod tests {
             let line = format!("opus-mt-{name} · github.com");
             assert!(translation.iter().any(|l| *l == line), "missing {line:?} in {translation:?}");
         }
+    }
+
+    #[test]
+    fn only_the_translation_box_links_the_instructions() {
+        if support() == Availability::Unsupported { return; }
+        let installed = || Settings { model: Model::Installed, translation: Some(rows(&ALL, None)), ..Default::default() };
+        let (_, speech) = settings_info(&mut installed(), 0, &context());
+        assert!(!speech.iter().any(|l| l == "Instructions"), "{speech:?}");
+        let (ctx, mut state) = (context(), installed());
+        settings_info(&mut state, 1, &ctx);
+        let link = tap_on(&ctx, "Instructions", &mut |ui| both(ui, &mut state));
+        assert_eq!(link.map(|url| url.as_str().to_owned()).as_deref(), Some("https://github.com/meska/gnobbi/blob/main/TRANSLATION_MODELS.md"));
     }
 
     #[test]

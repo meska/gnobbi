@@ -1073,6 +1073,7 @@ room_access	Invite only	Только по приглашению
 	Model	Модель
 	From file	Из файла
 	Load from file	Загрузить из файла
+	Instructions	Инструкция
 	From language	Исходный язык
 	To language	Язык перевода
 	Invalid model	Недопустимая модель

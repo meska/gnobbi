@@ -1083,6 +1083,7 @@ room_access	Invite only	Solo su invito
 	Model	Modello
 	From file	Da file
 	Load from file	Carica da file
+	Instructions	Istruzioni
 	From language	Lingua di partenza
 	To language	Lingua di arrivo
 	Invalid model	Modello non valido
