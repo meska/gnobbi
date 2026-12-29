@@ -30,6 +30,8 @@ pub(crate) const MAX_PIXELS: u64 = 4096 * 2304;
 /// Video units per second of the MP4 written here (microseconds); Opus always runs at 48 kHz.
 const VIDEO_SCALE: u32 = 1_000_000;
 const AUDIO_SCALE: u32 = 48_000;
+/// How long a track goes on in the file before the other one takes its turn (nanoseconds).
+const CHUNK_NS: u64 = 500_000_000;
 
 /// Whether `bytes` are a Matroska/WebM file (the EBML magic).
 pub fn is_webm(bytes: &[u8]) -> bool {
@@ -274,7 +276,7 @@ fn reorder(video: &mut Trak, at: &[u64], shown: &[u64]) {
     }
 }
 
-/// The sound track of the MP4, or why the pictures go without it. For Vorbis `sounds` becomes one block of PCM.
+/// The sound track of the MP4, or why the pictures go without it. For Vorbis `sounds` becomes blocks of PCM.
 fn sound(audio: &TrackEntry, sounds: &mut Vec<Sample>, start: u64, budget: usize, stop: &std::sync::atomic::AtomicBool) -> Result<Trak, &'static str> {
     if audio.content_encodings().is_some() {
         return Err("compressed or encrypted sound");
@@ -301,9 +303,11 @@ fn sound(audio: &TrackEntry, sounds: &mut Vec<Sample>, start: u64, budget: usize
             // Every PCM frame is a sample of one tick: the tables say it once instead of listing them.
             let table = &mut trak.mdia.minf.stbl;
             table.stts = Stts { entries: vec![SttsEntry { sample_count: count, sample_delta: 1 }] };
-            table.stsc = Stsc { entries: vec![StscEntry { first_chunk: 1, samples_per_chunk: count, sample_description_index: 1 }] };
             table.stsz = Stsz { samples: StszSamples::Identical { size, count } };
-            *sounds = vec![Sample { at: sounds[0].at, key: true, data }];
+            // In pieces of a turn each, so `write` can lay them between the pictures.
+            let from = sounds[0].at;
+            let piece = (usize::from(rate) / 2).max(1) * size as usize;
+            *sounds = data.chunks(piece).zip((from..).step_by(CHUNK_NS as usize)).map(|(data, at)| Sample { at, key: true, data: data.to_vec() }).collect();
             Ok(trak)
         }
         _ => Err("sound codec not supported"),
@@ -577,19 +581,63 @@ fn write(tracks: Vec<Trak>, samples: [&[Sample]; 2]) -> Result<Vec<u8>, &'static
     Ftyp { major_brand: FourCC::new(b"isom"), minor_version: 512, compatible_brands: vec![FourCC::new(b"isom"), FourCC::new(b"mp41")] }
         .encode(&mut out)
         .map_err(|_| "cannot write")?;
+    // The player reads pictures and sound together, so they take turns in the file: a chunk is what a track has of one
+    // half second. (Running maximum: pictures stored before the ones shown ahead of them stay in their chunk.)
+    let mut chunks: Vec<(u64, usize, &[Sample])> = vec![];
+    for (track, samples) in samples.into_iter().enumerate() {
+        let (mut from, mut now, mut latest) = (0, 0, 0);
+        for (i, sample) in samples.iter().enumerate() {
+            latest = latest.max(sample.at);
+            if latest / CHUNK_NS != now {
+                if i > from {
+                    chunks.push((now, track, &samples[from..i]));
+                }
+                (from, now) = (i, latest / CHUNK_NS);
+            }
+        }
+        if from < samples.len() {
+            chunks.push((now, track, &samples[from..]));
+        }
+    }
+    // Stable, so the chunks of one track stay in their order.
+    chunks.sort_by_key(|&(now, track, _)| (now, track));
+    for (index, trak) in moov.trak.iter_mut().enumerate() {
+        let table = &mut trak.mdia.minf.stbl;
+        // In the PCM of a decoded sound a sample is one frame of `size` bytes, many to a `Sample`.
+        let size = match table.stsz.samples {
+            StszSamples::Identical { size, .. } => Some(size as usize),
+            _ => None,
+        };
+        let mut runs: Vec<StscEntry> = vec![];
+        let mut count = 0;
+        for (_, _, chunk) in chunks.iter().filter(|c| c.1 == index) {
+            count += 1;
+            let held = size.map_or(chunk.len(), |size| chunk.iter().map(|s| s.data.len()).sum::<usize>() / size);
+            let held = clamp(held as u64);
+            if runs.last().is_none_or(|run| run.samples_per_chunk != held) {
+                runs.push(StscEntry { first_chunk: count, samples_per_chunk: held, sample_description_index: 1 });
+            }
+        }
+        table.stsc = Stsc { entries: runs };
+        table.stco = Some(Stco { entries: vec![0; count as usize] });
+    }
     // Written twice: the offsets into `mdat` are known only once the size of `moov` is, and do not change it.
     let mut measured = vec![];
     moov.encode(&mut measured).map_err(|_| "cannot write")?;
-    let payload: u64 = samples.iter().flat_map(|s| s.iter()).map(|s| s.data.len() as u64).sum();
+    let payload: u64 = chunks.iter().flat_map(|c| c.2).map(|s| s.data.len() as u64).sum();
     let mut offset = (out.len() + measured.len() + 8) as u64;
-    for (trak, samples) in moov.trak.iter_mut().zip(samples) {
-        trak.mdia.minf.stbl.stco = Some(Stco { entries: vec![clamp(offset)] });
-        offset += samples.iter().map(|s| s.data.len() as u64).sum::<u64>();
+    let mut offsets = vec![vec![]; moov.trak.len()];
+    for (_, track, chunk) in &chunks {
+        offsets[*track].push(clamp(offset));
+        offset += chunk.iter().map(|s| s.data.len() as u64).sum::<u64>();
+    }
+    for (trak, entries) in moov.trak.iter_mut().zip(offsets) {
+        trak.mdia.minf.stbl.stco = Some(Stco { entries });
     }
     moov.encode(&mut out).map_err(|_| "cannot write")?;
     out.extend_from_slice(&clamp(payload + 8).to_be_bytes());
     out.extend_from_slice(b"mdat");
-    for sample in samples.into_iter().flatten() {
+    for sample in chunks.iter().flat_map(|c| c.2) {
         out.extend_from_slice(&sample.data);
     }
     Ok(out)
@@ -739,14 +787,7 @@ mod tests {
             expected[frame.track as usize - 1].push(frame.data.clone());
         }
         for (trak, frames) in moov.trak.iter().zip(expected) {
-            let table = &trak.mdia.minf.stbl;
-            let StszSamples::Different { sizes } = &table.stsz.samples else { panic!("sizes") };
-            let mut at = table.stco.as_ref().unwrap().entries[0] as usize;
-            assert_eq!(sizes.len(), frames.len());
-            for (size, data) in sizes.iter().zip(frames) {
-                assert_eq!(&mp4[at..at + *size as usize], &data[..]);
-                at += *size as usize;
-            }
+            assert_eq!(samples(&mp4, trak), frames);
         }
     }
 
@@ -777,8 +818,8 @@ mod tests {
         assert_eq!(sound.mdhd.timescale, 44_100);
         let StszSamples::Identical { size: 4, count } = table.stsz.samples else { panic!("{:?}", table.stsz.samples) };
         assert!((43_000..=46_000).contains(&count), "{count}");
-        let at = table.stco.as_ref().unwrap().entries[0] as usize;
-        let pcm = &mp4[at..at + count as usize * 4];
+        let pcm = samples(&mp4, &moov.trak[1]).concat();
+        assert_eq!(pcm.len(), count as usize * 4);
         assert!(pcm.chunks_exact(2).any(|s| i16::from_le_bytes([s[0], s[1]]).unsigned_abs() > 1000), "the tone is there");
     }
 
@@ -836,12 +877,48 @@ mod tests {
     const H264_AAC: &[u8] = include_bytes!("../tests/fixtures/h264_aac.mkv");
     const H264_AC3: &[u8] = include_bytes!("../tests/fixtures/h264_ac3.mkv");
 
-    /// The bytes of each sample of a track, read back through the tables.
-    fn samples<'a>(mp4: &'a [u8], trak: &Trak) -> Vec<&'a [u8]> {
+    /// (offset in the file, bytes) of each sample of a track, read back through the tables.
+    fn places(trak: &Trak) -> Vec<(usize, usize)> {
         let table = &trak.mdia.minf.stbl;
-        let StszSamples::Different { sizes } = &table.stsz.samples else { panic!("sizes") };
-        let mut at = table.stco.as_ref().unwrap().entries[0] as usize;
-        sizes.iter().map(|&size| { at += size as usize; &mp4[at - size as usize..at] }).collect()
+        let (mut places, mut sample) = (Vec::new(), 0);
+        for (chunk, &offset) in table.stco.as_ref().unwrap().entries.iter().enumerate() {
+            let held = table.stsc.entries.iter().rev().find(|e| e.first_chunk as usize <= chunk + 1).unwrap().samples_per_chunk;
+            let mut at = offset as usize;
+            for _ in 0..held {
+                let size = match &table.stsz.samples {
+                    StszSamples::Identical { size, .. } => *size as usize,
+                    StszSamples::Different { sizes } => sizes[sample] as usize,
+                };
+                places.push((at, size));
+                (at, sample) = (at + size, sample + 1);
+            }
+        }
+        places
+    }
+
+    fn samples<'a>(mp4: &'a [u8], trak: &Trak) -> Vec<&'a [u8]> {
+        places(trak).into_iter().map(|(at, size)| &mp4[at..at + size]).collect()
+    }
+
+    /// The player reads pictures and sound together: one must not sit a whole file away from the other (a film of
+    /// 90 MB laid out as all pictures then all sound stops after two seconds).
+    #[test]
+    fn pictures_and_sound_of_the_same_moment_are_close_in_the_file() {
+        // Ten seconds: 30 pictures of 1000 bytes and 50 sound packets of 100 bytes a second, pictures out of order.
+        let pictures: Vec<Sample> = (0..300u64).map(|i| Sample { at: (i ^ 1) * 1_000_000_000 / 30, key: i == 0, data: vec![1; 1000] }).collect();
+        let sounds: Vec<Sample> = (0..500u64).map(|i| Sample { at: i * 20_000_000, key: true, data: vec![2; 100] }).collect();
+        let codec = || Codec::Sowt(Sowt { audio: Audio { data_reference_index: 1, channel_count: 1, sample_size: 16, sample_rate: 48_000.into() }, pcmc: None, chnl: None, btrt: None });
+        let tracks = vec![track(1, *b"vide", 1000, codec(), &pictures, &vec![33; 300], 0, 0, Some((16, 16))), track(2, *b"soun", 1000, codec(), &sounds, &vec![20; 500], 0, 0, None)];
+        let mp4 = write(tracks, [&pictures, &sounds]).unwrap();
+        let moov = moov(&mp4);
+        let (video, sound) = (places(&moov.trak[0]), places(&moov.trak[1]));
+        for (trak, expected) in moov.trak.iter().zip([&pictures, &sounds]) {
+            assert_eq!(samples(&mp4, trak), expected.iter().map(|s| &s.data[..]).collect::<Vec<_>>());
+        }
+        for second in 0..10 {
+            let apart = video[second * 30].0.abs_diff(sound[second * 50].0);
+            assert!(apart < 40_000, "second {second}: {apart} bytes apart");
+        }
     }
 
     /// When each picture is shown, in the order they are stored (microseconds).

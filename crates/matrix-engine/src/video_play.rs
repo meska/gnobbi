@@ -228,7 +228,7 @@ mod av {
             let mtm = MainThreadMarker::new()?;
             let url = NSURL::fileURLWithPath(&NSString::from_str(path.to_str()?));
             let how = std::fs::read(path).map(|file| orientation(&file)).unwrap_or_default();
-            Some(Self::start(unsafe { AVPlayerItem::playerItemWithURL(&url, mtm) }, None, how, false, mtm))
+            Some(Self::start(unsafe { AVPlayerItem::playerItemWithURL(&url, mtm) }, None, how, mtm))
         }
 
         pub fn open_memory(bytes: Arc<[u8]>) -> Option<Self> {
@@ -259,20 +259,17 @@ mod av {
                 let own = slow.then(|| DispatchQueue::new("gnobbi.webm", None));
                 let queue = own.as_deref().unwrap_or_else(|| DispatchQueue::main());
                 asset.resourceLoader().setDelegate_queue(Some(ProtocolObject::from_ref(&*loader)), Some(queue));
-                let mut player = Self::start(AVPlayerItem::playerItemWithAsset(&asset, mtm), Some(loader), how, slow, mtm);
+                let mut player = Self::start(AVPlayerItem::playerItemWithAsset(&asset, mtm), Some(loader), how, mtm);
                 (player.stop, player.silent, player.blind) = (stop, silent, blind);
                 Some(player)
             }
         }
 
-        fn start(item: Retained<AVPlayerItem>, loader: Option<Retained<Loader>>, orientation: Orientation, slow: bool, mtm: MainThreadMarker) -> Self {
+        fn start(item: Retained<AVPlayerItem>, loader: Option<Retained<Loader>>, orientation: Orientation, mtm: MainThreadMarker) -> Self {
             unsafe {
                 let output = video_output(None);
                 item.addOutput(&output);
                 let player = AVPlayer::playerWithPlayerItem(Some(&item), mtm);
-                if loader.is_some() && !slow {
-                    player.setAutomaticallyWaitsToMinimizeStalling(false); // the loader answers at once; waiting only delays the start
-                }
                 Self { player, item, output: RefCell::new(Some(output)), side: Cell::new(0), looping: Cell::new(false), orientation, _loader: loader, stop: Arc::default(), silent: Arc::default(), blind: Arc::default() }
             }
         }
