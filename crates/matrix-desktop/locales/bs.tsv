@@ -594,9 +594,13 @@ menu	Bring All to Front	Prebaci sve naprijed
 	Message without text	Poruka bez teksta
 	Call	Poziv
 	Call back	Nazovi ponovo
-	Call ({duration})	Poziv ({duration})
-	Declined call	Odbijen poziv
-	Unanswered call	Poziv bez odgovora
+	Outgoing call	Odlazni poziv
+	Incoming call	Dolazni poziv
+	Answer	Javi se
+call	In progress	U toku
+call	Declined	Odbijen
+call	No answer	Bez odgovora
+call	Missed	Propušten
 	Room update	Ažuriranje sobe
 	Image.png	Slika.png
 	invalid staging	neispravan staging

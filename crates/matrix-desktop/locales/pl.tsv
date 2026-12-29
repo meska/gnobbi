@@ -593,9 +593,13 @@ menu	Bring All to Front	Przesuń wszystko na wierzch
 	Message without text	Wiadomość bez tekstu
 	Call	Połączenie
 	Call back	Oddzwoń
-	Call ({duration})	Połączenie ({duration})
-	Declined call	Odrzucone połączenie
-	Unanswered call	Połączenie bez odpowiedzi
+	Outgoing call	Połączenie wychodzące
+	Incoming call	Połączenie przychodzące
+	Answer	Odbierz
+call	In progress	Trwa
+call	Declined	Odrzucone
+call	No answer	Bez odpowiedzi
+call	Missed	Nieodebrane
 	Room update	Aktualizacja pokoju
 	Image.png	Obraz.png
 	invalid staging	nieprawidłowe przygotowanie

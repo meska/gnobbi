@@ -594,9 +594,13 @@ menu	Bring All to Front	모두 앞으로 가져오기
 	Message without text	텍스트 없는 메시지
 	Call	통화
 	Call back	다시 전화
-	Call ({duration})	통화 ({duration})
-	Declined call	거절된 통화
-	Unanswered call	응답 없는 통화
+	Outgoing call	발신 통화
+	Incoming call	수신 통화
+	Answer	받기
+call	In progress	통화 중
+call	Declined	거절됨
+call	No answer	응답 없음
+call	Missed	부재중
 	Room update	방 업데이트
 	Image.png	Image.png
 	invalid staging	잘못된 스테이징

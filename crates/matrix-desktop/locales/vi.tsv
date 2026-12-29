@@ -663,9 +663,13 @@ menu	Bring All to Front	Đưa tất cả lên trước
 	Message without text	Tin nhắn không có văn bản
 	Call	Cuộc gọi
 	Call back	Gọi lại
-	Call ({duration})	Cuộc gọi ({duration})
-	Declined call	Cuộc gọi bị từ chối
-	Unanswered call	Cuộc gọi không được trả lời
+	Outgoing call	Cuộc gọi đi
+	Incoming call	Cuộc gọi đến
+	Answer	Trả lời
+call	In progress	Đang diễn ra
+call	Declined	Đã từ chối
+call	No answer	Không trả lời
+call	Missed	Nhỡ
 	Room update	Cập nhật phòng
 	Image.png	Image.png
 

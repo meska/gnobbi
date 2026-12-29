@@ -2223,7 +2223,9 @@ fn latest_event_text(latest: &matrix_sdk_ui::timeline::LatestEventValue) -> Opti
             MsgLikeKind::LiveLocation(_) => label("Location"),
             MsgLikeKind::Other(_) => label("New message"),
         },
-        C::CallInvite | C::RtcNotification { .. } => label("Call"),
+        C::CallInvite => label("Call"),
+        // As the call's bubble in the chat says it; a local echo is ours.
+        C::RtcNotification { .. } => label(if matches!(latest, LatestEventValue::Remote { is_own: false, .. }) { "Incoming call" } else { "Outgoing call" }),
         C::MembershipChange(_) | C::ProfileChange(_) | C::OtherState(_) | C::FailedToParseState { .. } => label("Room update"),
         C::FailedToParseMessageLike { .. } => label("New message"),
     }

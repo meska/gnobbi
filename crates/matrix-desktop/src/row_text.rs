@@ -57,6 +57,8 @@ pub fn preview_label(text: &str) -> String {
         "Message deleted" => i18n::t("Message deleted"),
         "Encrypted message" => i18n::t("Encrypted message"),
         "Call" => i18n::t("Call"),
+        "Outgoing call" => i18n::t("Outgoing call"),
+        "Incoming call" => i18n::t("Incoming call"),
         "Room update" => i18n::t("Room update"),
         "New message" => i18n::t("New message"),
         _ => engine_placeholder(text),
@@ -122,17 +124,38 @@ pub fn status_row_text(row: &StatusRow) -> String {
             (_, None) => two(i18n::t("{subject} removed their display name")),
         },
         MemberAvatar => two(i18n::t("{subject} changed their avatar")),
-        Call { mine: false, live: true, .. } => i18n::t("Incoming call").to_owned(),
-        Call { live: false, end: CallEnd::Lasted(secs), .. } => fill(i18n::t("Call ({duration})"), &[("duration", &clock(*secs))]),
-        Call { live: false, end: CallEnd::Declined, .. } => i18n::t("Declined call").to_owned(),
-        Call { mine: true, live: false, end: CallEnd::Unanswered } => i18n::t("Unanswered call").to_owned(),
-        Call { live: false, end: CallEnd::Unanswered, .. } => i18n::t("Missed call").to_owned(),
-        Call { .. } => i18n::t("Call").to_owned(),
+        // What the bubble shows, in one sentence (its screen-reader label).
+        Call { mine, live, end } => {
+            let (title, detail, _) = call_lines(*mine, *live, *end);
+            detail.map_or(title.clone(), |d| format!("{title} · {d}"))
+        }
     };
     match row.reason.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
         Some(r) => fill(i18n::t("{text} (reason: {reason})"), &[("text", &text), ("reason", r)]),
         None => text,
     }
+}
+
+/// The arrow of a call bubble: the call was answered, nobody talked, or it is not known (or it is still on).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallTone {
+    Made,
+    Lost,
+    Plain,
+}
+
+/// The two lines of a call bubble: who rang, and how it went (the duration when it was answered; nothing when the events do not tell).
+pub fn call_lines(mine: bool, live: bool, end: CallEnd) -> (String, Option<String>, CallTone) {
+    let title = if mine { i18n::t("Outgoing call") } else { i18n::t("Incoming call") }.to_owned();
+    let (detail, tone) = match end {
+        _ if live => (i18n::t_ctx("call", "In progress").to_owned(), CallTone::Plain),
+        CallEnd::Lasted(secs) => (clock(secs), CallTone::Made),
+        CallEnd::Declined => (i18n::t_ctx("call", "Declined").to_owned(), CallTone::Lost),
+        CallEnd::Unanswered if mine => (i18n::t_ctx("call", "No answer").to_owned(), CallTone::Lost),
+        CallEnd::Unanswered => (i18n::t_ctx("call", "Missed").to_owned(), CallTone::Lost),
+        CallEnd::Unknown => return (title, None, CallTone::Plain),
+    };
+    (title, Some(detail), tone)
 }
 
 /// Status row text with the event time after it («Anna è entrato/a nella stanza · 01:20»);
@@ -151,16 +174,28 @@ mod tests {
     }
 
     #[test]
-    fn a_call_row_says_how_the_call_went() {
-        let t = i18n::t;
-        let text = |mine, live, end| row(Status::Call { mine, live, end }, "Anna", "Anna", None);
-        assert_eq!(text(false, true, CallEnd::Unknown), t("Incoming call"));
-        assert_eq!(text(false, false, CallEnd::Unknown), t("Call"));
-        assert_eq!(text(true, false, CallEnd::Unanswered), t("Unanswered call"));
-        assert_eq!(text(false, false, CallEnd::Unanswered), t("Missed call"));
-        assert_eq!(text(true, false, CallEnd::Declined), t("Declined call"));
-        assert_eq!(text(false, false, CallEnd::Lasted(65)), t("Call ({duration})").replace("{duration}", "01:05"));
-        assert_eq!(text(true, true, CallEnd::Lasted(65)), t("Call"), "a call still on has no duration");
+    fn a_call_says_who_rang_and_how_it_went() {
+        use CallTone::*;
+        let lines = |mine, live, end| { let (title, detail, tone) = call_lines(mine, live, end); (title, detail.unwrap_or_default(), tone) };
+        let own = |s: &str| s.to_owned();
+        for (mine, title) in [(true, "Outgoing call"), (false, "Incoming call")] {
+            assert_eq!(lines(mine, false, CallEnd::Unknown), (own(title), own(""), Plain), "nothing is made up");
+            assert_eq!(lines(mine, false, CallEnd::Lasted(65)), (own(title), own("01:05"), Made));
+            assert_eq!(lines(mine, false, CallEnd::Lasted(3725)).1, "1:02:05");
+            assert_eq!(lines(mine, false, CallEnd::Declined), (own(title), own("Declined"), Lost));
+            assert_eq!(lines(mine, true, CallEnd::Lasted(65)), (own(title), own("In progress"), Plain), "a call still on has no duration");
+        }
+        assert_eq!(lines(true, false, CallEnd::Unanswered), (own("Outgoing call"), own("No answer"), Lost));
+        assert_eq!(lines(false, false, CallEnd::Unanswered), (own("Incoming call"), own("Missed"), Lost));
+        // The screen reader hears both lines.
+        let said = |mine, end| row(Status::Call { mine, live: false, end }, "Anna", "Anna", None);
+        assert_eq!(said(false, CallEnd::Unanswered), "Incoming call · Missed");
+        assert_eq!(said(true, CallEnd::Unknown), "Outgoing call");
+        i18n::apply(i18n::Preference::Fixed("it"), None);
+        let italian = (said(true, CallEnd::Unanswered), said(false, CallEnd::Unanswered), said(false, CallEnd::Declined), row(Status::Call { mine: true, live: true, end: CallEnd::Unknown }, "Anna", "Anna", None));
+        i18n::apply(i18n::Preference::Fixed("en"), None);
+        assert_eq!(italian, (own("Chiamata in uscita · Senza risposta"), own("Chiamata in arrivo · Persa"), own("Chiamata in arrivo · Rifiutata"), own("Chiamata in uscita · In corso")));
+        assert_eq!(preview_label("Outgoing call"), "Outgoing call");
     }
 
     #[test]

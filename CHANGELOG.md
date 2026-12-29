@@ -1,6 +1,7 @@
 # Changelog
 
 ## Non ancora rilasciato
+- Chiamate nella chat: ogni chiamata è una bolla come i messaggi, a destra se l'hai fatta tu e a sinistra se l'hai ricevuta: «Chiamata in uscita» o «Chiamata in arrivo», sotto una freccia (rossa se persa, rifiutata o senza risposta, verde se avvenuta) con l'ora e la durata o l'esito. Toccando la bolla si richiama; il tasto largo «Richiama» non c'è più. La lista delle chat dice anch'essa «Chiamata in uscita» o «Chiamata in arrivo».
 - Chiamate su iPhone e Android: la chiamata non finisce più in «Chiamata non riuscita»; l'app non trovava i certificati del server delle chiamate. La barra ora distingue «Audio non disponibile» e «Server chiamate non raggiungibile».
 - Chiamata in arrivo: «Rifiuta» e «Rispondi» compaiono anche aprendo l'app dalla notifica prima che il server abbia risposto, e sopra le finestre aperte (come la richiesta della chiave di recupero); prima poteva restare solo la notifica.
 - Chiamate: la riga nella chat dice com'è andata («Chiamata persa», «Chiamata senza risposta», «Chiamata rifiutata», «Chiamata (durata)»), anche dopo il riavvio; «Rispondi» e «Richiama» ci sono anche nella finestra separata della chat.

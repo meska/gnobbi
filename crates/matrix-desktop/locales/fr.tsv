@@ -594,9 +594,13 @@ menu	Bring All to Front	Tout ramener au premier plan
 	Message without text	Message sans texte
 	Call	Appel
 	Call back	Rappeler
-	Call ({duration})	Appel ({duration})
-	Declined call	Appel refusé
-	Unanswered call	Appel sans réponse
+	Outgoing call	Appel sortant
+	Incoming call	Appel entrant
+	Answer	Répondre
+call	In progress	En cours
+call	Declined	Refusé
+call	No answer	Sans réponse
+call	Missed	Manqué
 	Room update	Mise à jour du salon
 	Image.png	Image.png
 	invalid staging	préparation non valide

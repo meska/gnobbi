@@ -594,9 +594,13 @@ menu	Bring All to Front	Traer todo al frente
 	Message without text	Mensaje sin texto
 	Call	Llamada
 	Call back	Devolver llamada
-	Call ({duration})	Llamada ({duration})
-	Declined call	Llamada rechazada
-	Unanswered call	Llamada sin respuesta
+	Outgoing call	Llamada saliente
+	Incoming call	Llamada entrante
+	Answer	Responder
+call	In progress	En curso
+call	Declined	Rechazada
+call	No answer	Sin respuesta
+call	Missed	Perdida
 	Room update	Actualización de la sala
 	Image.png	Imagen.png
 	invalid staging	preparación no válida

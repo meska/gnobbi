@@ -594,9 +594,13 @@ menu	Bring All to Front	Összes előtérbe hozása
 	Message without text	Szöveg nélküli üzenet
 	Call	Hívás
 	Call back	Visszahívás
-	Call ({duration})	Hívás ({duration})
-	Declined call	Elutasított hívás
-	Unanswered call	Fogadatlan kimenő hívás
+	Outgoing call	Kimenő hívás
+	Incoming call	Bejövő hívás
+	Answer	Fogadás
+call	In progress	Folyamatban
+call	Declined	Elutasítva
+call	No answer	Nincs válasz
+call	Missed	Nem fogadott
 	Room update	Szoba frissítése
 	Image.png	Kép.png
 	invalid staging	érvénytelen staging

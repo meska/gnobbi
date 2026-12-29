@@ -779,9 +779,11 @@ message	Unpin	Sgancia
 	Message without text	Messaggio senza testo
 	Call	Chiamata
 	Call back	Richiama
-	Call ({duration})	Chiamata ({duration})
-	Declined call	Chiamata rifiutata
-	Unanswered call	Chiamata senza risposta
+	Outgoing call	Chiamata in uscita
+call	In progress	In corso
+call	Declined	Rifiutata
+call	No answer	Senza risposta
+call	Missed	Persa
 	Room update	Aggiornamento della stanza
 	Image.png	Immagine.png
 

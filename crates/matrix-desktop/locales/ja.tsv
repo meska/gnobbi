@@ -593,9 +593,13 @@ menu	Bring All to Front	すべてを手前に移動
 	Message without text	テキストなしのメッセージ
 	Call	通話
 	Call back	かけ直す
-	Call ({duration})	通話（{duration}）
-	Declined call	拒否された通話
-	Unanswered call	応答のない通話
+	Outgoing call	発信
+	Incoming call	着信
+	Answer	応答
+call	In progress	通話中
+call	Declined	拒否
+call	No answer	応答なし
+call	Missed	不在着信
 	Room update	ルームの更新
 	Image.png	Image.png
 	invalid staging	無効なステージング

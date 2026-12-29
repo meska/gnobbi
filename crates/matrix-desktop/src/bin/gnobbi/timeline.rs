@@ -188,21 +188,35 @@ pub fn demo_call(n: usize, mine: bool, live: bool) -> matrix_engine::history::Hi
     }
 }
 
-/// `GNOBBI_EGUI_VIEW=call-rows`: missed, unanswered, declined, lasted, ours running, theirs ringing, as the timeline draws them.
+/// `GNOBBI_EGUI_VIEW=call-rows[-live|-group]`: the call bubbles between two messages, as the timeline draws them. Plain: every way a call
+/// ends, both ways; `-live`: calls still on; `-group`: a room with avatars, where nothing is offered.
 #[cfg(debug_assertions)]
-pub fn demo_call_rows(ui: &mut egui::Ui, t: &DesignTokens) {
+pub fn demo_call_rows(ui: &mut egui::Ui, state: &str, t: &DesignTokens) {
     let scope = matrix_domain::RoomScope { account_id: matrix_domain::AccountId::new(1), room_id: matrix_domain::RoomId::new("!demo:fixture.invalid") };
     let mut history = matrix_desktop::DemoHistory::new(scope, 0);
     use matrix_engine::status_line::{CallEnd, Status};
-    let calls = [(false, false, CallEnd::Unanswered), (true, false, CallEnd::Unanswered), (true, false, CallEnd::Declined), (false, false, CallEnd::Lasted(3725)), (true, true, CallEnd::Unknown), (false, true, CallEnd::Unknown)];
-    history.refresh_server(calls.into_iter().enumerate().map(|(i, (mine, live, end))| {
+    let group = state == "-rows-group";
+    let calls: &[(bool, bool, CallEnd)] = match state {
+        "-rows-live" => &[(false, true, CallEnd::Unknown), (true, true, CallEnd::Unknown), (false, false, CallEnd::Unanswered)],
+        "-rows-group" => &[(false, false, CallEnd::Unanswered), (true, false, CallEnd::Lasted(65)), (false, true, CallEnd::Unknown)],
+        _ => &[(false, false, CallEnd::Unanswered), (true, false, CallEnd::Unanswered), (true, false, CallEnd::Declined), (false, false, CallEnd::Lasted(65)), (true, false, CallEnd::Lasted(3725)), (false, false, CallEnd::Unknown)],
+    };
+    let said = |n: usize, outgoing: bool, body: &str| {
+        let mut e = demo_call(n, false, false);
+        (e.status, e.status_row, e.highlighted, e.outgoing, e.body) = (false, None, false, outgoing, body.into());
+        e
+    };
+    let mut events = vec![said(90, false, "Ci sentiamo dopo pranzo?")];
+    events.extend(calls.iter().enumerate().map(|(i, &(mine, live, end))| {
         let mut call = demo_call(i, mine, live);
         if let Some(row) = &mut call.status_row { row.status = Status::Call { mine, live, end }; }
         call
-    }).collect());
-    let mut acts = Acts { calls: CallOffer { answer: true, back: true, ringing: None }, ..Default::default() };
+    }));
+    events.push(said(91, true, "Va bene, ti chiamo io"));
+    history.refresh_server(events);
+    let mut acts = Acts { calls: CallOffer { answer: !group, back: !group, ringing: None }, ..Default::default() };
     for e in history.events() {
-        row(ui, e, &Default::default(), &Default::default(), &mut acts, None, (false, false), false, &[], &[], t);
+        row(ui, e, &Default::default(), &Default::default(), &mut acts, None, (false, false), group, &[], &[], t);
     }
 }
 
@@ -368,48 +382,87 @@ mod tests {
         }
     }
 
-    /// The timeline row of a call on a phone and on a desktop: the words on screen, and what a click on `press` reports.
-    #[test]
-    fn a_call_row_offers_answer_while_it_is_on_and_call_back_after() {
+    /// A call bubble on a phone and on a desktop, pressed in its middle (on «Answer» when it has one): the words on screen, the
+    /// middle of the bubble's words across the row (0 = left edge, 1 = right), «Answer» drawn, and what the press reports.
+    fn call_bubble(width: f32, (mine, live, ringing): (bool, bool, bool), end: matrix_engine::status_line::CallEnd, offer: bool) -> (String, f32, bool, Option<bool>) {
         let tokens = matrix_desktop::Theme::Dark.tokens();
-        let draw = |width: f32, mine: bool, live: bool, ringing: bool| {
-            let mut history = matrix_desktop::DemoHistory::new(matrix_domain::RoomScope { account_id: matrix_domain::AccountId::new(1), room_id: matrix_domain::RoomId::new("!r:t.invalid") }, 0);
-            history.refresh_server(vec![super::demo_call(0, mine, live)]);
-            let e = history.events()[0].clone();
-            let ctx = crate::icons::test_context();
-            let mut acts = super::Acts { calls: super::CallOffer { answer: true, back: true, ringing: ringing.then(|| "$call0:fixture.invalid".to_owned()) }, ..Default::default() };
-            let mut frame = |events: Vec<egui::Event>, acts: &mut super::Acts| {
-                let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 600.))), events, ..Default::default() };
-                let mut out = ctx.run_ui(input, |ui| { super::row(ui, &e, &Default::default(), &Default::default(), acts, None, (false, false), false, &[], &[], &tokens); });
-                out.textures_delta.clear();
-                out.shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some((t.galley.text().to_owned(), t.visual_bounding_rect())) } else { None }).collect::<Vec<_>>()
-            };
-            frame(vec![], &mut acts);
-            let seen = frame(vec![], &mut acts);
-            let words = [matrix_desktop::i18n::t("Answer"), matrix_desktop::i18n::t("Call back")];
-            let button = seen.iter().find(|(text, _)| words.contains(&text.as_str())).cloned();
-            if let Some((_, at)) = &button {
-                let pos = at.center();
-                let press = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
-                for events in [vec![egui::Event::PointerMoved(pos)], vec![press(true)], vec![press(false)]] {
-                    frame(events, &mut acts);
-                }
-            }
-            (seen.iter().map(|(text, _)| text.clone()).collect::<Vec<_>>().join("|"), button.map(|(text, _)| text), acts.call.map(|(_, answer)| answer))
+        let mut history = matrix_desktop::DemoHistory::new(matrix_domain::RoomScope { account_id: matrix_domain::AccountId::new(1), room_id: matrix_domain::RoomId::new("!r:t.invalid") }, 0);
+        let mut call = super::demo_call(0, mine, live);
+        call.status_row.as_mut().unwrap().status = matrix_engine::status_line::Status::Call { mine, live, end };
+        history.refresh_server(vec![call]);
+        let e = history.events()[0].clone();
+        let ctx = crate::icons::test_context();
+        crate::metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
+        let mut acts = super::Acts { calls: super::CallOffer { answer: offer, back: offer, ringing: ringing.then(|| "$call0:fixture.invalid".to_owned()) }, ..Default::default() };
+        let mut frame = |events: Vec<egui::Event>, acts: &mut super::Acts| {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 600.))), events, ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| { super::row(ui, &e, &Default::default(), &Default::default(), acts, None, (false, false), false, &[], &[], &tokens); });
+            out.textures_delta.clear();
+            out.shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some((t.galley.text().to_owned(), t.visual_bounding_rect())) } else { None }).collect::<Vec<_>>()
         };
+        frame(vec![], &mut acts);
+        let seen = frame(vec![], &mut acts);
+        let answer = seen.iter().find(|(text, _)| text == matrix_desktop::i18n::t("Answer")).map(|(_, at)| at.center());
         let t = matrix_desktop::i18n::t;
-        for width in [436., 1280.] {
-            let (line, button, pressed) = draw(width, false, true, false);
-            assert!(line.contains(&format!("{} · ", t("Incoming call"))), "with the time: {line}");
-            assert_eq!((button.as_deref(), pressed), (Some(t("Answer")), Some(true)));
-            let (line, button, pressed) = draw(width, false, false, false);
-            assert!(line.contains(&format!("{} · ", t("Call"))), "{line}");
-            assert_eq!((button.as_deref(), pressed), (Some(t("Call back")), Some(false)));
+        let title = seen.iter().find(|(text, _)| [t("Outgoing call"), t("Incoming call")].contains(&text.as_str())).expect("the title").1;
+        let pos = answer.unwrap_or(title.center());
+        let press = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        for events in [vec![egui::Event::PointerMoved(pos)], vec![press(true)], vec![press(false)]] {
+            frame(events, &mut acts);
+        }
+        (seen.iter().map(|(text, _)| text.clone()).collect::<Vec<_>>().join("|"), title.center().x / width, answer.is_some(), acts.call.map(|(_, answer)| answer))
+    }
+
+    #[test]
+    fn a_call_is_a_bubble_on_the_side_of_who_rang() {
+        use matrix_engine::status_line::CallEnd::*;
+        use matrix_desktop::i18n::{t, t_ctx};
+        for width in [291., 436., 1280.] {
+            for end in [Unknown, Unanswered, Declined, Lasted(65)] {
+                let (words, at, answer, pressed) = call_bubble(width, (true, false, false), end, true);
+                assert!(words.contains(t("Outgoing call")) && at > 0.5, "{width} {end:?}: ours on the far side: {words} at {at}");
+                assert_eq!((answer, pressed), (false, Some(false)), "{width} {end:?}: a press calls back");
+                let (words, at, answer, pressed) = call_bubble(width, (false, false, false), end, true);
+                assert!(words.contains(t("Incoming call")) && at < 0.5, "{width} {end:?}: theirs on the near side: {words} at {at}");
+                assert_eq!((answer, pressed), (false, Some(false)), "{width} {end:?}");
+            }
+            // How it went, after the time.
+            for (mine, end, detail) in [(true, Unanswered, t_ctx("call", "No answer")), (false, Unanswered, t_ctx("call", "Missed")), (true, Declined, t_ctx("call", "Declined")), (false, Lasted(65), "01:05")] {
+                let words = call_bubble(width, (mine, false, false), end, true).0;
+                assert!(words.contains(&format!(" · {detail}")), "{width}: {words}");
+                assert!(!words.contains(t("Call back")), "no wide button: {words}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_call_bubble_answers_while_the_call_is_on() {
+        use matrix_engine::status_line::CallEnd::Unknown;
+        for width in [291., 436., 1280.] {
+            assert_eq!(call_bubble(width, (false, true, false), Unknown, true).2, true, "{width}");
+            assert_eq!(call_bubble(width, (false, true, false), Unknown, true).3, Some(true), "{width}");
             // The ring is here before the caller's membership.
-            assert_eq!(draw(width, false, false, true).2, Some(true));
-            // Who called has nothing to answer.
-            assert_eq!(draw(width, true, true, false).1, None);
-            assert_eq!(draw(width, true, false, false).2, Some(false));
+            assert_eq!(call_bubble(width, (false, false, true), Unknown, true).3, Some(true), "{width}");
+            // Who called has nothing to answer, and a press of a call still on calls nobody.
+            let (_, _, answer, pressed) = call_bubble(width, (true, true, false), Unknown, true);
+            assert_eq!((answer, pressed), (false, None), "{width}");
+            // A chat that cannot be called (a group, a call of ours running): the bubble only tells.
+            assert_eq!(call_bubble(width, (false, false, false), Unknown, false).3, None, "{width}");
+            assert_eq!(call_bubble(width, (false, true, false), Unknown, false).2, false, "{width}");
+        }
+    }
+
+    /// WCAG contrast of the arrow of an answered call on both bubbles of every theme: a graphic, 3:1.
+    #[test]
+    fn the_arrow_of_an_answered_call_shows_on_both_bubbles_of_every_theme() {
+        let lum = |c: egui::Color32| { let l = |v: u8| { let v = v as f32 / 255.; if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) } }; 0.2126 * l(c.r()) + 0.7152 * l(c.g()) + 0.0722 * l(c.b()) };
+        for theme in matrix_desktop::Theme::ALL {
+            let t = theme.tokens();
+            for bubble in [t.surface, t.outgoing] {
+                let (a, b) = (lum(super::call_made(crate::list::rgb(bubble))), lum(crate::list::rgb(bubble)));
+                let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+                assert!(ratio >= 3., "{} bubble {bubble:06x}: {ratio:.2}", theme.label());
+            }
         }
     }
 
@@ -1560,28 +1613,124 @@ fn read_circles(ui: &mut egui::Ui, readers: &[crate::touch_menu::Reader], avatar
     }
 }
 
+/// The disc of the «call back» icon at the end of a call bubble; the whole bubble is the target.
+const CALL_DISC: f32 = 32.;
+/// Arrow of an answered call on a dark and on a light bubble: 3:1 on both bubbles of every theme (tested).
+// shortcut: two fixed greens picked by the bubble's lightness, no design token; upgrade to a `success` token when another screen needs green.
+const CALL_MADE: [Color32; 2] = [Color32::from_rgb(0x5f, 0xd0, 0x7a), Color32::from_rgb(0x1a, 0x7f, 0x37)];
+
+fn call_made(bubble: Color32) -> Color32 {
+    let light = 299 * bubble.r() as u32 + 587 * bubble.g() as u32 + 114 * bubble.b() as u32 > 128_000;
+    CALL_MADE[light as usize]
+}
+
+/// A call is a bubble on the side of who rang, in the colours of that side's messages: who rang, then an arrow (out or in; red when
+/// nobody talked, green when they did), the time and how it went. A press calls back; while it is on, «Answer» is in the bubble.
+fn call_row(ui: &mut egui::Ui, e: &DemoEvent, id: &matrix_domain::EventId, (mine, live, end): (bool, bool, matrix_engine::status_line::CallEnd), avatars: &Avatars, acts: &mut Acts, group: bool, t: &DesignTokens) {
+    use matrix_desktop::row_text::CallTone;
+    let m = crate::metrics::get();
+    let (title, detail, tone) = matrix_desktop::row_text::call_lines(mine, live, end);
+    let said = matrix_desktop::row_text::status_with_time(&detail.as_ref().map_or(title.clone(), |d| format!("{title} · {d}")), &e.time);
+    let detail = matrix_desktop::row_text::status_with_time(&e.time, detail.as_deref().unwrap_or_default());
+    // Who rang has nothing to answer while it rings. true: answer; false: call back.
+    let action = if !live { acts.calls.back.then_some(false) } else { (!mine && acts.calls.answer).then_some(true) };
+    let column = group && !mine;
+    let inner = bubble_max(ui.available_width(), column) - 2. * PAD_X;
+    let fill = rgb(if mine { t.outgoing } else { t.surface });
+    let layout = if mine { crate::dir::row_rev(Align::TOP) } else { crate::dir::row(Align::TOP) };
+    ui.with_layout(layout, |ui| {
+        ui.add_space(12.);
+        let column = column.then(|| {
+            let rect = ui.allocate_exact_size(Vec2::splat(32.), egui::Sense::hover()).0;
+            ui.add_space(8.);
+            rect
+        });
+        let arrow = m.secondary;
+        let lay = |text: String, size: f32, color: Color32, width: f32| ui.painter().layout(text, egui::FontId::proportional(size), color, width);
+        let (title, detail) = (lay(title, BODY, rgb(t.text), inner), lay(detail, m.secondary, rgb(t.secondary), inner - arrow - 4.));
+        let text = Vec2::new(title.size().x.max(arrow + 4. + detail.size().x), title.size().y + 2. + detail.size().y);
+        let label = i18n::t("Answer");
+        let act = match action {
+            Some(true) => {
+                let high = crate::metrics::button();
+                Vec2::new((ui.painter().layout_no_wrap(label.to_owned(), egui::TextStyle::Button.resolve(ui.style()), Color32::WHITE).size().x + 4. * m.gap).max(2. * high).min(inner), high)
+            }
+            Some(false) => Vec2::splat(CALL_DISC),
+            None => Vec2::ZERO,
+        };
+        // The button goes under the words where both do not fit on one line (a phone at a large text size).
+        let stacked = action.is_some() && text.x + PAD_X + act.x > inner;
+        let size = if stacked { Vec2::new(text.x.max(act.x), text.y + m.gap + act.y) } else { Vec2::new(text.x + if action.is_some() { PAD_X + act.x } else { 0. }, text.y.max(act.y)) };
+        let frame = egui::Frame::NONE.fill(fill).corner_radius(ROUND).inner_margin(egui::Margin::symmetric(PAD_X as i8, PAD_Y as i8)).show(ui, |ui| {
+            let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+            let bubble = rect.expand2(Vec2::new(PAD_X, PAD_Y));
+            let resp = ui.interact(bubble, ui.scope_id().with(("call", &e.id.id)), if action == Some(false) { egui::Sense::click() } else { egui::Sense::hover() });
+            let back = i18n::t("Call back");
+            resp.widget_info(|| if action == Some(false) { egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("{said}. {back}")) } else { egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &said) });
+            let resp = crate::metrics::clickable(resp);
+            if resp.has_focus() {
+                ui.painter().rect_stroke(bubble, ROUND, egui::Stroke::new(1.5, rgb(t.accent)), egui::StrokeKind::Inside);
+            }
+            // LTR maths; `flip` puts every piece on its side.
+            let top = if stacked { rect.top() } else { rect.center().y - text.y / 2. };
+            let at = |x: f32, y: f32, w: f32| crate::dir::place(rect, egui::pos2(rect.left() + x, y), w);
+            ui.painter().galley(at(0., top, title.size().x), title.clone(), rgb(t.text));
+            let line = top + title.size().y + 2.;
+            ui.painter().galley(at(arrow + 4., line, detail.size().x), detail.clone(), rgb(t.secondary));
+            let ink = match tone { CallTone::Lost => rgb(t.error), CallTone::Made => call_made(fill), CallTone::Plain => rgb(t.secondary) };
+            let cell = crate::dir::flip(rect, egui::Rect::from_min_size(egui::pos2(rect.left(), line + (detail.rows.first().map_or(arrow, |r| r.rect().height()) - arrow) / 2.), Vec2::splat(arrow)));
+            call_arrow(ui.painter(), cell, !crate::dir::rtl(), mine, ink);
+            let slot = crate::dir::flip(rect, if stacked { egui::Rect::from_min_size(egui::pos2(rect.left(), rect.bottom() - act.y), Vec2::new(rect.width(), act.y)) } else { egui::Rect::from_min_size(egui::pos2(rect.right() - act.x, rect.center().y - act.y / 2.), act) });
+            match action {
+                Some(true) => {
+                    let accent = rgb(t.accent);
+                    if crate::invite::button(ui, slot, label, accent, rgb(t.on_accent), accent, true, t) { acts.call = Some((id.clone(), true)); }
+                }
+                Some(false) => {
+                    let disc = egui::Rect::from_center_size(slot.center(), Vec2::splat(CALL_DISC));
+                    if resp.hovered() { ui.painter().rect_filled(disc, CALL_DISC / 2., rgb(t.accent).gamma_multiply(0.16)); }
+                    crate::icons::paint(ui.painter(), disc.center(), crate::icons::Icon::Phone, resp.hovered(), m.icon, rgb(t.accent));
+                    if resp.clicked() && !resp.long_touched() { acts.call = Some((id.clone(), false)); }
+                }
+                None => {}
+            }
+        });
+        if let (Some(column), Some(s)) = (column, &e.sender) {
+            let initials: String = s.name.as_deref().unwrap_or(&s.id).trim_start_matches('@').chars().take(2).collect::<String>().to_uppercase();
+            let rect = egui::Rect::from_min_size(egui::pos2(column.left(), frame.response.rect.bottom() - 32.), Vec2::splat(32.));
+            paint_avatar(ui, rect, &crate::avatar::lookup(avatars, s.avatar.as_deref()), &initials, 12., t);
+            sender_link(ui.interact(rect, ui.scope_id().with(("sender", &e.id.id)), egui::Sense::click()), &s.id, None, acts);
+        }
+        crate::layout_boxes::mark(ui, frame.response.rect, crate::layout_boxes::Kind::Bubble);
+    });
+}
+
+/// A diagonal arrow in `cell`: pointing up and away for a call made, down and back for one received. `right`: the side it leans to.
+fn call_arrow(p: &egui::Painter, cell: egui::Rect, right: bool, out: bool, color: Color32) {
+    let r = cell.shrink(2.);
+    let (near, far) = if right { (r.left(), r.right()) } else { (r.right(), r.left()) };
+    let (tail, tip) = if out { (egui::pos2(near, r.bottom()), egui::pos2(far, r.top())) } else { (egui::pos2(far, r.top()), egui::pos2(near, r.bottom())) };
+    let stroke = egui::Stroke::new(1.5, color);
+    let head = 0.6 * (tail - tip);
+    p.line_segment([tail, tip], stroke);
+    p.line_segment([tip, tip + Vec2::new(head.x, 0.)], stroke);
+    p.line_segment([tip, tip + Vec2::new(0., head.y)], stroke);
+}
+
 fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars, acts: &mut Acts, label: Option<&str>, (above, below): (bool, bool), group: bool, album: &[DemoEvent], readers: &[crate::touch_menu::Reader], t: &DesignTokens) -> (Option<egui::Pos2>, bool, bool) {
     if e.status {
         // Quiet centred line: small round avatar + grey text, no bubble.
         let size = crate::metrics::get().secondary;
         let avail = ui.available_width();
         let gap = crate::metrics::get().gap;
-        // A line longer than the column wraps inside it: unwrapped, it would widen the whole timeline past the visible edge.
-        let ringing = |id: &str| acts.calls.ringing.as_deref() == Some(id);
-        let call = match (&e.status_row, &e.id.id) {
-            (Some(r), matrix_domain::TimelineId::Server(id)) => match r.status {
-                matrix_engine::status_line::Status::Call { mine, live, .. } => Some((id, mine, live || ringing(id.as_str()))),
-                _ => None,
-            },
-            _ => None,
-        };
-        let status_text = match (&e.status_row, call) {
+        if let (Some(r), matrix_domain::TimelineId::Server(id)) = (&e.status_row, &e.id.id) && let matrix_engine::status_line::Status::Call { mine, live, end } = r.status {
             // The ring says it first: the membership that makes the row live may still be on its way.
-            (Some(_), Some((_, false, true))) => i18n::t("Incoming call").to_owned(),
-            (Some(r), _) => matrix_desktop::row_text::status_row_text(r),
-            (None, _) => e.text.clone(),
-        };
-        let status_text = if call.is_some() { matrix_desktop::row_text::status_with_time(&status_text, &e.time) } else { status_text };
+            let live = live || acts.calls.ringing.as_deref() == Some(id.as_str());
+            call_row(ui, e, id, (mine, live, end), avatars, acts, group, t);
+            return (None, false, false);
+        }
+        // A line longer than the column wraps inside it: unwrapped, it would widen the whole timeline past the visible edge.
+        let status_text = e.status_row.as_ref().map_or_else(|| e.text.clone(), matrix_desktop::row_text::status_row_text);
         let status_text = crate::list::clean_single_line(&status_text);
         let lead = if e.sender.is_some() { 18. } else { 0. };
         let text_w = ui.painter().layout(status_text.clone(), egui::FontId::proportional(size), Color32::WHITE, (avail - lead - 2. * gap).max(40.)).size().x;
@@ -1596,21 +1745,6 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
             // A point of slack: the label must not wrap a line the measure above kept whole.
             ui.allocate_ui(Vec2::new(text_w + 1., 0.), |ui| ui.add(egui::Label::new(RichText::new(status_text).size(size).color(rgb(t.secondary))).wrap()));
         });
-        if let Some((id, mine, live)) = call {
-            // Who rang has nothing to answer while it rings.
-            let button = if !live { acts.calls.back.then_some((false, i18n::t("Call back"))) } else { (!mine && acts.calls.answer).then(|| (true, i18n::t("Answer"))) };
-            if let Some((answer, label)) = button {
-                let high = crate::metrics::button();
-                let wide = (ui.painter().layout_no_wrap(label.to_owned(), egui::TextStyle::Button.resolve(ui.style()), Color32::WHITE).size().x + 4. * gap).min(avail);
-                let (row, _) = ui.allocate_exact_size(Vec2::new(avail, high), egui::Sense::hover());
-                let rect = egui::Rect::from_center_size(row.center(), Vec2::new(wide.max(2. * high), high));
-                let accent = rgb(t.accent);
-                let (fill, ink) = if answer { (accent, rgb(t.on_accent)) } else { (Color32::TRANSPARENT, accent) };
-                if crate::invite::button(ui, rect, label, fill, ink, accent, true, t) {
-                    acts.call = Some((id.clone(), answer));
-                }
-            }
-        }
         return (None, false, false);
     }
     if e.redacted {

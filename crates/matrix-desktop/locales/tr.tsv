@@ -594,9 +594,13 @@ menu	Bring All to Front	Tümünü öne getir
 	Message without text	Metinsiz mesaj
 	Call	Arama
 	Call back	Geri ara
-	Call ({duration})	Arama ({duration})
-	Declined call	Reddedilen arama
-	Unanswered call	Cevapsız arama
+	Outgoing call	Giden arama
+	Incoming call	Gelen arama
+	Answer	Yanıtla
+call	In progress	Sürüyor
+call	Declined	Reddedildi
+call	No answer	Cevap yok
+call	Missed	Cevapsız
 	Room update	Oda güncellemesi
 	Image.png	Image.png
 	invalid staging	geçersiz staging

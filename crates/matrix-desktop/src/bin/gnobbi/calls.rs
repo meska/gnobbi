@@ -367,7 +367,7 @@ pub fn demo(ctx: &egui::Context, t: &DesignTokens) {
         "-sharing" => Some(Phase::Talking { secs: 312, muted: false, unreachable: false }),
         "-unsupported" => Some(Phase::Failed(CallError::ServerUnsupported)),
         "-in" | "-in-long" => None,
-        "-rows" => None,
+        "-rows" | "-rows-live" | "-rows-group" => None,
         _ => return,
     };
     let name = if state.ends_with("-long") { "Maria Antonietta Degli Esposti Venturini (parrocchia di San Giovanni)" } else { "Anna Bianchi" };
@@ -398,8 +398,8 @@ pub fn demo(ctx: &egui::Context, t: &DesignTokens) {
         }
         egui::CentralPanel::default().frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(12, 10))).show(&mut ui, |ui| {
             ui.spacing_mut().item_spacing.y = 8.;
-            if state == "-rows" {
-                return crate::timeline::demo_call_rows(ui, t);
+            if state.starts_with("-rows") {
+                return crate::timeline::demo_call_rows(ui, state, t);
             }
             for (outgoing, text) in [(false, "Ciao, ci sentiamo dopo pranzo?"), (true, "Va bene, ti chiamo io"), (false, "Perfetto")] {
                 ui.with_layout(egui::Layout::top_down(if outgoing { egui::Align::Max } else { egui::Align::Min }), |ui| {
@@ -410,7 +410,7 @@ pub fn demo(ctx: &egui::Context, t: &DesignTokens) {
             }
         });
     });
-    if phase.is_none() && state != "-rows" {
+    if phase.is_none() && !state.starts_with("-rows") {
         ring(ctx, &Ring { name, picture: &Avatar::Missing, initials: &initials, color: 0x4a7fb5 }, t);
     }
 }

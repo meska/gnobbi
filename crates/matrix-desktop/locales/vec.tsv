@@ -162,9 +162,11 @@ menu	Paste	Incola
 	Brightness	Ciarore
 	Call	Ciamada
 	Call back	Ciama indrìo
-	Call ({duration})	Ciamada ({duration})
-	Declined call	Ciamada rifiutada
-	Unanswered call	Ciamada sensa risposta
+	Outgoing call	Ciamada in partensa
+call	In progress	In corsa
+call	Declined	Rifiutada
+call	No answer	Sensa risposta
+call	Missed	Persa
 	Camera	Foto-camera
 	Can't write to this location	No se pol scrìvare in sto posto
 	Cancel request	Anula la richiesta

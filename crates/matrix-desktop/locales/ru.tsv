@@ -663,9 +663,11 @@ menu	Bring All to Front	Все окна — на передний план
 	Message without text	Сообщение без текста
 	Call	Звонок
 	Call back	Перезвонить
-	Call ({duration})	Звонок ({duration})
-	Declined call	Отклонённый звонок
-	Unanswered call	Звонок без ответа
+	Outgoing call	Исходящий звонок
+call	In progress	Идёт
+call	Declined	Отклонён
+call	No answer	Нет ответа
+call	Missed	Пропущен
 	Room update	Обновление комнаты
 	Image.png	Image.png
 
