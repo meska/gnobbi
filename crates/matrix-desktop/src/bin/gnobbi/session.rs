@@ -7081,13 +7081,15 @@ mod leave_tests {
     /// One step of the user on a desktop, then the video that follows has been read and plays.
     fn step(a: &mut Autoplay, screen: &mut Screen, way: Way, newer: bool) {
         let middle = egui::pos2(640., 300.);
+        // Right-to-left mirrors it all: the newer videos are on the right.
+        let side: f32 = if i18n::rtl() { -1. } else { 1. };
         match way {
             Way::Arrows => {
                 let at = screen.find(i18n::t(if newer { "Previous" } else { "Next" })).expect("the arrow on screen").center();
                 screen.drag(a, at, at);
             }
             Way::Keys => {
-                let key = if newer { egui::Key::ArrowLeft } else { egui::Key::ArrowRight };
+                let key = if newer != i18n::rtl() { egui::Key::ArrowLeft } else { egui::Key::ArrowRight };
                 screen.frame(a, vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
                 screen.settle(a);
             }
@@ -7095,13 +7097,13 @@ mod leave_tests {
                 screen.frame(a, vec![egui::Event::PointerMoved(middle)]);
                 // Two fingers: a run of small moves, then the momentum that follows them: one step in all.
                 for _ in 0..20 {
-                    let delta = egui::vec2(if newer { 12. } else { -12. }, 1.);
+                    let delta = egui::vec2(side * if newer { 12. } else { -12. }, 1.);
                     screen.frame(a, vec![egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta, phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: Default::default() }]);
                 }
                 // The fingers are off: the next gesture is a new one.
                 for _ in 0..8 { screen.frame(a, vec![]); }
             }
-            Way::Drag => screen.drag(a, middle, middle + egui::vec2(if newer { 200. } else { -200. }, 0.)),
+            Way::Drag => screen.drag(a, middle, middle + egui::vec2(side * if newer { 200. } else { -200. }, 0.)),
         }
         a.deliver(true);
         screen.settle(a);
@@ -7109,9 +7111,10 @@ mod leave_tests {
 
     #[test]
     fn every_desktop_step_turns_autoplay_and_its_arrow() {
-        for window in [false, true] {
+        for (language, window) in [("en", false), ("en", true), ("he", false), ("he", true)] {
+            i18n::apply(i18n::Preference::Fixed(language), None);
             for way in [Way::Arrows, Way::Keys, Way::Trackpad, Way::Drag] {
-                let case = format!("{way:?}, separate window {window}");
+                let case = format!("{way:?}, {language}, separate window {window}");
                 let mut a = autoplay_on(&["$a", "$b", "$c", "$d", "$e"], 2, false);
                 if window {
                     a.s.shared.as_mut().unwrap().in_window = true;
@@ -7122,6 +7125,8 @@ mod leave_tests {
                 let mut screen = Screen::default();
                 screen.settle(&mut a);
                 assert!(!screen.newer(), "{case}: older until a step");
+                let x = |label| screen.find(i18n::t(label)).expect("the arrow on screen").center().x;
+                assert_eq!(x("Previous") > x("Next"), i18n::rtl(), "{case}: previous is on the side reading starts from");
                 step(&mut a, &mut screen, way, true);
                 assert_eq!((a.at(), screen.newer()), ("$b", true), "{case}");
                 a.end();
@@ -7134,6 +7139,7 @@ mod leave_tests {
                 assert_eq!(a.at(), "$c", "{case}");
             }
         }
+        i18n::apply(i18n::Preference::Fixed("en"), None);
     }
 
     #[test]

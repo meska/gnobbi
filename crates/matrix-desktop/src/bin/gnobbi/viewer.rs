@@ -205,6 +205,11 @@ impl SideScroll {
     }
 }
 
+/// Sideways direction of the steps: right-to-left mirrors drags and scrolls like the arrows and keys.
+fn ahead() -> f32 {
+    if crate::dir::rtl() { -1. } else { 1. }
+}
+
 /// What a finished drag of `d` (moving at `vx` pt/s when let go) means at normal size: sideways steps to the next or previous
 /// picture (left = next), far enough or a quick flick in that direction (touch only); a long vertical one closes (touch only: a mouse drag
 /// is not a gesture to dismiss with).
@@ -543,8 +548,9 @@ impl Viewer {
         let (previous, next) = if self.avatar { (None, None) } else { around(items, &self.id) };
         let mut action = Action::None;
         let key = |k| ctx.input(|i| i.key_pressed(k));
-        if key(egui::Key::ArrowLeft) && let Some(p) = previous { action = Action::Go(p.clone()); }
-        if key(egui::Key::ArrowRight) && let Some(n) = next { action = Action::Go(n.clone()); }
+        let (back, on) = if crate::dir::rtl() { (egui::Key::ArrowRight, egui::Key::ArrowLeft) } else { (egui::Key::ArrowLeft, egui::Key::ArrowRight) };
+        if key(back) && let Some(p) = previous { action = Action::Go(p.clone()); }
+        if key(on) && let Some(n) = next { action = Action::Go(n.clone()); }
         // The left-edge back swipe of the chat below does not start under an open viewer: there it steps back.
         crate::mobile::cancel_back_drag(ctx);
         let titlebar = self.titlebar();
@@ -665,7 +671,7 @@ impl Viewer {
                 let reach = crate::mobile::target(TOUCH_CONTROL);
                 for (item, side, icon, label) in [(previous, media.left_center() + egui::vec2(reach / 2. + 4., 0.), crate::icons::Icon::CaretLeft, i18n::t("Previous")), (next, media.right_center() - egui::vec2(reach / 2. + 4., 0.), crate::icons::Icon::CaretRight, i18n::t("Next"))] {
                     if let Some(item) = item {
-                        let rect = egui::Rect::from_center_size(side, egui::Vec2::splat(reach));
+                        let rect = egui::Rect::from_center_size(crate::dir::flip_pos(media, side), egui::Vec2::splat(reach));
                         mark(ui, rect);
                         let id = ui.id().with(("step", label));
                         let step = if float { disc_button(ui, rect, id, icon, false, label) } else { crate::icons::button_at(ui, rect, id, icon, false, crate::metrics::get().icon, label, None, true, 1.) };
@@ -857,7 +863,7 @@ impl Viewer {
             egui::Event::MouseWheel { unit, delta, modifiers, .. } if delta.x.abs() > delta.y.abs() && !modifiers.command => Some(if *unit == egui::MouseWheelUnit::Point { delta.x } else { delta.x * SWIPE }),
             _ => None,
         }).sum::<f32>(), i.time));
-        let step = if side != 0. && resp.hovered() { self.side.add(side, now) } else { Swipe::None };
+        let step = if side != 0. && resp.hovered() { self.side.add(side * ahead(), now) } else { Swipe::None };
         let wheel = if now - self.side.at <= SIDE_GAP && self.side.sum != 0. { 0. } else { wheel };
         if self.zoom == 1. {
             match step {
@@ -892,7 +898,7 @@ impl Viewer {
             let moved = std::mem::take(&mut self.drag);
             let vx = ui.input(|i| i.pointer.velocity().x);
             if self.zoom == 1. && !self.pinched {
-                match swipe(moved, vx, phone) {
+                match swipe(egui::vec2(moved.x * ahead(), moved.y), vx * ahead(), phone) {
                     Swipe::Next => if let Some(n) = next { *action = Action::Go(n.clone()); },
                     Swipe::Previous => if let Some(p) = previous { *action = Action::Go(p.clone()); },
                     Swipe::Close => *action = Action::Close,
@@ -920,7 +926,7 @@ fn autoplay_switch(ui: &mut egui::Ui, corner: egui::Pos2, room: f32, on: bool, n
     mark(ui, rect);
     // Text first, then the arrow and the switch; they all trade sides in a right-to-left language.
     let mirrored = |r: egui::Rect| egui::Rect::from_center_size(crate::dir::flip_pos(rect, r.center()), r.size());
-    // The newer videos are the «previous» ones, on the left.
+    // The newer videos are the «previous» ones: on the left, and on the right where `icons::paint` mirrors the arrow.
     let (icon, way) = if newer { (crate::icons::Icon::ArrowLeft, i18n::t("Autoplay towards newer videos")) } else { (crate::icons::Icon::ArrowRight, i18n::t("Autoplay towards older videos")) };
     let at = mirrored(egui::Rect::from_center_size(egui::pos2(rect.right() - pad - track.x - gap - arrow / 2., rect.center().y), egui::Vec2::splat(arrow)));
     // Under the pill, so that it takes no click: it is only there to be read.
