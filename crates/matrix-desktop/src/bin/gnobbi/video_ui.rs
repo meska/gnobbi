@@ -160,12 +160,12 @@ impl VideoUi {
     }
 
     /// One frame: `seen` are the downloaded video bubbles drawn on screen (nothing while the app is suspended).
-    /// True once when the viewer's video turns out to play without its sound.
-    pub fn frame(&mut self, ctx: &egui::Context, seen: &[String]) -> bool {
+    /// Once, when the viewer's video turns out to play without its sound or without its pictures: the line that says so (an `i18n` key).
+    pub fn frame(&mut self, ctx: &egui::Context, seen: &[String]) -> Option<&'static str> {
         // The preference switched on: nothing is on screen for the in-app player, so what plays is released.
         let seen = if self.system { &[] } else { seen };
         if !self.supported && !self.system {
-            return false;
+            return None;
         }
         self.logic.set_reduce_motion(crate::mobile::reduce_motion());
         let visible: Vec<Visible> = seen.iter().map(|key| Visible { key: key.clone(), downloaded: self.has(key) }).collect();
@@ -192,7 +192,7 @@ impl VideoUi {
             Surface::Inline => seen.contains(key),
             Surface::Fullscreen => full.as_deref() == Some(key),
         });
-        polled.silent
+        if polled.blind { Some("Video not supported") } else { polled.silent.then_some("Sound not supported") }
     }
 
     /// The picture of a bubble's video once it plays; until then the thumbnail stays.
@@ -305,6 +305,7 @@ mod tests {
         log: Vec<String>,
         dropped: bool,
         silent: bool,
+        blind: bool,
     }
 
     struct Fake(Rc<RefCell<State>>);
@@ -315,6 +316,7 @@ mod tests {
         fn mute(&self, m: bool) { let mut s = self.0.borrow_mut(); s.muted = Some(m); s.log.push(format!("mute {m}")) }
         fn muted(&self) -> Option<bool> { self.0.borrow().muted }
         fn silent(&self) -> bool { self.0.borrow().silent }
+        fn blind(&self) -> bool { self.0.borrow().blind }
         fn set_looping(&self, on: bool) { self.0.borrow_mut().log.push(format!("loop {on}")) }
         fn seek(&self, t: f64) { self.0.borrow_mut().log.push(format!("seek {t}")) }
         fn position(&self) -> f64 { 1. }
@@ -417,11 +419,23 @@ mod tests {
         let (mut ui, state) = rig();
         state.borrow_mut().silent = true;
         ui.put("a", vec![1u8].into());
-        assert!(!(0..3).any(|_| ui.frame(&ctx, &["a".into()])), "a bubble plays muted anyway");
+        assert!(!(0..3).any(|_| ui.frame(&ctx, &["a".into()]).is_some()), "a bubble plays muted anyway");
         ui.open_fullscreen("a", None);
-        let said = (0..4).filter(|_| ui.frame(&ctx, &[])).count();
-        assert_eq!(said, 1);
+        let said: Vec<_> = (0..4).filter_map(|_| ui.frame(&ctx, &[])).collect();
+        assert_eq!(said, ["Sound not supported"]);
         assert!(ui.fullscreen().is_some(), "the video still plays");
+    }
+
+    #[test]
+    fn a_viewer_video_without_its_pictures_says_so_once() {
+        let ctx = crate::icons::test_context();
+        let (mut ui, state) = rig();
+        state.borrow_mut().blind = true;
+        ui.put("a", vec![1u8].into());
+        ui.open_fullscreen("a", None);
+        let said: Vec<_> = (0..4).filter_map(|_| ui.frame(&ctx, &[])).collect();
+        assert_eq!(said, ["Video not supported"]);
+        assert!(ui.fullscreen().is_some(), "the sound plays");
     }
 
     #[test]

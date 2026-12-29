@@ -34,7 +34,7 @@ unsafe impl GlobalAlloc for Counting {
 static ALLOCATOR: Counting = Counting;
 
 /// `work` within one second and 64 MB.
-fn cheap<T>(what: &str, work: impl FnOnce() -> T) -> T {
+pub(crate) fn cheap<T>(what: &str, work: impl FnOnce() -> T) -> T {
     LIVE.set((0, 0));
     let start = Instant::now();
     let result = work();

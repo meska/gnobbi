@@ -15,6 +15,8 @@ pub trait Playback {
     fn muted(&self) -> Option<bool> { None }
     /// The file's sound was left out (see `VideoPlayer::silent`).
     fn silent(&self) -> bool { false }
+    /// The file's pictures were left out (see `VideoPlayer::blind`).
+    fn blind(&self) -> bool { false }
     fn set_looping(&self, on: bool);
     fn seek(&self, seconds: f64);
     fn position(&self) -> f64;
@@ -38,6 +40,7 @@ impl Playback for VideoPlayer {
     fn pause(&self) { VideoPlayer::pause(self) }
     fn mute(&self, muted: bool) { VideoPlayer::mute(self, muted) }
     fn silent(&self) -> bool { VideoPlayer::silent(self) }
+    fn blind(&self) -> bool { VideoPlayer::blind(self) }
     fn set_looping(&self, on: bool) { VideoPlayer::set_looping(self, on) }
     fn seek(&self, seconds: f64) { VideoPlayer::seek(self, seconds) }
     fn position(&self) -> f64 { VideoPlayer::position(self) }
@@ -71,6 +74,8 @@ pub struct Polled {
     pub frames: Vec<(Surface, String, Frame)>,
     /// The fullscreen video that just loaded plays without its file's sound.
     pub silent: bool,
+    /// The fullscreen video that just loaded plays its sound alone.
+    pub blind: bool,
     /// Ask for the next repaint after this long; `None` when no player is alive.
     pub repaint_after: Option<Duration>,
 }
@@ -169,6 +174,7 @@ impl Backend {
             if !e.loaded && e.player.ready() {
                 e.loaded = true;
                 out.silent |= *surface == Surface::Fullscreen && e.player.silent();
+                out.blind |= *surface == Surface::Fullscreen && e.player.blind();
                 cmds.extend(logic.loaded(*surface, key));
             }
             if e.loaded {

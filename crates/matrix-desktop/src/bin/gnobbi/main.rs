@@ -878,6 +878,8 @@ fn notice_toast(ctx: &egui::Context, notice: &str) {
         .fixed_pos(egui::pos2(screen.center().x, screen.bottom() - 88.)).show(ctx, |ui| {
             ui.set_max_width(screen.width() - 32.);
             egui::Frame::popup(ui.style()).show(ui, |ui| ui.label(notice));
+            // Above the viewer too, which is in the same order and may be newer.
+            ui.ctx().move_to_top(ui.layer_id());
         });
 }
 
@@ -2697,7 +2699,9 @@ impl App {
                 // Notices and a full recording are handled in every room, the replaced one included.
                 let copied = i18n::t("Image copied");
                 let brief = if s.notice.as_deref() == Some(copied) { copied } else { i18n::t("Saved") };
-                if let Some(remaining) = s.expire_notice(brief, std::time::Instant::now(), ui.input(|i| i.pointer.any_pressed())) {
+                // With the viewer on top the notice is the viewer's to draw.
+                if (s.viewer.is_none() || s.viewer_in_window())
+                    && let Some(remaining) = s.expire_notice(brief, std::time::Instant::now(), ui.input(|i| i.pointer.any_pressed())) {
                     if let Some(notice) = &s.notice { notice_toast(ui.ctx(), notice); }
                     ui.ctx().request_repaint_after(remaining);
                 }

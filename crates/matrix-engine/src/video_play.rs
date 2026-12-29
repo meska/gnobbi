@@ -45,6 +45,7 @@ impl VideoPlayer {
     /// The pictures carry no sound yet.
     pub fn mute(&self, _muted: bool) {}
     pub fn silent(&self) -> bool { false }
+    pub fn blind(&self) -> bool { false }
     pub fn frame(&self) -> Option<Frame> { self.mf.frame() }
 }
 
@@ -72,6 +73,8 @@ impl VideoPlayer {
     pub fn mute(&self, muted: bool) { self.av.mute(muted) }
     /// The file has a sound that could not be taken: the pictures play without it. Known once `duration` is.
     pub fn silent(&self) -> bool { self.av.silent() }
+    /// The file has pictures that cannot be shown here: its sound plays alone. Known once `duration` is.
+    pub fn blind(&self) -> bool { self.av.blind() }
     pub fn muted(&self) -> bool { self.av.muted() }
     /// The AVPlayer itself, for AVKit's controller to show (the same player: the video stays in memory).
     pub fn av_player(&self) -> objc2::rc::Retained<objc2::runtime::AnyObject> { self.av.player_object() }
@@ -93,6 +96,7 @@ impl VideoPlayer {
     pub fn seek(&self, _seconds: f64) {}
     pub fn mute(&self, _muted: bool) {}
     pub fn silent(&self) -> bool { false }
+    pub fn blind(&self) -> bool { false }
     pub fn frame(&self) -> Option<Frame> { None }
 }
 
@@ -117,7 +121,7 @@ impl VideoPlayer {
 #[cfg(any(target_os = "ios", target_os = "macos"))]
 mod av {
     use super::{byte_range, container, Frame};
-    use crate::{video_orientation::{orientation, Orientation}, video_pixels::{rgba, Rect}};
+    use crate::{video_orientation::{orientation, Orientation}, video_pixels::{rgba, Rect}, video_webm::Left};
     use dispatch2::DispatchQueue;
     use objc2::{define_class, msg_send, rc::Retained, runtime::{AnyObject, NSObject, ProtocolObject}, AnyThread, DefinedClass, MainThreadMarker};
     use objc2_av_foundation::{AVAssetResourceLoader, AVAssetResourceLoaderDelegate, AVAssetResourceLoadingRequest, AVPlayer, AVPlayerActionAtItemEnd, AVPlayerItem, AVPlayerItemStatus, AVPlayerItemVideoOutput, AVURLAsset};
@@ -188,6 +192,8 @@ mod av {
         stop: Arc<AtomicBool>,
         /// Set by the conversion that had to leave the sound out.
         silent: Arc<AtomicBool>,
+        /// Set by the conversion that had to leave the pictures out.
+        blind: Arc<AtomicBool>,
     }
 
     fn seconds(t: CMTime) -> f64 {
@@ -207,18 +213,21 @@ mod av {
             let mtm = MainThreadMarker::new()?;
             let stop = Arc::new(AtomicBool::new(false));
             let silent = Arc::new(AtomicBool::new(false));
+            let blind = Arc::new(AtomicBool::new(false));
             // VP8 and Vorbis are converted off the main thread and the player waits for it; anything else is ready now.
             let slow = crate::video_webm::is_slow(&bytes);
             let (ext, how, media): (_, _, Media) = if slow {
-                let (stop, silent) = (stop.clone(), silent.clone());
+                let (stop, silent, blind) = (stop.clone(), silent.clone(), blind.clone());
                 ("mp4", Orientation::default(), LazyLock::new(Box::new(move || {
-                    let (bytes, mute) = crate::video_webm::playable(bytes, &stop, true)?;
-                    silent.store(mute, Ordering::Relaxed);
+                    let (bytes, left) = crate::video_webm::playable(bytes, &stop, true)?;
+                    silent.store(left == Some(Left::Sound), Ordering::Relaxed);
+                    blind.store(left == Some(Left::Picture), Ordering::Relaxed);
                     Some(bytes)
                 })))
             } else {
-                let (bytes, mute) = crate::video_webm::playable(bytes, &stop, true)?;
-                silent.store(mute, Ordering::Relaxed);
+                let (bytes, left) = crate::video_webm::playable(bytes, &stop, true)?;
+                silent.store(left == Some(Left::Sound), Ordering::Relaxed);
+                blind.store(left == Some(Left::Picture), Ordering::Relaxed);
                 (container(&bytes).0, orientation(&bytes), LazyLock::new(Box::new(move || Some(bytes))))
             };
             unsafe {
@@ -229,7 +238,7 @@ mod av {
                 let queue = own.as_deref().unwrap_or_else(|| DispatchQueue::main());
                 asset.resourceLoader().setDelegate_queue(Some(ProtocolObject::from_ref(&*loader)), Some(queue));
                 let mut player = Self::start(AVPlayerItem::playerItemWithAsset(&asset, mtm), Some(loader), how, slow, mtm);
-                (player.stop, player.silent) = (stop, silent);
+                (player.stop, player.silent, player.blind) = (stop, silent, blind);
                 Some(player)
             }
         }
@@ -245,7 +254,7 @@ mod av {
                 if loader.is_some() && !slow {
                     player.setAutomaticallyWaitsToMinimizeStalling(false); // the loader answers at once; waiting only delays the start
                 }
-                Self { player, item, output, looping: Cell::new(false), orientation, _loader: loader, stop: Arc::default(), silent: Arc::default() }
+                Self { player, item, output, looping: Cell::new(false), orientation, _loader: loader, stop: Arc::default(), silent: Arc::default(), blind: Arc::default() }
             }
         }
         pub fn set_looping(&self, on: bool) {
@@ -264,6 +273,7 @@ mod av {
         pub fn mute(&self, muted: bool) { unsafe { self.player.setMuted(muted) } }
         pub fn muted(&self) -> bool { unsafe { self.player.isMuted() } }
         pub fn silent(&self) -> bool { self.silent.load(Ordering::Relaxed) }
+        pub fn blind(&self) -> bool { self.blind.load(Ordering::Relaxed) }
         pub fn player_object(&self) -> Retained<AnyObject> { Retained::into_super(self.player.clone()).into_super() }
         pub fn frame(&self) -> Option<Frame> {
             // The poster of the last frame stays up until the first frame of the next lap arrives: no flash.

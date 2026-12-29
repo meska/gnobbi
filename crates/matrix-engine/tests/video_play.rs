@@ -41,9 +41,16 @@ fn main() {
 
     // WebM from memory: VP9 with Opus plays (pictures, length, seek); what has no decoder fails instead of staying black.
     let webm = VideoPlayer::open_memory(std::sync::Arc::from(&include_bytes!("fixtures/vp9_opus.webm")[..]));
-    // The iOS Simulator has no VP9 decoder: there the answer is «cannot», at once.
+    // The iOS Simulator has no VP9 decoder: there the sound plays alone, and the player says so.
     if cfg!(target_abi = "sim") {
-        assert!(webm.is_none(), "no VP9 decoder in the Simulator");
+        let webm = webm.expect("the Opus alone opens");
+        webm.mute(true);
+        webm.play();
+        let start = Instant::now();
+        while start.elapsed().as_secs() < 8 && !webm.failed() && webm.position() < 0.3 { turn(); }
+        assert!(!webm.failed() && webm.blind() && !webm.silent() && webm.position() >= 0.3, "sound alone: at {}", webm.position());
+        assert!(webm.frame().is_none() && (0.9..1.2).contains(&webm.duration()), "length {}", webm.duration());
+        println!("webm sound alone: ok");
     } else {
         let webm = webm.expect("VP9 and Opus open");
         webm.mute(true);
@@ -117,7 +124,16 @@ fn main() {
     // VP8 (no system decoder, `vp8` feature): the player opens at once and the pictures arrive once it is converted.
     // With Opus, with a sound that cannot be played (silent), with an alpha channel (ignored) and odd sides (cut to even).
     #[cfg(not(feature = "vp8"))]
-    assert!(VideoPlayer::open_memory(std::sync::Arc::from(&include_bytes!("fixtures/vp8_opus.webm")[..])).is_none(), "no VP8 in this build");
+    {
+        // No VP8 in this build: the Opus plays alone, and the player says so.
+        let player = VideoPlayer::open_memory(std::sync::Arc::from(&include_bytes!("fixtures/vp8_opus.webm")[..])).expect("the Opus alone opens");
+        player.mute(true);
+        player.play();
+        let start = Instant::now();
+        while start.elapsed().as_secs() < 8 && !player.failed() && player.position() < 0.3 { turn(); }
+        assert!(!player.failed() && player.blind() && player.frame().is_none(), "sound alone: at {}", player.position());
+        println!("vp8 sound alone: ok");
+    }
     #[cfg(feature = "vp8")]
     {
         for (name, bytes, size) in [

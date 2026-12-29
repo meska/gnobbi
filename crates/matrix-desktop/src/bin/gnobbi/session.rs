@@ -4724,8 +4724,8 @@ impl Session {
             self.keep_sound_choice(before);
         }
         let seen = std::mem::take(&mut self.video_seen);
-        if self.video.frame(ctx, if crate::suspend::is_suspended() || covered { &[] } else { &seen }) {
-            self.notice = Some(i18n::t("Sound not supported").to_owned());
+        if let Some(line) = self.video.frame(ctx, if crate::suspend::is_suspended() || covered { &[] } else { &seen }) {
+            self.notice = Some(i18n::t(line).to_owned());
         }
         // The player cannot play this clip: the error line with its button, never another app opening by itself.
         if let Some(viewer) = &mut self.viewer && self.video.fullscreen().is_some_and(|(key, view)| key == viewer.id.as_str() && view.state == matrix_desktop::video_player::PlayerState::Error) {
@@ -4913,6 +4913,13 @@ impl Session {
         if to_native { self.native_open(); }
         #[cfg(not(target_os = "ios"))]
         let _ = to_native;
+        // The viewer covers the chat, where the notice is otherwise drawn (and timed out).
+        let copied = i18n::t("Image copied");
+        let brief = if self.notice.as_deref() == Some(copied) { copied } else { i18n::t("Saved") };
+        if self.viewer.is_some() && let Some(remaining) = self.expire_notice(brief, std::time::Instant::now(), ctx.input(|i| i.pointer.any_pressed())) {
+            if let Some(notice) = &self.notice { crate::notice_toast(ctx, notice); }
+            ctx.request_repaint_after(remaining);
+        }
     }
 
     /// The viewer (and the media panel under it) closes and the room opens on the message of the item on screen, as a reply's quote does.
@@ -6423,6 +6430,33 @@ mod leave_tests {
             s.open_viewer(EventId::new("$second"), true, "two.mp4".into());
             assert_eq!(s.media.video_bytes_pending().map(EventId::as_str), developer.then_some("$second"));
         }
+    }
+
+    /// The viewer covers the chat, so it draws the notice itself («Sound not supported» was never seen on a phone).
+    #[test]
+    fn a_notice_raised_under_the_viewer_is_drawn_over_it() {
+        fn texts(shape: &egui::Shape, into: &mut Vec<String>) {
+            match shape {
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| texts(s, into)),
+                egui::Shape::Text(t) => into.push(t.galley.text().to_owned()),
+                _ => {}
+            }
+        }
+        let ctx = crate::icons::test_context();
+        let mut s = session();
+        s.draft_scope = Some(scope("a"));
+        s.open_viewer(EventId::new("$video"), true, "v.mkv".into());
+        s.notice = Some(i18n::t("Sound not supported").to_owned());
+        let mut shown = Vec::new();
+        for _ in 0..3 {
+            let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 800.))), ..Default::default() };
+            let mut out = ctx.run_ui(raw, |ui| s.show_viewer(ui.ctx()));
+            out.textures_delta.clear();
+            shown.clear();
+            out.shapes.iter().for_each(|c| texts(&c.shape, &mut shown));
+        }
+        // The last shapes are the topmost ones.
+        assert_eq!(shown.last().map(String::as_str), Some(i18n::t("Sound not supported")), "{shown:?}");
     }
 
     /// The format is known either way: only debug mode puts it on a viewer that failed.
