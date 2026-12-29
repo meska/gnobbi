@@ -33,6 +33,13 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
 
+/// What the calling thread held at most while doing `work`.
+pub(crate) fn peak<T>(work: impl FnOnce() -> T) -> (T, usize) {
+    LIVE.set((0, 0));
+    let result = work();
+    (result, LIVE.get().1 as usize)
+}
+
 /// `work` within one second and 64 MB.
 pub(crate) fn cheap<T>(what: &str, work: impl FnOnce() -> T) -> T {
     LIVE.set((0, 0));

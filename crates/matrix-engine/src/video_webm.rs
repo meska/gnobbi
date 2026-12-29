@@ -638,6 +638,8 @@ fn write(tracks: Vec<Trak>, samples: [&[Sample]; 2]) -> Result<Vec<u8>, &'static
         trak.mdia.minf.stbl.stco = Some(Stco { entries });
     }
     moov.encode(&mut out).map_err(|_| "cannot write")?;
+    // Once: growing piece by piece copies, and holds far more than the file at its peak.
+    out.reserve(payload as usize + 8);
     out.extend_from_slice(&clamp(payload + 8).to_be_bytes());
     out.extend_from_slice(b"mdat");
     for sample in chunks.iter().flat_map(|c| c.2) {
@@ -769,6 +771,15 @@ mod tests {
                 _ => {}
             }
         }
+    }
+
+    #[test]
+    fn writing_the_mp4_takes_little_more_than_its_content() {
+        const PIECE: usize = 64 << 10;
+        let samples: Vec<Sample> = (0..128).map(|i| Sample { at: i * CHUNK_NS, key: true, data: vec![0; PIECE] }).collect();
+        let (mp4, highest) = crate::vorbis_limits_tests::peak(|| write(vec![Trak::default()], [&samples, &[]]).unwrap());
+        assert!(mp4.len() > 128 * PIECE);
+        assert!(highest < 128 * PIECE * 5 / 4, "{highest} bytes");
     }
 
     #[test]
