@@ -520,6 +520,8 @@ menu	Bring All to Front	إحضار الكل إلى المقدمة
 	Verification failed	فشل التحقق
 	Verification request	طلب تحقق
 	Verification request from {name}	طلب تحقق من {name}
+	Call from {name}	مكالمة من {name}
+	Missed call	مكالمة فائتة
 	Cancel the verification?	إلغاء التحقق؟
 	Verification cancelled	أُلغي التحقق
 	The emoji don't match	الرموز التعبيرية غير متطابقة

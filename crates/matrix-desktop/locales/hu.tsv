@@ -525,6 +525,8 @@ menu	Bring All to Front	Összes előtérbe hozása
 	Verification failed	Az ellenőrzés sikertelen
 	Verification request	Ellenőrzési kérés
 	Verification request from {name}	Hitelesítési kérés tőle: {name}
+	Call from {name}	Hívás tőle: {name}
+	Missed call	Nem fogadott hívás
 	Cancel the verification?	Megszakítod az ellenőrzést?
 	Verification cancelled	Ellenőrzés megszakítva
 	The emoji don't match	Az emojik nem egyeznek

@@ -520,6 +520,8 @@ menu	Bring All to Front	העברת הכול לחזית
 	Verification failed	האימות נכשל
 	Verification request	בקשת אימות
 	Verification request from {name}	בקשת אימות מ-{name}
+	Call from {name}	שיחה מ-{name}
+	Missed call	שיחה שלא נענתה
 	Cancel the verification?	לבטל את האימות?
 	Verification cancelled	האימות בוטל
 	The emoji don't match	האמוג׳י אינם תואמים

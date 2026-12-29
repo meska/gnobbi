@@ -525,6 +525,8 @@ menu	Bring All to Front	모두 앞으로 가져오기
 	Verification failed	인증에 실패했습니다
 	Verification request	인증 요청
 	Verification request from {name}	{name}님의 인증 요청
+	Call from {name}	{name}님의 전화
+	Missed call	부재중 전화
 	Cancel the verification?	인증을 취소할까요?
 	Verification cancelled	인증이 취소되었습니다
 	The emoji don't match	이모지가 일치하지 않습니다

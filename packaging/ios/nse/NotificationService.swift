@@ -96,6 +96,18 @@ final class NotificationService: UNNotificationServiceExtension {
             if let title = reply["title"] as? String, !title.isEmpty { content.title = title }
             if let subtitle = reply["subtitle"] as? String, !subtitle.isEmpty { content.subtitle = subtitle }
             if kind == "message", let body = reply["body"] as? String { content.body = body }
+        case "ring", "missed":
+            // The words come ready from Rust, in the app's language.
+            guard let title = reply["title"] as? String, !title.isEmpty, let body = reply["body"] as? String else { return content }
+            content.title = title
+            content.subtitle = ""
+            content.body = body
+            if kind == "ring" {
+                // ring.caf sits in the app bundle. Time-sensitive needs the self-service capability in the profile, else iOS
+                // treats it as a normal notification.
+                content.sound = UNNotificationSound(named: UNNotificationSoundName("ring.caf"))
+                content.interruptionLevel = .timeSensitive
+            }
         default:
             return content
         }

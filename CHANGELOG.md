@@ -1,6 +1,7 @@
 # Changelog
 
 ## Non ancora rilasciato
+- iPhone: con l'app chiusa la notifica di una chiamata dice «Chiamata da…», suona con uno squillo lungo e, se arriva tardi, dice «Chiamata persa».
 - Chiamate: il tasto «Chiama» compare anche dopo un aggiornamento del server, senza rifare l'accesso; l'app rilegge le capacità del server invece di fidarsi di quelle salvate.
 - Schermo stretto (telefono): toccare un membro nelle info di una chat apre la sua scheda; prima l'app si chiudeva.
 

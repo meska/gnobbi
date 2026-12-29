@@ -886,6 +886,8 @@ room_access	Public	Pùblica
 	Room of another account	Stansa de un altro conto
 	Open in OpenStreetMap	Verxi in OpenStreetMap
 	Verification request from {name}	Richiesta de verìfica da {name}
+	Call from {name}	Ciamada da {name}
+	Missed call	Ciamada persa
 	Copy room state	Copia el stato de la stansa
 	Copy user	Copia l'utente
 	Debug mode	Modo debug

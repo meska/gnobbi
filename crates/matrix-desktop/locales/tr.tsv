@@ -525,6 +525,8 @@ menu	Bring All to Front	Tümünü öne getir
 	Verification failed	Doğrulama başarısız
 	Verification request	Doğrulama isteği
 	Verification request from {name}	{name} doğrulama isteği gönderdi
+	Call from {name}	{name} arıyor
+	Missed call	Cevapsız arama
 	Cancel the verification?	Doğrulama iptal edilsin mi?
 	Verification cancelled	Doğrulama iptal edildi
 	The emoji don't match	Emojiler eşleşmiyor

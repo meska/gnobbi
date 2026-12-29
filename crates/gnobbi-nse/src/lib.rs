@@ -36,6 +36,8 @@ pub mod forwarded;
 pub(crate) const HOLDER: &str = "gnobbi-nse";
 /// Empty file in the data dir: «Message preview» is off. The app's settings live in its own container, which the extension cannot read.
 pub const NO_PREVIEW_FILE: &str = "push_no_preview";
+/// Call texts in the app's language, `{"ring": "Call from {name}", "missed": "Missed call"}`, written by the app in the data dir.
+pub const CALL_TEXT_FILE: &str = "push_call_text";
 /// The system gives the extension about 30 s; the shell falls back to the generic text earlier on its own.
 const BUDGET: Duration = Duration::from_secs(20);
 /// Longest a call rings (same as matrix-engine `call::ringing::RING`).
@@ -78,6 +80,12 @@ pub enum Outcome {
         sender_id: String,
         room: Option<String>,
         left_ms: u64,
+    },
+    /// A one to one ring for us whose time is over (the push came late).
+    MissedCall {
+        sender: String,
+        sender_id: String,
+        room: Option<String>,
     },
     /// Encrypted and the key is not (yet) available.
     Encrypted,
@@ -202,7 +210,7 @@ fn classify(event: &Value, sender_name: Option<String>, room: Option<String>) ->
     }
 }
 
-/// How long the event still rings for `me`; `None` when it is not a ring addressed to us or its time is over.
+/// How long the event still rings for `me`, 0 when its time is over; `None` when it is not a ring addressed to us.
 fn ring_left(event: &Value, me: &str, now_ms: u64) -> Option<u64> {
     if !matches!(event["type"].as_str(), Some("org.matrix.msc4075.rtc.notification" | "m.rtc.notification")) || event["sender"] == me {
         return None;
@@ -213,7 +221,7 @@ fn ring_left(event: &Value, me: &str, now_ms: u64) -> Option<u64> {
     }
     let sent = MilliSecondsSinceUnixEpoch(UInt::new(event["origin_server_ts"].as_u64()?)?);
     let left = u64::from(content.expiration_ts(sent, None).0).saturating_sub(now_ms).min(RING_MS);
-    (left > 0).then_some(left)
+    Some(left)
 }
 
 /// `m.direct` has the room. A lite client has no state store: the account data is asked to the server.
@@ -323,7 +331,7 @@ async fn fetch(dir: &Path, pass: &str, room_id: &str, event_id: &str, avatar: bo
     let client = lite_client(dir, pass, HOLDER).await?;
     let outcome = read_event(&client, room_id, event_id, true).await?;
     let picture = match &outcome {
-        Outcome::Message { sender_id, .. } | Outcome::Other { sender_id, .. } if avatar => {
+        Outcome::Message { sender_id, .. } | Outcome::Other { sender_id, .. } | Outcome::Ring { sender_id, .. } | Outcome::MissedCall { sender_id, .. } if avatar => {
             // Any failure or timeout: no picture, the notification stays as it is.
             tokio::time::timeout(AVATAR_BUDGET, sender_avatar(&client, room_id, sender_id)).await.ok().flatten()
         }
@@ -476,7 +484,8 @@ pub async fn read_event(client: &Client, room_id: &str, event_id: &str, sync_key
         && let Outcome::Other { sender, sender_id, room, .. } = &outcome
         && is_direct(client, rid).await
     {
-        return Ok(Outcome::Ring { sender: sender.clone(), sender_id: sender_id.clone(), room: room.clone(), left_ms });
+        let (sender, sender_id, room) = (sender.clone(), sender_id.clone(), room.clone());
+        return Ok(if left_ms > 0 { Outcome::Ring { sender, sender_id, room, left_ms } } else { Outcome::MissedCall { sender, sender_id, room } });
     }
     Ok(outcome)
 }
@@ -598,13 +607,28 @@ fn to_json(o: &Outcome) -> Value {
         Outcome::Verification { sender, sender_id, room } => {
             json!({"kind": "verification", "title": sender, "sender_id": sender_id, "group": group_name(sender, room.as_deref()), "thread_root": null})
         }
-        // The iOS extension does not ring yet: the event shows like any other that is not text.
         Outcome::Ring { sender, sender_id, room, .. } => {
-            json!({"kind": "other", "title": sender, "sender_id": sender_id, "group": group_name(sender, room.as_deref()), "thread_root": null})
+            json!({"kind": "ring", "title": sender, "sender_id": sender_id, "group": group_name(sender, room.as_deref()), "thread_root": null})
+        }
+        Outcome::MissedCall { sender, sender_id, room } => {
+            json!({"kind": "missed", "title": sender, "sender_id": sender_id, "group": group_name(sender, room.as_deref()), "thread_root": null})
         }
         Outcome::Encrypted => json!({"kind": "encrypted"}),
         Outcome::Suppress => json!({"kind": "suppress"}),
     }
+}
+
+/// [`to_json`] plus the text of a call notification.
+fn push_json(o: &Outcome, data_dir: &Path) -> Value {
+    let mut j = to_json(o);
+    let (key, english, sender) = match o {
+        Outcome::Ring { sender, .. } => ("ring", "Call from {name}", sender),
+        Outcome::MissedCall { sender, .. } => ("missed", "Missed call", sender),
+        _ => return j,
+    };
+    let texts: Value = std::fs::read(data_dir.join(CALL_TEXT_FILE)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    j["body"] = texts[key].as_str().unwrap_or(english).replace("{name}", sender).into();
+    j
 }
 
 /// C ABI. Returns 0 and a malloc'd JSON `{kind, title?, subtitle?, body?, text?, sender_id?, group?, thread_root?}` in `*out` (and, when the sender
@@ -638,7 +662,7 @@ pub unsafe extern "C" fn gnobbi_nse_fetch(
     match std::panic::catch_unwind(|| run_with_avatar(Path::new(&dir), &tag, &pass, &room, &event)) {
         Ok(Ok((o, picture))) => {
             unsafe {
-                *out = CString::new(to_json(&o).to_string())
+                *out = CString::new(push_json(&o, Path::new(&dir)).to_string())
                     .unwrap_or_default()
                     .into_raw()
             };
@@ -906,7 +930,7 @@ mod tests {
             assert_eq!(ring_left(&ring(kind, ring_content()), "@me:t", 1_010_000), Some(20_000), "{kind}");
         }
         let e = |content| ring("m.rtc.notification", content);
-        assert_eq!(ring_left(&e(ring_content()), "@me:t", 1_030_000), None, "expired");
+        assert_eq!(ring_left(&e(ring_content()), "@me:t", 1_030_000), Some(0), "expired");
         assert_eq!(ring_left(&e(ring_content()), "@bob:t", 1_010_000), None, "our own");
         assert_eq!(ring_left(&e(ring_content()), "@other:t", 1_010_000), None, "not mentioned");
         let mut c = ring_content();
@@ -921,6 +945,33 @@ mod tests {
         assert_eq!(ring_left(&e(c), "@me:t", 1_000_000), Some(30_000));
         assert_eq!(ring_left(&ring("m.room.message", ring_content()), "@me:t", 1_010_000), None);
         assert_eq!(ring_left(&e(json!({})), "@me:t", 1_010_000), None);
+    }
+
+    #[test]
+    fn a_call_says_who_calls_in_the_app_language() {
+        let dir = std::env::temp_dir().join(format!("gnobbi-nse-call-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ring = Outcome::Ring { sender: "Ann".into(), sender_id: "@a:t".into(), room: None, left_ms: 20_000 };
+        let missed = Outcome::MissedCall { sender: "Ann".into(), sender_id: "@a:t".into(), room: None };
+        let said = |o: &Outcome| {
+            let j = push_json(o, &dir);
+            (j["kind"].as_str().unwrap().to_owned(), j["title"].as_str().unwrap().to_owned(), j["body"].as_str().unwrap_or_default().to_owned())
+        };
+        let s = |k: &str, b: &str| (k.to_owned(), "Ann".to_owned(), b.to_owned());
+        // no file yet, or unreadable: English
+        for file in [None, Some("not json"), Some(r#"{"ring": 5}"#)] {
+            if let Some(file) = file {
+                std::fs::write(dir.join(CALL_TEXT_FILE), file).unwrap();
+            }
+            assert_eq!(said(&ring), s("ring", "Call from Ann"), "{file:?}");
+            assert_eq!(said(&missed), s("missed", "Missed call"), "{file:?}");
+        }
+        std::fs::write(dir.join(CALL_TEXT_FILE), r#"{"ring": "Chiamata da {name}", "missed": "Chiamata persa"}"#).unwrap();
+        assert_eq!(said(&ring), s("ring", "Chiamata da Ann"));
+        assert_eq!(said(&missed), s("missed", "Chiamata persa"));
+        // anything else is untouched
+        assert_eq!(push_json(&Outcome::Encrypted, &dir), json!({"kind": "encrypted"}));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

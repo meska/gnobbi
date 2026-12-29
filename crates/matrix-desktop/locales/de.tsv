@@ -571,6 +571,8 @@ menu	Bring All to Front	Alle nach vorne bringen
 	Verification failed	Verifizierung fehlgeschlagen
 	Verification request	Verifizierungsanfrage
 	Verification request from {name}	Verifizierungsanfrage von {name}
+	Call from {name}	Anruf von {name}
+	Missed call	Verpasster Anruf
 	Cancel the verification?	Verifizierung abbrechen?
 	Verification cancelled	Verifizierung abgebrochen
 	The emoji don't match	Die Emoji stimmen nicht überein

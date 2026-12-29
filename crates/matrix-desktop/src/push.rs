@@ -225,7 +225,12 @@ fn init_settings(dirs: &AppDirs) -> Option<String> {
         }
     }
     ENABLED.store(crate::preferences::read_settings(dirs).get("notifications").and_then(|v| v.as_bool()).unwrap_or(false), Ordering::Relaxed);
-    crate::i18n::on_change(|_| publish());
+    let extension_dirs = dirs.clone();
+    crate::i18n::on_change(move |lang| {
+        share_call_text(&extension_dirs, lang);
+        publish();
+    });
+    share_call_text(dirs, crate::i18n::current());
     publish();
     // A preview switched off by a build that did not tell the extension: saving again mirrors it.
     if !crate::Preferences::load(dirs).message_preview && crate::preferences::update_settings(dirs, |_| {}).is_err() {
@@ -237,6 +242,22 @@ fn init_settings(dirs: &AppDirs) -> Option<String> {
         return None;
     }
     discovery.endpoint.clone()
+}
+
+/// The iOS notification extension reads neither the settings nor the catalogues: the call texts go to the data dir, translated.
+fn share_call_text(dirs: &AppDirs, lang: &str) {
+    if !cfg!(any(target_os = "ios", test)) || dirs.data.as_os_str().is_empty() {
+        return;
+    }
+    let t = |source| crate::i18n::tr(lang, "", source);
+    let texts = serde_json::json!({ "ring": t("Call from {name}"), "missed": t("Missed call") }).to_string();
+    #[cfg(unix)]
+    let made = crate::create_private_dir(&dirs.data);
+    #[cfg(not(unix))]
+    let made = std::fs::create_dir_all(&dirs.data);
+    if made.and_then(|()| std::fs::write(dirs.data.join(matrix_engine::push::CALL_TEXT_FILE), texts)).is_err() {
+        matrix_domain::qeprintln!("Gnobbi: call text not shared with the notification extension");
+    }
 }
 
 /// What the Android FCM service posts for one push.
@@ -282,7 +303,7 @@ pub fn alert(notifications: bool, preview: bool, calls: bool, lang: &str, read: 
         Ok(Outcome::Message { sender, body, .. }) => Alert::Text { title: sender, body: matrix_engine::push::trim_body(&body) },
         Ok(Outcome::Other { sender, .. }) => Alert::Sender(sender),
         Ok(Outcome::Verification { sender, .. }) => Alert::Text { title: sender.clone(), body: crate::i18n::tr(lang, "", "Verification request from {name}").replace("{name}", &sender) },
-        Ok(Outcome::Ring { sender, .. }) => Alert::Sender(sender),
+        Ok(Outcome::Ring { sender, .. } | Outcome::MissedCall { sender, .. }) => Alert::Sender(sender),
         Ok(Outcome::Encrypted) | Err(_) => Alert::Generic,
     }
 }
@@ -657,6 +678,17 @@ mod tests {
         assert_eq!(alert(true, false, true, "en", msg), Alert::Generic, "no content with the preview off");
         assert_eq!(alert(true, true, false, "en", ring), Alert::Sender("Ann".into()), "a build without calls");
         assert_eq!(rings("A\nB").wire(), "R20000\nA B");
+    }
+
+    #[test]
+    fn the_call_text_reaches_the_extension_translated() {
+        let data = std::env::temp_dir().join(format!("gnobbi-call-text-{}", std::process::id()));
+        let dirs = AppDirs { config: Default::default(), data: data.clone(), cache: Default::default() };
+        share_call_text(&dirs, "it");
+        let read = std::fs::read(data.join(matrix_engine::push::CALL_TEXT_FILE)).unwrap();
+        let texts: serde_json::Value = serde_json::from_slice(&read).unwrap();
+        assert_eq!(texts, serde_json::json!({ "ring": "Chiamata da {name}", "missed": "Chiamata persa" }));
+        std::fs::remove_dir_all(&data).unwrap();
     }
 
     #[test]

@@ -10,7 +10,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 use tokio::sync::watch;
 
-pub use gnobbi_nse::{Fail, NO_PREVIEW_FILE, Outcome, trim_body};
+pub use gnobbi_nse::{CALL_TEXT_FILE, Fail, NO_PREVIEW_FILE, Outcome, trim_body};
 #[cfg(all(feature = "android-vault", target_os = "android"))]
 pub use crate::android_vault::{context_ready, init_context};
 

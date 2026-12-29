@@ -886,6 +886,8 @@ room_access	Public	Publicum
 	Room of another account	Cubiculum alterius rationis
 	Open in OpenStreetMap	In OpenStreetMap aperi
 	Verification request from {name}	Petitio probationis a {name}
+	Call from {name}	Vocatio a {name}
+	Missed call	Vocatio amissa
 	Copy room state	Statum cubiculi exscribe
 	Copy user	Usorem exscribe
 	Debug mode	Modus emendandi

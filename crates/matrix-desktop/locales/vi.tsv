@@ -570,6 +570,8 @@ menu	Bring All to Front	Đưa tất cả lên trước
 	Verification failed	Xác minh thất bại
 	Verification request	Yêu cầu xác minh
 	Verification request from {name}	Yêu cầu xác minh từ {name}
+	Call from {name}	Cuộc gọi từ {name}
+	Missed call	Cuộc gọi nhỡ
 	Cancel the verification?	Hủy xác minh?
 	Verification cancelled	Đã hủy xác minh
 	The emoji don't match	Biểu tượng cảm xúc không khớp

@@ -570,6 +570,8 @@ menu	Bring All to Front	Lägg alla överst
 	Verification failed	Verifieringen misslyckades
 	Verification request	Verifieringsbegäran
 	Verification request from {name}	Verifieringsbegäran från {name}
+	Call from {name}	Samtal från {name}
+	Missed call	Missat samtal
 	Cancel the verification?	Avbryta verifieringen?
 	Verification cancelled	Verifieringen avbröts
 	The emoji don't match	Emojierna stämmer inte

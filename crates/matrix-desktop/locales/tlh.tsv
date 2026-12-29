@@ -884,6 +884,8 @@ room_access	Public	HochvaD
 	Room of another account	latlh mab pa'
 	Open in OpenStreetMap	OpenStreetMapDaq yIpoSmoH
 	Verification request from {name}	{name} 'olmeH tlhob
+	Call from {name}	{name} rI'
+	Missed call	rI' Qombe'lu'
 	Copy room state	pa' Dotlh yInIbmoH
 	Copy user	lo'wI' yInIbmoH
 	Debug mode	Qagh tu'meH lo'

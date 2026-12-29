@@ -680,6 +680,8 @@ message	Unpin	Sgancia
 	Verification failed	Verifica non riuscita
 	Verification request	Richiesta di verifica
 	Verification request from {name}	Richiesta di verifica da {name}
+	Call from {name}	Chiamata da {name}
+	Missed call	Chiamata persa
 	Cancel the verification?	Annullare la verifica?
 	Verification cancelled	Verifica annullata
 	The emoji don't match	Gli emoji non corrispondono

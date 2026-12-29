@@ -570,6 +570,8 @@ menu	Bring All to Front	全部置于前面
 	Verification failed	验证失败
 	Verification request	验证请求
 	Verification request from {name}	来自{name}的验证请求
+	Call from {name}	来自{name}的来电
+	Missed call	未接来电
 	Cancel the verification?	取消验证？
 	Verification cancelled	验证已取消
 	The emoji don't match	表情不一致

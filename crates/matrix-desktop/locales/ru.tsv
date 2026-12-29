@@ -570,6 +570,8 @@ menu	Bring All to Front	Все окна — на передний план
 	Verification failed	Не удалось подтвердить
 	Verification request	Запрос на подтверждение
 	Verification request from {name}	Запрос на верификацию от {name}
+	Call from {name}	Звонок от {name}
+	Missed call	Пропущенный звонок
 	Cancel the verification?	Отменить подтверждение?
 	Verification cancelled	Подтверждение отменено
 	The emoji don't match	Эмодзи не совпадают

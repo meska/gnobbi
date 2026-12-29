@@ -570,6 +570,8 @@ menu	Bring All to Front	ყველა წინ
 	Verification failed	დადასტურება ვერ მოხერხდა
 	Verification request	დადასტურების მოთხოვნა
 	Verification request from {name}	ვერიფიკაციის მოთხოვნა: {name}
+	Call from {name}	ზარი: {name}
+	Missed call	გამოტოვებული ზარი
 	Cancel the verification?	გაუქმდეს დადასტურება?
 	Verification cancelled	დადასტურება გაუქმდა
 	The emoji don't match	ემოჯი არ ემთხვევა

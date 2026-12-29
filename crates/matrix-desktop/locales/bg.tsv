@@ -570,6 +570,8 @@ menu	Bring All to Front	Всички най-отпред
 	Verification failed	Потвърждаването не успя
 	Verification request	Заявка за потвърждение
 	Verification request from {name}	Заявка за потвърждаване от {name}
+	Call from {name}	Обаждане от {name}
+	Missed call	Пропуснато обаждане
 	Cancel the verification?	Да се откаже ли потвърждението?
 	Verification cancelled	Потвърждението е отказано
 	The emoji don't match	Емотиконите не съвпадат

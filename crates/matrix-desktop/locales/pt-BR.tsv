@@ -525,6 +525,8 @@ menu	Bring All to Front	Trazer tudo para a frente
 	Verification failed	Falha na verificação
 	Verification request	Pedido de verificação
 	Verification request from {name}	Pedido de verificação de {name}
+	Call from {name}	Chamada de {name}
+	Missed call	Chamada perdida
 	Cancel the verification?	Cancelar a verificação?
 	Verification cancelled	Verificação cancelada
 	The emoji don't match	Os emojis não são iguais
