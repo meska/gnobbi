@@ -314,6 +314,10 @@ impl RoomListWorker {
                                             Ok(downloaded)
                                         }
                                     };
+                                    // The large view shows how far its original is.
+                                    let read = crate::media_sdk::reporting(read, |received, total| {
+                                        if original { let _ = saved_tx.send(MediaEvent::Progress { tag: tag.clone(), event: event.clone(), received, total }); }
+                                    });
                                     let Some(result) = until_stopped(&media_stop, read).await
                                     else {
                                         continue;
@@ -343,8 +347,8 @@ impl RoomListWorker {
                                             &event,
                                             profile,
                                             crate::video_file::MAX_VIDEO_BYTES,
-                                            |received| {
-                                                let _ = saved_tx.send(MediaEvent::Progress { tag: tag.clone(), event: event.clone(), received: received as u64, total: None });
+                                            |received, total| {
+                                                let _ = saved_tx.send(MediaEvent::Progress { tag: tag.clone(), event: event.clone(), received, total });
                                             },
                                         )
                                         .await
@@ -367,7 +371,9 @@ impl RoomListWorker {
                                     #[cfg(not(any(target_os = "ios", target_os = "macos")))]
                                     {
                                         if tag.is_cancelled() || media_stop.load(std::sync::atomic::Ordering::Acquire) { continue; }
-                                        let read = crate::video_file::video_bytes(&media_client, account, &tag, &event, crate::video_file::MAX_VIDEO_BYTES, |_, _| {});
+                                        let read = crate::video_file::video_bytes(&media_client, account, &tag, &event, crate::video_file::MAX_VIDEO_BYTES, |received, total| {
+                                            let _ = saved_tx.send(MediaEvent::Progress { tag: tag.clone(), event: event.clone(), received, total });
+                                        });
                                         let results = &mut media_results;
                                         let keep = crate::media_cache::deliver_then_keep(&media_stop, read, async |result| {
                                             let _ = results.send(MediaEvent::VideoBytes { tag: tag.clone(), event: event.clone(), result }).await;

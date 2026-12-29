@@ -4855,9 +4855,7 @@ impl Session {
         let items = self.viewer_items_of(rows);
         let matches_viewer = |t: &&(EventId, u64, Option<u64>)| self.viewer.as_ref().is_some_and(|v| v.id == t.0);
         let progress = self.media.transfer().filter(matches_viewer);
-        let transfer = if cfg!(any(target_os = "ios", target_os = "macos")) {
-            self.media.video_transfer().filter(matches_viewer).or(progress)
-        } else { progress }.map(|(_, got, total)| (*got, *total));
+        let transfer = self.media.video_transfer().filter(matches_viewer).or(progress).map(|(_, got, total)| (*got, *total));
         let autoplay = self.autoplay_offered().then_some(self.autoplay);
         let Some(viewer) = &mut self.viewer else { return };
         viewer.set_autoplay(autoplay);

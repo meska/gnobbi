@@ -96,7 +96,7 @@ fn small_video_lands_in_private_file_and_oversized_is_refused() {
 
             let ok = send(small.clone(), None).await;
             let mut seen = Vec::new();
-            let file = download_video(&client, account, &tag, &ok, &profile, CAP, |n| seen.push(n))
+            let file = download_video(&client, account, &tag, &ok, &profile, CAP, |n, _| seen.push(n as usize))
                 .await
                 .unwrap();
             assert_eq!(
@@ -117,7 +117,7 @@ fn small_video_lands_in_private_file_and_oversized_is_refused() {
 
             // No declared size: the receive-time cap stops it.
             let over = send(big.clone(), None).await;
-            let result = download_video(&client, account, &tag, &over, &profile, CAP, |_| {}).await;
+            let result = download_video(&client, account, &tag, &over, &profile, CAP, |_, _| {}).await;
             assert!(
                 matches!(result, Err(MediaError::TooLarge)),
                 "encrypted={encrypted}: {result:?}"
@@ -125,7 +125,7 @@ fn small_video_lands_in_private_file_and_oversized_is_refused() {
             // Declared size over the cap: refused before any media request.
             let declared = send(big.clone(), Some(big.len() as u64)).await;
             let result =
-                download_video(&client, account, &tag, &declared, &profile, CAP, |_| {}).await;
+                download_video(&client, account, &tag, &declared, &profile, CAP, |_, _| {}).await;
             assert!(
                 matches!(result, Err(MediaError::TooLarge)),
                 "encrypted={encrypted}: {result:?}"
@@ -134,7 +134,7 @@ fn small_video_lands_in_private_file_and_oversized_is_refused() {
             let mut views = ViewRequests::new();
             let tag = views.start(scope).unwrap();
             views.cancel();
-            let result = download_video(&client, account, &tag, &ok, &profile, CAP, |_| {}).await;
+            let result = download_video(&client, account, &tag, &ok, &profile, CAP, |_, _| {}).await;
             assert!(matches!(result, Err(MediaError::Cancelled)), "{result:?}");
             assert_eq!(
                 std::fs::read_dir(profile.join("video-tmp"))

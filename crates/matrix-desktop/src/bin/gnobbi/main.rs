@@ -1366,6 +1366,8 @@ impl eframe::App for App {
         #[cfg(all(debug_assertions, feature = "calls"))]
         calls::demo(&ctx, &t);
         #[cfg(debug_assertions)]
+        viewer::download_demo::demo(&ctx);
+        #[cfg(debug_assertions)]
         devices::demo(&ctx, &t);
         #[cfg(debug_assertions)]
         live_location::demo(&ctx, &t);

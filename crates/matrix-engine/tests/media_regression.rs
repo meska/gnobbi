@@ -92,7 +92,7 @@ fn broken_and_valid_media_on_a_real_homeserver() {
                 }
             };
             let mut dl = async |event: &EventId| {
-                download_video(&client, account, &tag, event, &profile, CAP, |_| {}).await
+                download_video(&client, account, &tag, event, &profile, CAP, |_, _| {}).await
             };
 
             // Valid control: arrives intact, mp4 suffix, 0600.

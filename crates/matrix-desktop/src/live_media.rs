@@ -647,6 +647,7 @@ impl LiveMedia {
         if self.large.as_ref() == Some(&event) && self.large_views.accepts(&tag) {
             matrix_domain::vtrace!("media original result id={} ok={} err={:?}", event.as_str(), result.is_ok(), result.as_ref().err());
             self.large = None;
+            if self.transfer.as_ref().is_some_and(|t| t.0 == event) { self.transfer = None; }
             self.large_done = Some((event, result.map(|download| download.preview)));
             return true;
         }
@@ -1172,6 +1173,18 @@ mod tests {
         assert!(shown.is_cancelled() && media.transfer().is_none() && media.fetch_stopped(&EventId::new("$mine")));
         assert!(!media.apply(MediaEvent::Prefetched { tag: shown, event: EventId::new("$mine"), result: Ok(()) }));
         assert!(!media.fetched(&EventId::new("$mine")));
+    }
+
+    #[test]
+    fn a_large_picture_shows_how_far_it_is_and_forgets_it_when_it_ends() {
+        let mut media = LiveMedia::default();
+        let id = EventId::new("$photo");
+        media.request_original(RoomScope { account_id: AccountId::new(1), room_id: RoomId::new("!r:fixture.invalid") }, id.clone());
+        let Some(MediaCommand::Download { tag, .. }) = media.large_command.take() else { panic!("asks for the original") };
+        assert!(media.apply(MediaEvent::Progress { tag: tag.clone(), event: id.clone(), received: 5, total: Some(10) }));
+        assert_eq!(media.transfer(), Some(&(id.clone(), 5, Some(10))));
+        assert!(media.apply(MediaEvent::Downloaded { tag, event: id, result: Err(MediaError::Failed) }));
+        assert!(media.transfer().is_none(), "no progress left after the answer");
     }
 
     #[test]

@@ -95,6 +95,35 @@ pub fn thumb_key(mxc: &str) -> String {
 /// Largest picture the SDK store keeps: above it nothing is cloned for the store (videos go up to the receive cap).
 pub(crate) const MEDIA_STORE_MAX_FILE: usize = 20 * 1024 * 1024;
 
+#[derive(Clone, Default)]
+struct Receiving {
+    bytes: matrix_sdk::SharedObservable<matrix_sdk::TransmissionProgress>,
+    /// The size the sender declared; 0 = not said.
+    declared: std::sync::Arc<std::sync::atomic::AtomicU64>,
+}
+
+tokio::task_local! {
+    static RECEIVING: Receiving;
+}
+
+/// Runs `read` (a `download_png` of an original), telling `report` the bytes received and the declared size as they change.
+pub(crate) async fn reporting<T>(read: impl std::future::Future<Output = T>, mut report: impl FnMut(u64, Option<u64>)) -> T {
+    let receiving = Receiving::default();
+    let mut read = std::pin::pin!(RECEIVING.scope(receiving.clone(), read));
+    let mut sent = 0;
+    loop {
+        if let Ok(done) = tokio::time::timeout(Duration::from_millis(20), &mut read).await {
+            return done;
+        }
+        let now = receiving.bytes.get().current as u64;
+        if now != sent {
+            sent = now;
+            let declared = receiving.declared.load(std::sync::atomic::Ordering::Relaxed);
+            report(now, Some(declared).filter(|size| *size > 0));
+        }
+    }
+}
+
 /// Disk-then-network read through the SDK media store (sealed at rest, retention in `persistence.rs`).
 /// Like `Media::get_media_content(use_cache=true)` but the network leg keeps the receive-time cap of `config`.
 /// A store error never fails the download: it only means a miss.
@@ -115,7 +144,7 @@ pub(crate) async fn fetch_cached(
         return Ok(hit);
     }
     let bytes = matrix_sdk::media::DefaultMediaFetcher
-        .fetch_media_content_with_config(client, request, config, None)
+        .fetch_media_content_with_config(client, request, config, RECEIVING.try_with(|r| r.bytes.clone()).ok())
         .await?;
     if bytes.len() <= MEDIA_STORE_MAX_FILE && sniff(&bytes).is_some() {
         crate::media_cache::keep(client, request, bytes.clone(), since).await;
@@ -418,11 +447,11 @@ pub(crate) async fn download_png(
         if !original && !original_allowed {
             return Err(if passing { MediaError::Failed } else { MediaError::InvalidImage });
         }
+        let declared = event.raw().get_field::<serde_json::Value>("content").ok().flatten()
+            .and_then(|content| content.get("info")?.get("size")?.as_u64());
+        let _ = RECEIVING.try_with(|r| r.declared.store(declared.unwrap_or(0), std::sync::atomic::Ordering::Relaxed));
         // A thumbnail miss must not bypass the automatic original's declared-size cap.
-        if !original && event.raw().get_field::<serde_json::Value>("content").ok().flatten()
-            .and_then(|content| content.get("info")?.get("size")?.as_u64())
-            .is_some_and(|size| size > MAX_MEDIA_BYTES as u64)
-        {
+        if !original && declared.is_some_and(|size| size > MAX_MEDIA_BYTES as u64) {
             return Err(MediaError::TooLarge);
         }
         // The SDK fetches the original (File format) and decrypts encrypted media in memory.
@@ -887,5 +916,26 @@ mod throttle_tests {
             Ok(())
         };
         assert!(cancellable(&client, &tag, slow).await.is_ok());
+    }
+}
+
+#[cfg(test)]
+mod reporting_tests {
+    #[tokio::test]
+    async fn an_original_says_how_many_of_its_declared_bytes_are_here() {
+        let mut seen = Vec::new();
+        let done = super::reporting(
+            async {
+                super::RECEIVING.with(|r| {
+                    r.declared.store(10, std::sync::atomic::Ordering::Relaxed);
+                    r.bytes.set(matrix_sdk::TransmissionProgress { current: 4, total: 10 });
+                });
+                tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+                7
+            },
+            |now, total| seen.push((now, total)),
+        )
+        .await;
+        assert_eq!((done, seen), (7, vec![(4, Some(10))]));
     }
 }

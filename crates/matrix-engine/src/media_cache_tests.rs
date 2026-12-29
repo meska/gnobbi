@@ -380,7 +380,7 @@ fn disposable_media_cache_video_reopens_without_the_network_after_background_and
             let client = session.client.as_ref().unwrap();
             let fetched = crate::video_file::prefetch_attachment(client, session.account_id, &tag, &event, video.len(), |_, _| ()).await;
             crate::media::auto_clear(session.account_id);
-            let opened = crate::video_file::download_video(client, session.account_id, &tag, &event, &profile, video.len(), |_| ()).await;
+            let opened = crate::video_file::download_video(client, session.account_id, &tag, &event, &profile, video.len(), |_, _| ()).await;
             assert!(shown.is_ok_and(|b| *b == *video.as_slice()), "{label}: restart");
             assert_eq!(fetched, Ok(()), "{label}: restart, auto download");
             assert!(std::fs::read(opened.expect("restart, system player").path()).unwrap() == video, "{label}");
@@ -390,7 +390,7 @@ fn disposable_media_cache_video_reopens_without_the_network_after_background_and
 
             // The receive cap still holds on a stored copy.
             crate::media::auto_clear(session.account_id);
-            let capped = crate::video_file::download_video(client, session.account_id, &tag, &event, &profile, video.len() - 1, |_| ()).await;
+            let capped = crate::video_file::download_video(client, session.account_id, &tag, &event, &profile, video.len() - 1, |_, _| ()).await;
             assert!(matches!(capped, Err(crate::media::MediaError::TooLarge)), "{label}: {:?}", capped.map(|_| ()));
 
             // Logout: the store goes with the account.

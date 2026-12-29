@@ -221,7 +221,7 @@ impl AccountSession {
         event: &EventId,
         profile: &Path,
         max_bytes: usize,
-        progress: impl FnMut(usize),
+        progress: impl FnMut(u64, Option<u64>),
     ) -> Result<VideoFile, MediaError> {
         let client = self.client.as_ref().ok_or(MediaError::LoggedOut)?;
         download_video(
@@ -309,7 +309,7 @@ pub async fn download_video(
     event: &EventId,
     profile: &Path,
     max_bytes: usize,
-    progress: impl FnMut(usize),
+    mut progress: impl FnMut(u64, Option<u64>),
 ) -> Result<VideoFile, MediaError> {
     let (source, size, mime, name, video) = attachment(client, account, tag, event, true).await?;
     // Decided before anything is fetched: a file with no safe extension is for «Save», not «Open».
@@ -320,7 +320,7 @@ pub async fn download_video(
     // What the app already fetched by itself is not downloaded again.
     match crate::media::auto_get(tag.scope(), event) {
         Some(bytes) => write_temp(&bytes, ext, profile),
-        None => fetch_to_file(client, source, ext, profile, max_bytes, tag, video, progress).await,
+        None => fetch_to_file(client, source, ext, profile, max_bytes, tag, video, |n| progress(n as u64, size)).await,
     }
 }
 

@@ -25,6 +25,10 @@ const PLAY_ALPHA: u8 = 140;
 const PLAY_DISC: f32 = 56.;
 /// What is left to play in the position bar: 3:1 both from the veil under it and from the white played part.
 const TRACK_REST: egui::Color32 = egui::Color32::from_gray(118);
+/// The rect the picture was last painted in.
+fn painted_key() -> egui::Id {
+    egui::Id::new("viewer-painted")
+}
 /// Idle seconds before the controls over the media fade away, and how long the fade lasts.
 const IDLE: f64 = 3.;
 const FADE: f32 = 0.2;
@@ -32,6 +36,8 @@ const FADE: f32 = 0.2;
 static FADES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// A video control's and a stepping button's square on touch.
 const TOUCH_CONTROL: f32 = 44.;
+/// Height of the download line left when the controls are put away.
+const DOWNLOAD_LINE: f32 = 3.;
 
 /// The pass in which the pointer was last on a control over the media.
 fn over_key() -> egui::Id {
@@ -105,6 +111,20 @@ fn overlay(ui: &mut egui::Ui, frame: egui::Rect, download: bool) -> (bool, bool)
     let one = |ui: &mut egui::Ui, rect: egui::Rect, icon, label: &str| disc_button(ui, rect, ui.id().with(label), icon, false, label).on_hover_text(label).clicked();
     let close = one(ui, corner(frame.right_top(), egui::vec2(-1., 1.)), crate::icons::Icon::X, i18n::t("Close"));
     (close, download && one(ui, corner(frame.right_bottom(), egui::vec2(-1., -1.)), crate::icons::Icon::DownloadSimple, i18n::t("Save as")))
+}
+
+/// The download line, under the picture or along the bottom of `bounds` when the picture reaches it.
+fn download_line(ui: &mut egui::Ui, bounds: egui::Rect, picture: egui::Rect, done: f32) {
+    let inner = bounds.shrink(OVERLAY_INSET);
+    let across = picture.x_range().intersection(inner.x_range());
+    let top = (picture.bottom() + OVERLAY_INSET / 2.).min(inner.bottom() - DOWNLOAD_LINE);
+    let rect = egui::Rect::from_x_y_ranges(across, top..=top + DOWNLOAD_LINE);
+    // The position bar's inks, on its veil: it must read over any picture and on either theme.
+    ui.painter().rect_filled(rect.expand(2.), 4., egui::Color32::from_black_alpha(OVERLAY_HOT_ALPHA));
+    ui.scope(|ui| {
+        ui.visuals_mut().extreme_bg_color = TRACK_REST;
+        ui.put(rect, egui::ProgressBar::new(done).fill(egui::Color32::WHITE).desired_width(rect.width()).desired_height(DOWNLOAD_LINE));
+    });
 }
 
 /// A phone offers the system share sheet instead of «Save as» (the test hook stands in for it on desktop).
@@ -463,7 +483,7 @@ impl Viewer {
         }
     }
 
-    /// `items`: the pictures and videos of the chat in order, to step through; `transfer`: how far the video being opened has got.
+    /// `items`: the pictures and videos of the chat in order, to step through; `transfer`: how far the download of the item on screen has got.
     pub fn show(&mut self, ctx: &egui::Context, thumbnail: Option<&egui::TextureHandle>, items: &[Item], transfer: Option<(u64, Option<u64>)>) -> Action {
         if let Some(rx) = &self.player && let Ok(ok) = rx.try_recv() {
             self.player = None;
@@ -472,6 +492,8 @@ impl Viewer {
             self.failed = true;
         }
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) { return Action::Close; }
+        // Only while something is still awaited: a finished or failed download draws no bar.
+        let transfer = transfer.filter(|_| !self.failed && (self.opening || self.waits_original()));
         let (previous, next) = if self.avatar { (None, None) } else { around(items, &self.id) };
         let mut action = Action::None;
         let key = |k| ctx.input(|i| i.key_pressed(k));
@@ -537,8 +559,8 @@ impl Viewer {
                 let playing_frame = self.playing.as_ref().and_then(|(frame, _)| frame.clone());
                 let tex = playing_frame.or_else(|| self.original.clone()).or_else(|| thumbnail.cloned());
                 let mut on_disc = false;
-                if let Some(tex) = tex {
-                    self.picture(ui, (area, media), &resp, &tex, phone, (previous, next), &mut action);
+                if let Some(tex) = &tex {
+                    self.picture(ui, (area, media), &resp, tex, phone, (previous, next), &mut action);
                     // The disc sits on the picture the video already has: a poster is a thing to play, not a still.
                     if shown { on_disc = self.play_disc(ui, media, &resp, &mut action); }
                 } else if self.failed {
@@ -571,6 +593,11 @@ impl Viewer {
                         self.bare = !self.bare;
                         ui.ctx().request_repaint();
                     }
+                }
+                // With the controls put away the download still shows, as a thin line (their own bar is in `top`, never both).
+                if self.bare && let Some(done) = transfer.and_then(|(got, total)| crate::media_cards::fraction(got, total)) {
+                    let picture = tex.as_ref().and_then(|_| ui.data(|d| d.get_temp(painted_key()))).unwrap_or(media);
+                    download_line(ui, if full { screen } else { area }, picture, done);
                 }
                 // Everything drawn from here on fades with the controls.
                 ui.multiply_opacity(alpha);
@@ -675,7 +702,7 @@ impl Viewer {
         }
     }
 
-    /// The top row, the transfer bar of a video being opened and the error of a failed picture; `over`: they float on the media.
+    /// The top row, the transfer bar of the item still coming down and the error of a failed picture; `over`: they float on the media.
     /// `tag`: the screen and the size of the debug label; returns where it goes.
     #[allow(clippy::too_many_arguments)]
     fn top(&mut self, ui: &mut egui::Ui, over: bool, floating: bool, (saves, sharing): (bool, bool), transfer: Option<(u64, Option<u64>)>, tag: Option<(egui::Rect, egui::Vec2)>, action: &mut Action) -> Option<egui::Rect> {
@@ -701,10 +728,10 @@ impl Viewer {
             (left >= row.right() + OVERLAY_INSET).then(|| egui::Rect::from_min_size(egui::pos2(left, row.top()), size))
         });
         // What follows the row starts under the label too.
-        if let Some(at) = beside && ((self.opening && transfer.is_some()) || (self.failed && self.original.is_none())) {
+        if let Some(at) = beside && ((!self.bare && transfer.is_some()) || (self.failed && self.original.is_none())) {
             ui.add_space((at.bottom() - ui.cursor().top()).max(0.));
         }
-        if self.opening && let Some((got, total)) = transfer {
+        if !self.bare && let Some((got, total)) = transfer {
             ui.add(egui::ProgressBar::new(crate::media_cards::fraction(got, total).unwrap_or(0.)).desired_height(6.).animate(total.is_none()));
         }
         // What failed for good says so over its thumbnail, if it has one: a photo can be asked again, a video can go to another app.
@@ -754,6 +781,8 @@ impl Viewer {
         let rect = egui::Rect::from_center_size(centre + self.offset(phone), shown);
         ui.painter().with_clip_rect(area).image(tex.id(), rect, egui::Rect::from_min_max(egui::pos2(0., 0.), egui::pos2(1., 1.)), egui::Color32::WHITE);
         if self.drag != egui::Vec2::ZERO { ui.ctx().request_repaint(); }
+        // Where it really went (zoom, drag), for the download line.
+        ui.data_mut(|d| d.insert_temp(painted_key(), rect));
     }
 
     /// A neutral tile (the error label sits above, as ever) where the picture would be: it takes the same gestures, so the chat can still be stepped through.
@@ -1423,3 +1452,9 @@ mod state_tests;
 #[cfg(test)]
 #[path = "viewer_idle_tests.rs"]
 mod idle_tests;
+#[cfg(test)]
+#[path = "viewer_download_tests.rs"]
+mod download_tests;
+#[cfg(debug_assertions)]
+#[path = "viewer_download_demo.rs"]
+pub mod download_demo;

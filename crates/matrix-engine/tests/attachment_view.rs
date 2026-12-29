@@ -205,7 +205,7 @@ fn attachment_view_plain_and_encrypted() {
 
             // Open: the same download into the private temp file, with the extension of the type.
             let mut got = Vec::new();
-            let file = download_video(&b, acc(), &tag, &pdf_event, &out, 256 << 20, |n| got.push(n)).await.unwrap();
+            let file = download_video(&b, acc(), &tag, &pdf_event, &out, 256 << 20, |n, _| got.push(n as usize)).await.unwrap();
             assert_eq!(file.path().extension().and_then(|e| e.to_str()), Some("pdf"));
             assert_eq!(std::fs::read(file.path()).unwrap(), pdf);
             assert_eq!(got.last().copied(), Some(PDF_BYTES), "{got:?}");
@@ -223,7 +223,7 @@ fn attachment_view_plain_and_encrypted() {
             let again = out.join(format!("{encrypted}-again.pdf"));
             save_attachment_with_progress(&b, acc(), &lane, &pdf_event, &again, 256 << 20, |g, t| seen.push((g, t))).await.unwrap();
             assert_eq!(std::fs::read(&again).unwrap(), pdf);
-            let file = download_video(&b, acc(), &lane, &pdf_event, &out, 256 << 20, |n| got.push(n)).await.unwrap();
+            let file = download_video(&b, acc(), &lane, &pdf_event, &out, 256 << 20, |n, _| got.push(n as usize)).await.unwrap();
             assert_eq!(std::fs::read(file.path()).unwrap(), pdf);
             assert!(seen.is_empty() && got.is_empty(), "encrypted={encrypted}: the bytes were fetched again: {seen:?} {got:?}");
             drop(file);
