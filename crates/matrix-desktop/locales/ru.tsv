@@ -1182,6 +1182,9 @@ emoji	Pin	Булавка
 	Translate automatically	Переводить автоматически
 	Translate to	Перевести на
 	Show original	Показать оригинал
+	Translate to {language}	Перевести на {language}
+	Don't translate {language}	Не переводить {language}
+	Show translation bar	Показать панель перевода
 	Show translation	Показать перевод
 	Nothing to translate	Нечего переводить
 	Download speech model ({n} MB)	Скачать речевую модель ({n} МБ)

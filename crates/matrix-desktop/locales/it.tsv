@@ -1189,6 +1189,9 @@ emoji	Pin	Puntina
 	Translate automatically	Traduci automaticamente
 	Translate to	Traduci in
 	Show original	Mostra originale
+	Translate to {language}	Traduci in {language}
+	Don't translate {language}	Non tradurre {language}
+	Show translation bar	Mostra barra di traduzione
 	Show translation	Mostra traduzione
 	Nothing to translate	Niente da tradurre
 	Download speech model ({n} MB)	Scarica modello vocale ({n} MB)

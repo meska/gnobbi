@@ -1027,6 +1027,9 @@ tab	Join	Vien drento
 	Translate automatically	Tradusi da solo
 	Translate to	Tradusi in
 	Show original	Mostra l’originale
+	Translate to {language}	Tradusi in {language}
+	Don't translate {language}	No sta tradure {language}
+	Show translation bar	Mostra la bara de traduzion
 	Show translation	Mostra la traduzion
 	Nothing to translate	Gnente da tradur
 	Download speech model ({n} MB)	Descarga modeło vocałe ({n} MB)

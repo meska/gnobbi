@@ -377,7 +377,7 @@ pub fn demo(ctx: &egui::Context, t: &DesignTokens) {
 
 /// Made-up pins and the one on show.
 #[cfg(any(debug_assertions, test))]
-fn fixture(state: &str, picture: Option<egui::TextureId>) -> (Vec<Pin>, usize) {
+pub fn fixture(state: &str, picture: Option<egui::TextureId>) -> (Vec<Pin>, usize) {
     let long = state.ends_with("long");
     let pin = |key: &str, sender: &str, color: u32, text: &str, kind: Kind, time: &str| Pin { key: key.to_owned(), sender: sender.to_owned(), initials: sender.chars().take(1).collect(), color, avatar: Avatar::Missing, text: text.to_owned(), kind, time: time.to_owned() };
     let mut pins = vec![

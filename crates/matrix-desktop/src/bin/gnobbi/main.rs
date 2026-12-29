@@ -1355,6 +1355,8 @@ impl eframe::App for App {
         calendar::demo(&ctx, &t);
         #[cfg(debug_assertions)]
         pinned::demo(&ctx, &t);
+        #[cfg(all(debug_assertions, feature = "mt-local"))]
+        msg_translate::bar::demo(&ctx, &t);
         #[cfg(debug_assertions)]
         message_hits::demo(&ctx, &t);
         #[cfg(debug_assertions)]

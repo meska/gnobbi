@@ -117,7 +117,7 @@ fn mode_label(mode: matrix_domain::notifications::RoomNotifyMode) -> &'static st
 
 /// Label of a room-menu entry: the icon in the secondary colour (`ink` for both when given, e.g. the error colour of «Leave»), then the text.
 /// Every Phosphor glyph is 1 em wide at one size, so the text of all entries starts in the same column.
-fn item_job(icon: crate::icons::Icon, label: &str, ink: Option<Color32>, t: &DesignTokens) -> LayoutJob {
+pub fn item_job(icon: crate::icons::Icon, label: &str, ink: Option<Color32>, t: &DesignTokens) -> LayoutJob {
     let mut job = crate::icons::with_label(icon, label);
     job.sections[0].format.color = ink.unwrap_or(rgb(t.secondary));
     if let Some(ink) = ink { job.sections[1].format.color = ink; }
@@ -125,7 +125,7 @@ fn item_job(icon: crate::icons::Icon, label: &str, ink: Option<Color32>, t: &Des
 }
 
 /// One entry of the room menu, always with its icon; `ink` recolours icon and text.
-fn menu_item(ui: &mut egui::Ui, icon: crate::icons::Icon, label: &str, ink: Option<Color32>, t: &DesignTokens) -> egui::Response {
+pub fn menu_item(ui: &mut egui::Ui, icon: crate::icons::Icon, label: &str, ink: Option<Color32>, t: &DesignTokens) -> egui::Response {
     ui.button(item_job(icon, label, ink, t))
 }
 
@@ -144,6 +144,11 @@ pub fn menu_divider(ui: &mut egui::Ui, title: Option<(crate::icons::Icon, &str)>
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.min_rect().width().max(1.), 1.), Sense::hover()); // the widest entry so far: the line must not stretch the menu
     ui.painter().hline(rect.x_range(), rect.center().y, egui::Stroke::new(1., rgb(t.secondary).gamma_multiply(0.4)));
     let Some((icon, title)) = title else { return ui.add_space(2.) };
+    menu_title(ui, icon, title, t);
+}
+
+/// The label of a group of menu entries: icon and text in the secondary colour.
+pub fn menu_title(ui: &mut egui::Ui, icon: crate::icons::Icon, title: &str, t: &DesignTokens) {
     let mut job = crate::icons::with_label(icon, title);
     for section in &mut job.sections { section.format.color = rgb(t.secondary); }
     // A button pads its text: the title takes the same inset, so its icon and text sit in the column of the entries.

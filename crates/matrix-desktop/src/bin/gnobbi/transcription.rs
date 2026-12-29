@@ -141,7 +141,7 @@ pub fn take_source_link(ctx: &egui::Context) -> Option<matrix_desktop::SafeWebUr
 impl<'a> Download<'a> {
     pub fn speech() -> Self { if transcribe::backend() == Backend::Apple { Self::SystemSpeech } else { Self::Speech } }
 
-    fn label(&self) -> String {
+    pub fn label(&self) -> String {
         match self {
             Self::Speech => i18n::t("Download speech model ({n} MB)").replace("{n}", &mb(speech_model().size).to_string()),
             Self::SystemSpeech => i18n::t("Download speech model").to_owned(),
@@ -217,7 +217,7 @@ pub fn offer(ui: &mut Ui, what: &Download) -> bool {
 }
 
 /// The «i» and its box: what the model is, then where each file comes from, as a link.
-fn info(ui: &mut Ui, what: &Download) {
+pub fn info(ui: &mut Ui, what: &Download) {
     // Not `icons::button`: its id is the same in twin rows, which would share one box.
     let (rect, slot) = ui.allocate_exact_size(egui::Vec2::splat(crate::metrics::button()), egui::Sense::hover());
     let info = crate::icons::button_at(ui, rect, slot.id.with("info"), crate::icons::Icon::Info, false, crate::metrics::get().icon, i18n::t("Info"), None, true, 1.);

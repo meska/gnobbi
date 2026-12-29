@@ -8,6 +8,7 @@ use matrix_engine::{rich_text::{Style, StyleSpan}, transcribe::{self, Lang, SttE
 use std::{collections::{BTreeMap, BTreeSet, HashMap, VecDeque}, hash::{Hash, Hasher}, ops::Range, sync::{Arc, atomic::{AtomicBool, Ordering}}};
 use zeroize::Zeroizing;
 
+pub mod bar;
 mod top_bar;
 
 /// Set on the job ids of messages: the voice notes count up from zero on the same worker.

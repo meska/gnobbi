@@ -1182,6 +1182,9 @@ emoji	Pin	Stecknadel
 	Translate automatically	Automatisch übersetzen
 	Translate to	Übersetzen in
 	Show original	Original anzeigen
+	Translate to {language}	Auf {language} übersetzen
+	Don't translate {language}	{language} nicht übersetzen
+	Show translation bar	Übersetzungsleiste anzeigen
 	Show translation	Übersetzung anzeigen
 	Nothing to translate	Nichts zu übersetzen
 	Download speech model ({n} MB)	Sprachmodell herunterladen ({n} MB)

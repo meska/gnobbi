@@ -1027,6 +1027,9 @@ tab	Join	Intra
 	Translate automatically	Sua sponte vertere
 	Translate to	Verte in
 	Show original	Exemplar ostende
+	Translate to {language}	Verte {language}
+	Don't translate {language}	Noli vertere {language}
+	Show translation bar	Regulam versionis ostende
 	Show translation	Versionem ostende
 	Nothing to translate	Nihil vertendum
 	Download speech model ({n} MB)	Depone exemplar vocis ({n} MB)
