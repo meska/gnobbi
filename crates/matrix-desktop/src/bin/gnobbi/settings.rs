@@ -604,7 +604,7 @@ mod tests {
             for row in ["Read receipts", "Notifications", "Send feedback", "Theme", "Automatic night"] {
                 assert!(seen.iter().any(|s| s == tr_(row)), "{os}: «{row}» missing: {seen:?}");
             }
-            for (row, expected) in [("Close to tray", desktop), ("System player", os == "linux"), ("Icon", desktop)] {
+            for (row, expected) in [("Close to tray", desktop), ("System player", os == "linux"), ("Icon", os != "android")] {
                 if seen.iter().any(|s| s == tr_(row)) != expected {
                     wrong.push(format!("{os}: «{row}» shown = {}", !expected));
                 }
@@ -613,18 +613,20 @@ mod tests {
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
-    /// Choices saved on do nothing on a phone and are kept as they are on the desktop.
+    /// Choices saved on do nothing on a phone and are kept as they are on the desktop; iOS keeps the icon.
     #[test]
     fn saved_desktop_choices_are_inert_on_a_phone() {
         use matrix_desktop::IconChoice;
         let saved = matrix_desktop::Preferences { close_to_tray: true, icon: IconChoice::Gnome, ..Default::default() };
         for os in ["android", "ios"] {
             assert!(!saved.closes_to_tray(os), "{os}: close to tray");
-            assert_eq!(saved.icon_on(os), IconChoice::default(), "{os}: icon");
+        }
+        assert_eq!(saved.icon_on("android"), IconChoice::default(), "android: icon");
+        for os in ["ios", "linux", "macos", "windows"] {
+            assert_eq!(saved.icon_on(os), IconChoice::Gnome, "{os}: icon");
         }
         for os in ["linux", "macos", "windows"] {
             assert!(saved.closes_to_tray(os), "{os}: close to tray");
-            assert_eq!(saved.icon_on(os), IconChoice::Gnome, "{os}: icon");
         }
     }
 

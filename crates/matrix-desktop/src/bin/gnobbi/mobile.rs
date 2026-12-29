@@ -63,6 +63,19 @@ fn ios_window() -> Option<objc2::rc::Retained<objc2_ui_kit::UIWindow>> {
     app_window(objc2::MainThreadMarker::new()?)
 }
 
+/// The home screen icon. iOS remembers it across launches and shows its own notice.
+#[cfg(target_os = "ios")]
+pub fn set_app_icon(choice: matrix_desktop::IconChoice) {
+    let Some(mtm) = objc2::MainThreadMarker::new() else { return };
+    let name = choice.ios_alternate().map(objc2_foundation::NSString::from_str);
+    let done = block2::RcBlock::new(|error: *mut objc2_foundation::NSError| {
+        if let Some(e) = unsafe { error.as_ref() } {
+            tracing::warn!("app icon not changed: {}", e.localizedDescription());
+        }
+    });
+    unsafe { objc2_ui_kit::UIApplication::sharedApplication(mtm).setAlternateIconName_completionHandler(name.as_deref(), Some(&done)) };
+}
+
 #[cfg(target_os = "ios")]
 pub fn system_dark() -> bool {
     use objc2::{msg_send, runtime::AnyObject};

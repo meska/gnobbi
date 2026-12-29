@@ -13,5 +13,6 @@ cp "$t/$triple/$out/gnobbi" "$app/"; cp "$here/Info.plist" "$app/Info.plist"; cp
 cp "$here/ring.caf" "$app/" # the notification extension's call sound, looked up in the app bundle
 # Optional notification extension (build-nse.sh sim): embedded before signing; the simulator has no App Group, so it only matters for push tests.
 if [ -n "${GNOBBI_NSE_APPEX:-}" ]; then mkdir -p "$app/PlugIns"; cp -R "$GNOBBI_NSE_APPEX" "$app/PlugIns/GnobbiNSE.appex"; fi
+"$here/app-icons.sh" "$app" "$t/ios/work" iphonesimulator
 codesign -f -s - "$app/gnobbi"
 echo "$app"

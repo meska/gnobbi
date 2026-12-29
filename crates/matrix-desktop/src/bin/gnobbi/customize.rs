@@ -54,8 +54,8 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
                             changed |= ui.selectable_value(&mut p.wallpaper, w, w.label()).changed();
                         }
                     });
-                    // The window and Dock icon: a phone has neither.
-                    if !matrix_desktop::Preferences::phone_os(crate::settings::os()) {
+                    // Window and Dock icon, or the home screen one on iOS; nothing to change on Android.
+                    if crate::settings::os() != "android" {
                         choice(ui, tr("Icon"), p.icon.label(), |ui| {
                             for i in IconChoice::ALL {
                                 changed |= ui.selectable_value(&mut p.icon, i, i.label()).changed();
