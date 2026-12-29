@@ -1084,6 +1084,7 @@ message	Unpin	Lösen
 	Transcription	Transkription
 	Not installed	Nicht installiert
 	Translation	Übersetzung
+	Transcription and translation	Transkript und Übersetzung
 	Installed · {n} MB	Installiert · {n} MB
 	Auto	Auto
 	Copy image	Bild kopieren

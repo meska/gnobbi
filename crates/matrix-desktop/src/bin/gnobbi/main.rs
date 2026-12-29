@@ -497,7 +497,7 @@ impl App {
         self.rail.about = false;
         self.rail.password = false;
         self.rail.email = false;
-        (self.rail.speech_page, self.rail.translation_page) = (false, false);
+        self.rail.speech_page = false;
         self.rail_account = None;
     }
 
@@ -766,7 +766,7 @@ impl App {
                 self.rail.about = false;
                 self.rail.password = false;
                 self.rail.email = false;
-                (self.rail.speech_page, self.rail.translation_page) = (false, false);
+                self.rail.speech_page = false;
                 self.remembered_root = None;
                 self.remember_current();
             }
@@ -1021,7 +1021,7 @@ impl eframe::App for App {
         session.watching = watching;
         session.poll(ctx, self.prefs.notifications, self.prefs.message_preview);
         #[cfg(feature = "stt-whisper")]
-        session.speech_settings(&mut self.rail.transcription, self.rail.settings || self.rail.speech_page || self.rail.translation_page, ctx);
+        session.speech_settings(&mut self.rail.transcription, self.rail.settings || self.rail.speech_page, ctx);
         matrix_desktop::notifications::set_visible(session.reading.0.then(|| session.sidebar.selected().map(|r| (session.catalog_id, r.scope.clone()))).flatten());
         // The other accounts keep syncing: unread counts and notifications go on, read markers do not.
         let mut wake = None;
@@ -1223,7 +1223,7 @@ impl eframe::App for App {
                     else if session.search_open { session.search_open = false; }
                 }
             }
-            if self.rail.settings || self.rail.accounts || self.rail.customize || self.rail.about || self.rail.password || self.rail.email || self.rail.speech_page || self.rail.translation_page || self.pending_web.is_some() || session.new_open || session.explore.is_some() || session.quick_open || session.poll_open || session.poll_votes.is_some() || session.main_edit() || self.rail.devices || (session.viewer.is_some() && !session.viewer_in_window()) {
+            if self.rail.settings || self.rail.accounts || self.rail.customize || self.rail.about || self.rail.password || self.rail.email || self.rail.speech_page || self.pending_web.is_some() || session.new_open || session.explore.is_some() || session.quick_open || session.poll_open || session.poll_votes.is_some() || session.main_edit() || self.rail.devices || (session.viewer.is_some() && !session.viewer_in_window()) {
                 if let Some(thread) = &mut session.thread { thread.tail_visible = false; }
             }
             // Narrow layout with the chat list on top: the selected room is not on screen.

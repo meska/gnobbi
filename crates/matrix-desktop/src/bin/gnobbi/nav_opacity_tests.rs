@@ -49,8 +49,6 @@ fn page_returned_to_keeps_its_opacity_after_the_slide() {
         ("About", |r| r.set_about(true)),
         #[cfg(feature = "stt-whisper")]
         ("Transcription", |r| r.set_speech_page(true)),
-        #[cfg(feature = "mt-local")]
-        ("Translation", |r| r.set_translation_page(true)),
     ];
     crate::mobile::FORCE_TOUCH.set(true);
     let mut failures = Vec::new();

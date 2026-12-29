@@ -244,9 +244,9 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
     let mut p = prefs.clone();
     let mut changed = false;
     let (mut devices, mut accounts, mut customize, mut feedback, mut about) = (false, false, false, false, false);
-    let (mut transcription, mut translation) = (false, false);
+    let mut transcription = false;
     // One column: the pages that return here («‹») slide over this one, which stays under them.
-    let under = crate::layout::compact(ctx) && (rail.accounts || rail.devices || rail.customize || rail.about || rail.password || rail.speech_page || rail.translation_page);
+    let under = crate::layout::compact(ctx) && (rail.accounts || rail.devices || rail.customize || rail.about || rail.password || rail.speech_page);
     let closed = crate::rail::drawer(ctx, rail.panel, "settings-drawer", tr("Settings"), rail.settings || under, t, |ui, rect| {
         ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
@@ -269,10 +269,7 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
                     }
                     #[cfg(feature = "stt-whisper")]
                     if crate::transcription::support() != matrix_engine::transcribe::Availability::Unsupported {
-                        transcription = nav_row(ui, tr("Transcription"), crate::icons::Icon::Microphone, t).clicked();
-                        if cfg!(feature = "mt-local") {
-                            translation = nav_row(ui, tr("Translation"), crate::icons::Icon::Globe, t).clicked();
-                        }
+                        transcription = nav_row(ui, crate::transcription::title(), crate::icons::Icon::Microphone, t).clicked();
                     }
                     section(ui, tr("Automatic download"), t);
                     changed |= auto_download(ui, &mut p.auto_download);
@@ -376,9 +373,6 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
     }
     if transcription {
         rail.set_speech_page(true);
-    }
-    if translation {
-        rail.set_translation_page(true);
     }
     if !changed {
         return None;

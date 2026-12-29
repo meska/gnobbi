@@ -743,6 +743,7 @@ tab	Join	참여
 	License: {name}	라이선스: {name}
 	Installed · {n} MB	설치됨 · {n} MB
 	Translation	번역
+	Transcription and translation	음성 변환과 번역
 	Transcription	음성 텍스트 변환
 	Only {from} → {to}	{from} → {to}만
 	Status phrase	상태 메시지

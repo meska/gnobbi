@@ -996,6 +996,7 @@ room_access	Public	Publicum
 	Transcription	Transcriptio
 	Not installed	Non installatum
 	Translation	Translatio
+	Transcription and translation	Transcriptio et translatio
 	Installed · {n} MB	Installatum · {n} MB
 	Auto	Sponte
 	Copy image	Imaginem exscribe

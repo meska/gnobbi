@@ -410,17 +410,23 @@ pub fn skip_rows(ui: &mut Ui, skip: &mut std::collections::BTreeSet<String>) {
     if let Some(code) = taken { skip.remove(&code); }
 }
 
-/// «Trascrizione» and «Traduzione», each a page over the settings; «‹» returns there. New preferences as in `settings::show`.
+/// The name of the one settings entry and of its page: only what this build has.
+pub fn title() -> &'static str {
+    if cfg!(feature = "mt-local") { i18n::t("Transcription and translation") } else { i18n::t("Transcription") }
+}
+
+/// The page over the settings, a section for transcription and one for translation; «‹» returns there. New preferences as in `settings::show`.
 pub fn pages(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &matrix_desktop::Preferences, dirs: Option<&matrix_desktop::AppDirs>, t: &DesignTokens) -> Option<matrix_desktop::Preferences> {
     let mut p = prefs.clone();
-    let (mut speech_back, mut translation_back) = (false, false);
-    let speech_closed = crate::rail::drawer_back(ctx, rail.panel, "transcription-drawer", i18n::t("Transcription"), rail.speech_page, t, Some(&mut speech_back), |ui, rect| {
+    let mut back = false;
+    let closed = crate::rail::drawer_back(ctx, rail.panel, "transcription-drawer", title(), rail.speech_page, t, Some(&mut back), |ui, rect| {
         page_body(ui, rect, |ui| {
+            // With one part only the page title names it.
+            let translation = cfg!(feature = "mt-local");
+            if translation { crate::settings::section(ui, i18n::t("Transcription"), t); }
             speech_page(ui, &mut rail.transcription);
-        });
-    });
-    let translation_closed = crate::rail::drawer_back(ctx, rail.panel, "translation-drawer", i18n::t("Translation"), rail.translation_page, t, Some(&mut translation_back), |ui, rect| {
-        page_body(ui, rect, |ui| {
+            if !translation { return; }
+            crate::settings::section(ui, i18n::t("Translation"), t);
             translation_rows(ui, &mut rail.transcription);
             ui.add_space(crate::metrics::get().gap);
             let auto = i18n::t("Auto");
@@ -434,11 +440,10 @@ pub fn pages(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &matrix_
             skip_rows(ui, &mut p.translate_skip);
         });
     });
-    if speech_back || translation_back {
+    if back {
         rail.set_settings(true);
     } else {
-        rail.speech_page &= !speech_closed;
-        rail.translation_page &= !translation_closed;
+        rail.speech_page &= !closed;
     }
     if p.translate_to == prefs.translate_to && p.translate_skip == prefs.translate_skip {
         return None;
@@ -918,5 +923,62 @@ mod tests {
     fn all_five_languages_have_a_name_that_is_not_the_code() {
         assert_eq!(LANGS, ["it", "en", "fr", "de", "es"]);
         for code in LANGS { assert_ne!(language_name(code), *code); }
+    }
+
+    /// The texts of the settings, or of the page over them, after the slide: the two are one column each.
+    fn drawer_labels(page: bool) -> Vec<(String, egui::Rect)> {
+        let (t, prefs) = (&matrix_desktop::LIGHT, matrix_desktop::Preferences::default());
+        let mut rail = crate::rail::State { panel: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(64., 2000.))), ..Default::default() };
+        if page { rail.set_speech_page(true); } else { rail.set_settings(true); }
+        rail.transcription.translation = cfg!(feature = "mt-local").then(|| rows(&[], None));
+        let ctx = context();
+        let mut nodes = Vec::new();
+        for _ in 0..40 {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280., 2000.))), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                if page { pages(ui.ctx(), &mut rail, &prefs, None, t); } else { crate::settings::show(ui.ctx(), &mut rail, &prefs, false, None, t); }
+            });
+            out.textures_delta.clear();
+            if let Some(update) = out.platform_output.accesskit_update {
+                nodes = update.nodes.into_iter().filter_map(|(_, n)| {
+                    let b = n.bounds()?;
+                    Some((n.label().or_else(|| n.value())?.to_owned(), egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32))))
+                }).collect();
+            }
+        }
+        nodes
+    }
+
+    #[test]
+    fn the_settings_have_one_entry_and_one_page_for_transcription_and_translation() {
+        if support() == Availability::Unsupported { return; }
+        let both = cfg!(feature = "mt-local");
+        let entry = if both { "Transcription and translation" } else { "Transcription" };
+        let names: Vec<String> = drawer_labels(false).into_iter().map(|n| n.0).filter(|l| l.starts_with("Transcription") || l == "Translation").collect();
+        assert_eq!(names, [entry]);
+        let page = drawer_labels(true);
+        let top = |name: &str| page.iter().filter(|(l, _)| l == name).map(|n| n.1.top()).min_by(f32::total_cmp);
+        assert!(top("Language").is_some(), "{page:?}");
+        if both {
+            let order = ["Transcription", "Language", "Translation", "Italian – English", "Translate to"].map(|n| top(n).unwrap_or_else(|| panic!("no «{n}» in {page:?}")));
+            assert!(order.is_sorted(), "{order:?}");
+        } else {
+            // One part only: the page title names it, no heading repeats it.
+            for name in ["Transcription", "Translation", "Translate to"] { assert!(top(name).is_none(), "{name}: {page:?}"); }
+        }
+    }
+
+    /// 436 pt at zoom 150 is 291 pt: the settings row leaves 182 pt between its icon and «›», the page header 227.
+    #[test]
+    fn the_joint_name_stays_on_one_line_on_a_zoomed_phone_in_every_language() {
+        let ctx = context();
+        frame(&ctx, vec![], &mut |_| {});
+        let long: Vec<String> = i18n::LANGUAGES.iter().filter_map(|l| {
+            let text = i18n::tr(l.code, "", "Transcription and translation");
+            let width = |size| ctx.fonts_mut(|f| f.layout_no_wrap(text.to_owned(), egui::FontId::proportional(size), egui::Color32::WHITE).size().x);
+            let (row, head) = (width(14.), width(17.));
+            (row > 182. || head > 227.).then(|| format!("{}: {text} (row {row:.0}, header {head:.0})", l.code))
+        }).collect();
+        assert!(long.is_empty(), "{}", long.join("\n"));
     }
 }

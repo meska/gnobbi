@@ -743,6 +743,7 @@ tab	Join	Katıl
 	License: {name}	Lisans: {name}
 	Installed · {n} MB	Yüklü · {n} MB
 	Translation	Çeviri
+	Transcription and translation	Yazıya dökme ve çeviri
 	Transcription	Yazıya dökme
 	Only {from} → {to}	Yalnızca {from} → {to}
 	Status phrase	Durum mesajı
