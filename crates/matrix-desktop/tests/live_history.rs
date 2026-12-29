@@ -870,3 +870,22 @@ fn an_older_page_asked_before_the_full_open_list_arrives_still_reads_the_newest_
     let newest = view.refresh().expect("the rows after the saved ones are read again");
     assert!(newest.before.is_none() && view.is_live(&newest.tag));
 }
+
+#[test]
+fn a_call_row_that_ends_is_published_by_the_live_read() {
+    use matrix_engine::status_line::{CallEnd, Status, StatusRow};
+    let call = |live, end| Some(StatusRow { status: Status::Call { mine: true, live, end }, actor: "Anna".into(), subject: "Anna".into(), reason: None });
+    let with = |mut result: HistoryResult, row: Option<StatusRow>| {
+        result.page.as_mut().unwrap().events[0].status_row = row;
+        result
+    };
+    let mut view = HistorySession::new();
+    let room = scope("!call:test");
+    let first = view.select(Some(room.clone())).unwrap();
+    view.apply(with(page(&first, &["$ring"], None), call(true, CallEnd::Unknown)));
+    for (row, published) in [(call(true, CallEnd::Unknown), 0), (call(false, CallEnd::Lasted(7)), 1), (call(false, CallEnd::Lasted(7)), 0)] {
+        view.activity(&room);
+        let refresh = view.refresh().unwrap();
+        assert_eq!(view.apply_live(with(page(&refresh, &["$ring"], None), row)).unwrap().len(), published);
+    }
+}

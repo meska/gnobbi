@@ -2,6 +2,7 @@
 
 ## Non ancora rilasciato
 - Chiamate nella chat: una chiamata in cui i collegamenti audio non sono mai partiti, o finita entro un secondo, non mostra più una durata («00:00») ma «Senza risposta» o «Persa».
+- Chiamate nella chat: finita la chiamata, la riga passa da «In corso» all'esito anche a chat aperta, senza riavviare l'app.
 - Condivisione dello schermo su Linux: se il portale di sistema si chiude mentre condividi, la condivisione finisce («Condivisione terminata») invece di lasciare agli altri l'ultima immagine ferma.
 - Chiamate nella chat: ogni chiamata è una bolla come i messaggi, a destra se l'hai fatta tu e a sinistra se l'hai ricevuta: «Chiamata in uscita» o «Chiamata in arrivo», sotto una freccia (rossa se persa, rifiutata o senza risposta, verde se avvenuta) con l'ora e la durata o l'esito. Toccando la bolla si richiama; il tasto largo «Richiama» non c'è più. La lista delle chat dice anch'essa «Chiamata in uscita» o «Chiamata in arrivo».
 - Chiamate su iPhone e Android: la chiamata non finisce più in «Chiamata non riuscita»; l'app non trovava i certificati del server delle chiamate. La barra ora distingue «Audio non disponibile» e «Server chiamate non raggiungibile».
