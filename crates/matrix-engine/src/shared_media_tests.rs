@@ -1,6 +1,9 @@
 use super::*;
 use serde_json::json;
-use std::cell::Cell;
+use std::{
+    cell::Cell,
+    sync::atomic::{AtomicUsize, Ordering::SeqCst},
+};
 
 fn msg(id: &str, content: Value) -> Value {
     json!({"type":"m.room.message","event_id":id,"sender":"@al:s","origin_server_ts":10,"content":content})
@@ -171,9 +174,22 @@ fn an_item_in_a_thread_carries_its_root() {
     assert_eq!(classify(SharedTab::Media, &reply).unwrap().thread_root, None);
 }
 
-/// A room of nine pictures, `$p1` (oldest) to `$p9`, served two per page. A date jump lands before `$p5`.
+/// The knobs of `dated_server`, turned while it runs.
+struct Server {
+    requests: std::sync::Mutex<Vec<String>>,
+    /// The room holds `$p1` to `$p{newest}`.
+    newest: AtomicUsize,
+    /// What `timestamp_to_event` answers: 200 (found), 404 (past the live end) or 400.
+    lookup: AtomicUsize,
+}
+
+fn server(newest: usize, lookup: usize) -> Arc<Server> {
+    Arc::new(Server { requests: Default::default(), newest: newest.into(), lookup: lookup.into() })
+}
+
+/// A room of pictures, `$p1` the oldest, served two per page (a pass reads twenty). A date jump lands before `$p5`.
 /// Tokens are positions: `t4` is between `$p4` and `$p5`. Every request line is kept.
-fn dated_server(requests: std::sync::Arc<std::sync::Mutex<Vec<String>>>, lookup_finds: bool) -> String {
+fn dated_server(server: Arc<Server>) -> String {
     use std::io::{BufRead, Read, Write};
     let picture = |n: usize| json!({"type":"m.room.message","event_id":format!("$p{n}"),"sender":"@bob:test","origin_server_ts":n * 1000,
         "content":{"msgtype":"m.image","body":"a.png","url":"mxc://s/a"}});
@@ -194,17 +210,20 @@ fn dated_server(requests: std::sync::Arc<std::sync::Mutex<Vec<String>>>, lookup_
             let param = |name: &str| first.split(['?', '&', ' ']).find_map(|p| p.strip_prefix(name)).map(str::to_owned);
             let (status, body) = if first.contains("/sync") {
                 ("200 OK", json!({"next_batch":"s","rooms":{"join":{"!r:test":{}}}}))
-            } else if first.contains("/timestamp_to_event") && lookup_finds {
+            } else if first.contains("/timestamp_to_event") && server.lookup.load(SeqCst) == 200 {
                 ("200 OK", json!({"event_id":"$p5","origin_server_ts":5000}))
+            } else if first.contains("/timestamp_to_event") && server.lookup.load(SeqCst) == 400 {
+                ("400 Bad Request", json!({"errcode":"M_UNKNOWN","error":""}))
             } else if first.contains("/timestamp_to_event") {
                 ("404 Not Found", json!({"errcode":"M_NOT_FOUND","error":""}))
             } else if first.contains("/context/") {
                 ("200 OK", json!({"start":"t4","end":"t5","event":picture(5),"events_before":[],"events_after":[],"state":[]}))
             } else if first.contains("/messages") {
-                requests.lock().unwrap().push(first.clone());
-                let from: usize = param("from=t").map_or(9, |t| t.parse().unwrap());
+                server.requests.lock().unwrap().push(first.clone());
+                let newest = server.newest.load(SeqCst);
+                let from: usize = param("from=t").map_or(newest, |t| t.parse().unwrap());
                 let (numbers, end): (Vec<usize>, usize) = if param("dir=").as_deref() == Some("f") {
-                    ((from + 1..=9).take(2).collect(), (from + 2).min(9))
+                    ((from + 1..=newest).take(2).collect(), (from + 2).min(newest))
                 } else {
                     ((1..=from).rev().take(2).collect(), from.saturating_sub(2))
                 };
@@ -214,7 +233,7 @@ fn dated_server(requests: std::sync::Arc<std::sync::Mutex<Vec<String>>>, lookup_
                 }
                 ("200 OK", body)
             } else {
-                requests.lock().unwrap().push(first.clone());
+                server.requests.lock().unwrap().push(first.clone());
                 ("404 Not Found", json!({"errcode":"M_NOT_FOUND","error":""}))
             };
             let body = body.to_string();
@@ -240,8 +259,8 @@ async fn settled(rx: &mut watch::Receiver<SharedState>) -> SharedState {
 
 #[tokio::test]
 async fn a_date_jump_reads_what_is_older_and_then_pages_newer_up_to_the_live_end() {
-    let requests = std::sync::Arc::default();
-    let client = dated_client(dated_server(std::sync::Arc::clone(&requests), true)).await;
+    let server = server(9, 200);
+    let client = dated_client(dated_server(server.clone())).await;
     let mut media = SharedMedia::jump(client, "!r:test".try_into().unwrap(), SharedTab::Media, 4_500);
     let mut rx = media.subscribe();
     let landed = settled(&mut rx).await;
@@ -250,7 +269,7 @@ async fn a_date_jump_reads_what_is_older_and_then_pages_newer_up_to_the_live_end
     assert_eq!(landed.more, MoreHits::None, "the room's start");
     let jump = landed.jump.expect("the list knows it was opened on a date");
     assert_eq!((jump.before_ms, jump.newer_more), (4_500, MoreHits::Available));
-    assert!(requests.lock().unwrap().iter().all(|r| !r.contains("/messages") || r.contains("from=t")), "nothing is read from the newest page");
+    assert!(server.requests.lock().unwrap().iter().all(|r| !r.contains("/messages") || r.contains("from=t")), "nothing is read from the newest page");
 
     media.newer();
     let all = settled(&mut rx).await;
@@ -260,10 +279,114 @@ async fn a_date_jump_reads_what_is_older_and_then_pages_newer_up_to_the_live_end
 
 #[tokio::test]
 async fn a_date_after_the_last_event_is_the_newest_page() {
-    let client = dated_client(dated_server(Default::default(), false)).await;
+    let client = dated_client(dated_server(server(9, 404))).await;
     let media = SharedMedia::jump(client, "!r:test".try_into().unwrap(), SharedTab::Media, 99_000);
     let found = settled(&mut media.subscribe()).await;
     assert_eq!(found.items.first().map(|i| i.event_id.as_str()), Some("$p9"));
     let jump = found.jump.expect("still a jump");
     assert_eq!((jump.newer, jump.newer_more), (None, MoreHits::None));
+}
+
+fn room() -> OwnedRoomId {
+    "!r:test".try_into().unwrap()
+}
+
+/// `$p{newest}` down to `$p1`.
+fn down_from(newest: usize) -> Vec<String> {
+    (1..=newest).rev().map(|n| format!("$p{n}")).collect()
+}
+
+/// A list opened on a date and settled, against a server of nine pictures.
+async fn dated(server: &Arc<Server>, before_ms: u64) -> (Client, SharedMedia, watch::Receiver<SharedState>) {
+    let client = dated_client(dated_server(server.clone())).await;
+    let media = SharedMedia::jump(client.clone(), room(), SharedTab::Media, before_ms);
+    let mut rx = media.subscribe();
+    settled(&mut rx).await;
+    (client, media, rx)
+}
+
+async fn holding(rx: &mut watch::Receiver<SharedState>, count: usize) -> SharedState {
+    tokio::time::timeout(std::time::Duration::from_secs(20), rx.wait_for(|s| s.items.len() == count)).await.unwrap_or_else(|_| panic!("never {count} items")).unwrap().clone()
+}
+
+fn gap() -> SharedLive {
+    SharedLive { stale: true, ..Default::default() }
+}
+
+fn arrived(id: &str) -> (SharedTab, SharedItem) {
+    (SharedTab::Media, SharedItem { ts: 99_000, ..classify(SharedTab::Media, &msg(id, json!({"msgtype":"m.image","body":"a"}))).unwrap() })
+}
+
+#[tokio::test]
+async fn a_gap_in_a_dated_list_at_the_live_end_is_read_over() {
+    let server = server(9, 404);
+    let (_client, mut media, mut rx) = dated(&server, 99_000).await;
+    // More than one pass arrived; the sync brings only the last one, and a second gap before the read is done.
+    server.newest.store(60, SeqCst);
+    media.apply_live(&SharedLive { added: vec![arrived("$p60")], ..gap() });
+    media.apply_live(&gap());
+    let all = holding(&mut rx, 60).await;
+    assert_eq!(names(&all.items), down_from(60));
+    assert_eq!(all.jump.expect("still a jump").newer_more, MoreHits::None);
+}
+
+#[tokio::test]
+async fn a_gap_in_an_empty_dated_list_takes_the_newest_page_and_pages_on_from_it() {
+    let server = server(0, 404);
+    let (_client, mut media, mut rx) = dated(&server, 99_000).await;
+    server.newest.store(30, SeqCst);
+    media.apply_live(&gap());
+    assert_eq!(holding(&mut rx, 20).await.more, MoreHits::Available, "one pass, not the whole room");
+    media.more();
+    assert_eq!(names(&holding(&mut rx, 30).await.items), down_from(30));
+}
+
+#[tokio::test]
+async fn a_new_engine_reads_what_a_dated_list_at_the_live_end_missed() {
+    let server = server(9, 404);
+    let (client, media, rx) = dated(&server, 99_000).await;
+    let held = rx.borrow().clone();
+    drop(media);
+    server.newest.store(12, SeqCst);
+    let media = SharedMedia::resume(client, room(), SharedTab::Media, held);
+    assert_eq!(names(&holding(&mut media.subscribe(), 12).await.items), down_from(12));
+}
+
+#[tokio::test]
+async fn a_list_short_of_the_live_end_takes_only_redactions_from_the_sync() {
+    let server = server(9, 200);
+    let (_client, mut media, mut rx) = dated(&server, 4_500).await;
+    let asked = server.requests.lock().unwrap().len();
+    // `$p5` is the event at the date, not in the list yet.
+    media.apply_live(&SharedLive { added: vec![arrived("$late")], redacted: vec!["$p2".into(), "$p5".into()], stale: true });
+    assert_eq!(server.requests.lock().unwrap().len(), asked, "a gap ahead is paged, not read now");
+    media.newer();
+    let all = settled(&mut rx).await;
+    assert_eq!(names(&all.items), ["$p9", "$p8", "$p7", "$p6", "$p4", "$p3", "$p1"]);
+}
+
+#[tokio::test]
+async fn a_new_engine_goes_on_with_both_sides_of_a_date_jump() {
+    let server = server(9, 200);
+    let (client, media, rx) = dated(&server, 4_500).await;
+    let mut held = rx.borrow().clone();
+    drop(media);
+    held.jump.as_mut().unwrap().newer_more = MoreHits::Loading;
+    let mut media = SharedMedia::resume(client, room(), SharedTab::Media, held);
+    let mut rx = media.subscribe();
+    assert_eq!(rx.borrow().jump.as_ref().unwrap().newer_more, MoreHits::Available, "the read died with the old engine");
+    media.newer();
+    assert_eq!(names(&settled(&mut rx).await.items), down_from(9), "the event at the date is there too");
+}
+
+#[tokio::test]
+async fn a_failed_date_lookup_is_asked_again_on_retry() {
+    let server = server(9, 400);
+    let (_client, mut media, mut rx) = dated(&server, 4_500).await;
+    assert_eq!((rx.borrow().more, rx.borrow().items.len()), (MoreHits::Failed, 0));
+    server.lookup.store(200, SeqCst);
+    media.more();
+    let landed = settled(&mut rx).await;
+    assert_eq!(names(&landed.items), down_from(4));
+    assert_eq!(landed.jump.unwrap().newer_more, MoreHits::Available);
 }

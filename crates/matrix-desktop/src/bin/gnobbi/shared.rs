@@ -125,13 +125,15 @@ pub struct State {
     pub newer: MoreHits,
     /// Where the engine's two sides go on, for a list opened on a date that a new engine must take over.
     tokens: (Option<String>, Option<String>),
+    /// The event at the date, while no newer page holds it: the new engine needs it too.
+    at_date: Option<SharedItem>,
     /// The view was further than a quarter of a screen from the top at the last frame.
     below: bool,
 }
 
 impl State {
     pub fn new(scope: matrix_domain::RoomScope, tab: Tab) -> Self {
-        Self { scope, tab, in_window: false, direct: false, items: Vec::new(), more: MoreHits::Loading, visible: Vec::new(), goal: None, reveal: None, lit: None, top: None, hold: None, sought: None, area: None, calendar: false, jump: None, newer: MoreHits::None, tokens: Default::default(), below: false }
+        Self { scope, tab, in_window: false, direct: false, items: Vec::new(), more: MoreHits::Loading, visible: Vec::new(), goal: None, reveal: None, lit: None, top: None, hold: None, sought: None, area: None, calendar: false, jump: None, newer: MoreHits::None, tokens: Default::default(), at_date: None, below: false }
     }
 
     /// The item that says where the view is, for a later `restore`; `None` at the top of the list.
@@ -182,12 +184,12 @@ impl State {
     }
 
     pub fn set(&mut self, state: SharedState) {
-        let (newer, token) = state.jump.map_or((MoreHits::None, None), |j| (j.newer_more, j.newer));
+        let (newer, token, at_date) = state.jump.map_or((MoreHits::None, None, None), |j| (j.newer_more, j.newer, j.anchor));
+        self.at_date = at_date;
         (self.items, self.more, self.newer, self.tokens) = (state.items, state.more, newer, (state.next, token));
     }
 
     /// What a new engine needs to go on with a list opened on `before_ms`; `None` if the date was never found, so it is asked again.
-    /// shortcut: a new engine before the first newer page loses the event at the date itself; carry it in `SharedJump` if reported.
     pub fn resumable(&mut self, before_ms: u64) -> Option<SharedState> {
         if self.tokens == (None, None) && self.more != MoreHits::None {
             return None;
@@ -197,7 +199,7 @@ impl State {
             if *side == MoreHits::Loading { *side = MoreHits::Available; }
         }
         let (next, newer) = self.tokens.clone();
-        let jump = matrix_engine::operations::SharedJump { before_ms, newer, newer_more: self.newer };
+        let jump = matrix_engine::operations::SharedJump { before_ms, newer, newer_more: self.newer, anchor: self.at_date.clone() };
         Some(SharedState { items: self.items.clone(), more: self.more, next, jump: Some(jump) })
     }
 
@@ -230,6 +232,7 @@ impl State {
     pub fn drop_gone(&mut self, gone: impl Fn(&str) -> bool) -> bool {
         let before = self.items.len();
         self.items.retain(|i| !gone(&i.event_id));
+        self.at_date.take_if(|i| gone(&i.event_id));
         self.items.len() != before
     }
 
@@ -1002,7 +1005,7 @@ mod tests {
     fn landed(n: usize) -> State {
         let mut st = State::new(scope(), Tab::Photos);
         (st.jump, st.newer) = (Some(1), MoreHits::Available);
-        st.set(SharedState { items: held(n).items, more: MoreHits::Available, next: None, jump: Some(matrix_engine::operations::SharedJump { before_ms: 1, newer: Some("t".into()), newer_more: MoreHits::Available }) });
+        st.set(SharedState { items: held(n).items, more: MoreHits::Available, next: None, jump: Some(matrix_engine::operations::SharedJump { before_ms: 1, newer: Some("t".into()), newer_more: MoreHits::Available, anchor: None }) });
         st
     }
 
@@ -1026,7 +1029,7 @@ mod tests {
         assert_eq!(first, "$e0");
         let mut items: Vec<_> = (0..50).map(|i| picture(&format!("$n{i}"), SharedKind::Image)).collect();
         items.extend(held(100).items);
-        st.set(SharedState { items, more: MoreHits::Available, next: None, jump: Some(matrix_engine::operations::SharedJump { before_ms: 1, newer: None, newer_more: MoreHits::None }) });
+        st.set(SharedState { items, more: MoreHits::Available, next: None, jump: Some(matrix_engine::operations::SharedJump { before_ms: 1, newer: None, newer_more: MoreHits::None, anchor: None }) });
         frames(&ctx, &mut st, &mut clock, 6, |_| vec![]);
         // Ten rows went in above: the first one on screen is now the last of them, a cell above where «$e0» stays.
         let (id, now, at) = st.top.clone().unwrap();

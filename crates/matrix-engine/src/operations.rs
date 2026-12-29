@@ -172,6 +172,8 @@ pub struct SharedJump {
     pub newer: Option<String>,
     /// Where the newer side stands (`SharedState::more` is the older one).
     pub newer_more: MoreHits,
+    /// The event at the date itself, until the first newer page takes it in.
+    pub anchor: Option<SharedItem>,
 }
 
 /// What the sync told about a room that matters to its shared-media lists: new items, redacted event ids, and whether the room's

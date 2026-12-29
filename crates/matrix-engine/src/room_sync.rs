@@ -648,7 +648,7 @@ impl RoomListWorker {
                                         }
                                     }
                                     for (id, live) in crate::shared_media::live_updates(&operation_client, updates.as_ref(), &shared_watched).await {
-                                        if let Some((_, _, m)) = shared.as_ref().filter(|(s, ..)| s.room_id.as_str() == id.as_str()) {
+                                        if let Some((_, _, m)) = shared.as_mut().filter(|(s, ..)| s.room_id.as_str() == id.as_str()) {
                                             m.apply_live(&live);
                                         }
                                         let scope = RoomScope { account_id: account, room_id: RoomId::new(id.as_str()) };

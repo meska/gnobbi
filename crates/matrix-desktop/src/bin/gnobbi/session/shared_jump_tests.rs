@@ -21,7 +21,7 @@ fn session() -> Session {
 }
 
 fn state(ids: &[&str], more: MoreHits, jump: Option<(u64, MoreHits)>) -> SharedState {
-    let jump = jump.map(|(before_ms, newer_more)| SharedJump { before_ms, newer: (newer_more != MoreHits::None).then(|| "t_newer".into()), newer_more });
+    let jump = jump.map(|(before_ms, newer_more)| SharedJump { before_ms, newer: (newer_more != MoreHits::None).then(|| "t_newer".into()), newer_more, anchor: None });
     SharedState { items: ids.iter().enumerate().map(|(i, id)| item(id, 1000 - i as u64)).collect(), more, next: None, jump }
 }
 
@@ -98,6 +98,22 @@ fn a_message_that_arrives_does_not_go_on_top_of_a_list_short_of_the_live_end() {
     assert_eq!(ids(&s), ["$p2"]);
     s.handle_result(OperationResult::SharedMediaLive { scope: scope(), live: SharedLive { stale: true, ..Default::default() } });
     assert!(s.op_queue.iter().all(|c| !matches!(c, OperationCommand::SharedMedia { .. })), "a gap at the live end does not throw the date away");
+}
+
+#[test]
+fn a_new_engine_is_given_the_event_at_the_date_unless_it_was_redacted() {
+    let (mut s, before) = jumped();
+    let mut landed = state(&["$p2", "$p1"], MoreHits::None, Some((before, MoreHits::Available)));
+    landed.jump.as_mut().unwrap().anchor = Some(item("$at", before));
+    let held = |s: &mut Session| {
+        s.op_queue.clear();
+        s.forget_shared_lists();
+        s.op_queue.iter().find_map(|c| match c { OperationCommand::SharedMedia { resume: Some(held), .. } => held.jump.as_ref().map(|j| j.anchor.as_ref().map(|i| i.event_id.clone())), _ => None })
+    };
+    feed(&mut s, landed);
+    assert_eq!(held(&mut s), Some(Some("$at".into())));
+    s.handle_result(OperationResult::SharedMediaLive { scope: scope(), live: SharedLive { redacted: vec!["$at".into()], ..Default::default() } });
+    assert_eq!(held(&mut s), Some(None));
 }
 
 #[test]

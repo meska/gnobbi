@@ -5243,7 +5243,7 @@ impl Session {
             self.shared_cache.retain(|(sc, _), _| sc != scope);
             // The open tab stays on screen until the new read is merged over it.
             // shortcut: an item redacted inside the gap and older than the first window stays until paging rereads it.
-            // A list opened on a date stays: a gap at the live end is no reason to leave the date.
+            // A list opened on a date stays: a gap at the live end is no reason to leave the date. The engine reads over it.
             if let Some(shared) = self.shared.as_mut().filter(|s| &s.scope == scope && s.jump.is_none()) {
                 shared.more = MoreHits::Loading;
                 self.op_queue.push(OperationCommand::SharedMedia { scope: scope.clone(), tab: Some(shared.tab.list()), resume: None });

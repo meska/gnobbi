@@ -6,6 +6,7 @@ use crate::operations::{MoreHits, SharedItem, SharedJump, SharedKind, SharedLive
 use matrix_sdk::{Client, ruma::{OwnedRoomId, api::client::filter::{RoomEventFilter, UrlFilter}}};
 use serde_json::Value;
 use std::{
+    collections::HashSet,
     future::Future,
     sync::{Arc, Mutex},
 };
@@ -129,14 +130,25 @@ struct Paging {
     jump: Option<SharedJump>,
     /// Opened on a date and the server not yet asked where it is.
     unanchored: bool,
-    /// The event at the date itself: it joins the first newer page.
-    anchor: Option<SharedItem>,
+    /// The ids held before a sync gap not yet read over (a list opened on a date that holds the live end).
+    gap: Option<HashSet<String>>,
 }
 
 impl Paging {
     /// Live items do not belong to a list that stops short of the live end: they would leave a hole under them.
     fn detached(&self) -> bool {
         self.unanchored || self.jump.as_ref().is_some_and(|j| j.newer.is_some())
+    }
+
+    /// Opened on a date and holding the live end. Nobody opens it again after a gap, as a normal list is.
+    fn dated_live(&self) -> bool {
+        self.jump.is_some() && !self.detached()
+    }
+
+    /// Notes what is held before a gap; a gap already noted and not read over keeps its own.
+    fn mark_gap(&mut self) {
+        let items = &self.items;
+        self.gap.get_or_insert_with(|| items.iter().map(|i| i.event_id.clone()).collect());
     }
 }
 
@@ -228,7 +240,7 @@ impl SharedMedia {
 
     /// Opens a tab on a date (`timestamp_to_event`): reads what is older than `before_ms`; `newer` pages from there to the live end.
     pub fn jump(client: Client, room_id: OwnedRoomId, tab: SharedTab, before_ms: u64) -> Self {
-        let jump = SharedJump { before_ms, newer: None, newer_more: MoreHits::None };
+        let jump = SharedJump { before_ms, newer: None, newer_more: MoreHits::None, anchor: None };
         let mut this = Self::new(client, room_id, tab, Paging { more: MoreHits::Loading, jump: Some(jump), unanchored: true, ..Default::default() });
         this.more();
         this
@@ -238,17 +250,78 @@ impl SharedMedia {
     pub fn resume(client: Client, room_id: OwnedRoomId, tab: SharedTab, held: SharedState) -> Self {
         let jump = held.jump.map(|j| SharedJump { newer_more: if j.newer.is_some() { MoreHits::Available } else { MoreHits::None }, ..j });
         let paging = Paging { items: held.items, next: held.next, done: held.more == MoreHits::None, more: MoreHits::Available, jump, ..Default::default() };
-        Self::new(client, room_id, tab, paging)
+        let mut this = Self::new(client, room_id, tab, paging);
+        // The news missed while there was no engine is a gap too.
+        let dated_live = {
+            let mut p = this.paging.lock().unwrap();
+            let dated_live = p.dated_live();
+            if dated_live {
+                p.mark_gap();
+            }
+            dated_live
+        };
+        if dated_live {
+            this.catch_up();
+        }
+        this
     }
 
     /// The sync's news for this room, so that the next pass answers a list that has them.
-    pub fn apply_live(&self, live: &SharedLive) {
+    pub fn apply_live(&mut self, live: &SharedLive) {
         let mut p = self.paging.lock().unwrap();
+        let gap = live.stale && p.dated_live();
+        if gap {
+            p.mark_gap();
+        }
         if p.detached() {
             p.items.retain(|i| !live.redacted.contains(&i.event_id));
+            if let Some(jump) = &mut p.jump {
+                jump.anchor.take_if(|i| live.redacted.contains(&i.event_id));
+            }
         } else {
             apply_live(&mut p.items, self.tab, live);
         }
+        drop(p);
+        if gap {
+            self.catch_up();
+        }
+    }
+
+    /// Reads from the newest event down to what was held before the gap and puts what is new in front. With nothing held, one
+    /// pass is the list and older history goes on from there. A failed read leaves the gap for the next one.
+    /// shortcut: no «Retry» for it, the next gap or a new opening reads it; add one if reported.
+    fn catch_up(&mut self) {
+        if let Some(task) = self.ahead.take() {
+            task.abort();
+        }
+        let Some(held) = self.paging.lock().unwrap().gap.clone() else { return };
+        // Its token would put the older side below a hole.
+        if held.is_empty() && let Some(task) = self.older.take() {
+            task.abort();
+        }
+        let (client, room_id, tab, paging, tx) = (self.client.clone(), self.room_id.clone(), self.tab, self.paging.clone(), self.tx.clone());
+        self.ahead = Some(tokio::spawn(async move {
+            let Some(room) = client.get_room(&room_id) else { return };
+            let (mut found, mut from) = (Vec::new(), None);
+            let (next, done) = loop {
+                let Ok((items, next, done)) = read(&room, tab, from, false).await else { return };
+                let reached = items.iter().position(|i| held.contains(&i.event_id));
+                found.extend(items.into_iter().take(reached.unwrap_or(usize::MAX)));
+                if reached.is_some() || done || held.is_empty() {
+                    break (next, done);
+                }
+                from = next;
+            };
+            publish(&paging, &tx, |p| {
+                let rest = unknown(&found, std::mem::take(&mut p.items));
+                p.items = found;
+                p.items.extend(rest);
+                p.gap = None;
+                if held.is_empty() {
+                    (p.next, p.done, p.more) = (next, done, MoreHits::Available);
+                }
+            });
+        }));
     }
 
     pub fn subscribe(&self) -> watch::Receiver<SharedState> {
@@ -282,11 +355,11 @@ impl SharedMedia {
                     let done = around.older.is_none();
                     publish(&paging, &tx, |p| {
                         (p.unanchored, p.next, p.done) = (false, around.older, done);
-                        match around.newer {
-                            Some(_) => p.anchor = at.pop(),
-                            None => p.items = at,
+                        if around.newer.is_none() {
+                            p.items = std::mem::take(&mut at);
                         }
                         if let Some(jump) = &mut p.jump {
+                            jump.anchor = at.pop();
                             jump.newer_more = if around.newer.is_some() { MoreHits::Available } else { MoreHits::None };
                             jump.newer = around.newer;
                         }
@@ -329,7 +402,7 @@ impl SharedMedia {
                 Ok((mut items, next, done)) => publish(&paging, &tx, |p| {
                     // Read oldest first; the list is newest first and the date's own event is the oldest of this side.
                     items.reverse();
-                    items.extend(p.anchor.take());
+                    items.extend(p.jump.as_mut().and_then(|j| j.anchor.take()));
                     let mut new = unknown(&p.items, items);
                     new.append(&mut p.items);
                     p.items = new;
