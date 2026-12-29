@@ -55,7 +55,7 @@ impl Theme {
 }
 
 impl Preferences {
-    /// iOS and Android (an `std::env::consts::OS` value): no tray and no window or Dock icon to choose.
+    /// iOS and Android (an `std::env::consts::OS` value): no tray and no window or Dock.
     pub fn phone_os(os: &str) -> bool {
         matches!(os, "ios" | "android")
     }
@@ -65,9 +65,9 @@ impl Preferences {
         self.close_to_tray && !Self::phone_os(os)
     }
 
-    /// The «Icon» choice as `os` applies it: a phone keeps the default one.
+    /// The «Icon» choice as `os` applies it: Android has none and keeps the default one.
     pub fn icon_on(&self, os: &str) -> IconChoice {
-        if Self::phone_os(os) { IconChoice::default() } else { self.icon }
+        if os == "android" { IconChoice::default() } else { self.icon }
     }
 
     /// The accent to paint with: the chosen one, or the OS accent (blue if unreadable).
@@ -346,6 +346,10 @@ impl IconChoice {
             IconChoice::Gnome => crate::i18n::t("Gnome"),
             IconChoice::Monster => crate::i18n::t("Little monster"),
         }
+    }
+    /// The iOS alternate icon set (packaging/ios/app-icons.sh); `None` is the primary icon.
+    pub fn ios_alternate(self) -> Option<&'static str> {
+        (self != Self::default()).then(|| self.name())
     }
     /// 64 px PNG thumbnail.
     pub fn thumbnail(self) -> &'static [u8] {

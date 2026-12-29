@@ -3260,6 +3260,10 @@ impl App {
         self.password_page(ui.ctx(), t);
         self.email_page(ui.ctx(), t);
         if let Some(new) = new {
+            #[cfg(target_os = "ios")]
+            if new.icon != self.prefs.icon {
+                mobile::set_app_icon(new.icon);
+            }
             if new.icon != self.prefs.icon
                 && let Some(icon) = app_icon(new.icon)
             {

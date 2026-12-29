@@ -12,6 +12,7 @@ def png(p, w, h, opaque=False):
     if opaque and ct in (4, 6): bad.append(f"{p}: has alpha channel")
 for s in (16, 32, 64, 128, 256, 512): png(f"linux/icon-{s}.png", s, s)
 png("store/apple-1024.png", 1024, 1024, opaque=True); png("store/play-512.png", 512, 512, opaque=True)
+for n in ("gnomo", "mostriciattolo"): png(f"store/apple-{n}-1024.png", 1024, 1024, opaque=True)  # iOS alternate icons
 try:
     b = (R / "windows/gnobbi.ico").read_bytes(); n = struct.unpack("<H", b[4:6])[0]
     sizes = sorted((b[6 + 16 * i] or 256) for i in range(n))

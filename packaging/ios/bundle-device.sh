@@ -11,19 +11,13 @@ build=${GNOBBI_BUILD:-$(git -C "$root" rev-list --count HEAD)}; version=${GNOBBI
 export LK_CUSTOM_WEBRTC
 # deployment target = MinimumOSVersion: the rustc default (10.0) lacks ___chkstk_darwin for aws-lc
 IPHONEOS_DEPLOYMENT_TARGET=17.0 CARGO_TARGET_DIR=$t cargo build --locked --profile dist-ios -p matrix-desktop --bin gnobbi --target $triple --features ios-vault,stt-whisper,stt-apple,mt-local,calls
-app=$t/ios-device/Gnobbi.app; rm -rf "$app" "$t/ios-device/work"; mkdir -p "$app" "$t/ios-device/work/Assets.xcassets/AppIcon.appiconset"
+app=$t/ios-device/Gnobbi.app; rm -rf "$app" "$t/ios-device/work"; mkdir -p "$app" "$t/ios-device/work"
 cp "$t/$triple/dist-ios/gnobbi" "$app/gnobbi"; cp "$here/Info-device.plist" "$app/Info.plist"; cp -R "$here/en.lproj" "$here/it.lproj" "$app/" # localized InfoPlist.strings (location prompt)
 cp "$here/ring.caf" "$app/" # the notification extension's call sound, looked up in the app bundle
 w=$t/ios-device/work
-# One 1024 opaque icon: Xcode 15+ derives every size from it (single-size AppIcon).
-cp "$root/packaging/store/apple-1024.png" "$w/Assets.xcassets/AppIcon.appiconset/icon.png"
-echo '{"images":[{"filename":"icon.png","idiom":"universal","platform":"ios","size":"1024x1024"}],"info":{"author":"xcode","version":1}}' > "$w/Assets.xcassets/AppIcon.appiconset/Contents.json"
-echo '{"info":{"author":"xcode","version":1}}' > "$w/Assets.xcassets/Contents.json"
-xcrun actool "$w/Assets.xcassets" --compile "$app" --platform iphoneos --minimum-deployment-target 17.0 --app-icon AppIcon \
-  --target-device iphone --target-device ipad --output-partial-info-plist "$w/icon.plist" >/dev/null
 pb=/usr/libexec/PlistBuddy; p=$app/Info.plist
 $pb -c "Set :CFBundleVersion $build" -c "Set :CFBundleShortVersionString $version" "$p"
-$pb -c "Merge $w/icon.plist" "$p"
+"$here/app-icons.sh" "$app" "$w" iphoneos
 # DT* keys that App Store Connect reads from the build toolchain.
 sdk=$(xcrun --sdk iphoneos --show-sdk-version); sdkbuild=$(xcrun --sdk iphoneos --show-sdk-build-version); xb=$(xcodebuild -version | sed -n 's/^Build version //p')
 for kv in "DTPlatformName=iphoneos" "DTSDKName=iphoneos$sdk" "DTPlatformVersion=$sdk" "DTSDKBuild=$sdkbuild" "DTPlatformBuild=$sdkbuild" "DTXcodeBuild=$xb" "DTCompiler=com.apple.compilers.llvm.clang.1_0"; do
