@@ -75,6 +75,8 @@ pub struct Acts {
     pub video_frames: std::collections::HashMap<matrix_domain::EventId, egui::TextureHandle>,
     /// Set by `show`: the downloaded videos whose picture is on screen this frame (the ones that may play).
     pub video_seen: Vec<matrix_domain::EventId>,
+    /// Set by `show`: the list is not where it was a frame ago (wheel, drag, fling, keys): the videos hold still.
+    pub scrolled: bool,
     /// Set by `show`: the thread roots drawn this frame (and whether they have a count).
     pub thread_seen: Vec<(matrix_domain::EventId, bool)>,
     /// The name or picture of a sender (or a mention) was clicked: the member to show.
@@ -1395,7 +1397,7 @@ fn joined(above: GroupKey, below: GroupKey, new_day: impl FnOnce() -> bool) -> b
 }
 const MAX_BUBBLE: f32 = 720.;
 /// The widest a picture's bubble gets, whatever the column.
-const PIC_COLUMN: f32 = 320.;
+pub(crate) const PIC_COLUMN: f32 = 320.;
 const BODY: f32 = 14.;
 /// Line height of the message text.
 const LINE_H: f32 = 20.;
@@ -2761,7 +2763,9 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
     if heights.watching {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(150));
     }
-    heights.offset = out.state.clamped_offset().y;
+    let offset = out.state.clamped_offset().y;
+    acts.scrolled = (offset - heights.offset).abs() > 0.5;
+    heights.offset = offset;
     // Frozen under a menu: whatever changes meanwhile is settled by the glue back to the end when it closes.
     let end_gap = out.content_size.y - (out.state.offset().y + out.inner_rect.height());
     if locked { heights.menu_changed |= (end_gap - heights.end_gap).abs() > 0.5; } else { (heights.end_gap, heights.menu_changed) = (end_gap, false); }

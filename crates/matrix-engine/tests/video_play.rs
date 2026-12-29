@@ -98,6 +98,24 @@ fn main() {
         assert!((0.9..1.2).contains(&player.duration()), "{name}: length {}", player.duration());
         println!("{name}: ok");
     }
+    // A bubble asks for small pictures: the player scales, the shape stays, a small video is not enlarged.
+    for (side, size) in [(160, (160, 120)), (4000, (320, 240))] {
+        let player = VideoPlayer::open_memory(std::sync::Arc::from(&include_bytes!("fixtures/h264_aac.mkv")[..])).expect("opens");
+        player.limit(side);
+        player.mute(true);
+        player.play();
+        let start = Instant::now();
+        let mut red = 0;
+        while start.elapsed().as_secs() < 8 && !player.failed() && red < 3 {
+            turn();
+            if let Some(f) = player.frame() {
+                assert_eq!((f.width, f.height), size, "limit {side}");
+                if f.rgba[0] > 200 && f.rgba[1] < 60 && f.rgba[2] < 60 { red += 1; }
+            }
+        }
+        assert!(!player.failed() && red >= 3, "limit {side}: red {red}");
+        println!("limit {side}: ok");
+    }
     // MKV with H.264 and Opus, AAC or a sound nobody takes (AC-3, played mute): system decoders only, so the Simulator too.
     for (name, bytes, silent) in [
         ("h264+opus", &include_bytes!("fixtures/h264_opus.mkv")[..], false),

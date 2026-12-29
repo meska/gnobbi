@@ -1267,3 +1267,21 @@ fn a_page_key_on_the_timeline_takes_over_from_the_glue_to_the_end() {
     assert!(!rig.heights.at_bottom, "pulled back to the end");
     assert!(key_while_gluing(50.).heights.gluing, "a key for another list stopped the glue");
 }
+
+#[test]
+fn show_says_when_the_list_moves_so_the_videos_can_hold_still() {
+    let mut rig = Rig::new(ROWS);
+    assert!(!rig.acts.scrolled, "at rest");
+    let wheel = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0., 120.), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: Default::default() };
+    rig.frame(vec![egui::Event::PointerMoved(egui::pos2(200., 200.))]);
+    let mut moved = false;
+    rig.frame(vec![wheel]);
+    for _ in 0..3 {
+        moved |= rig.acts.scrolled;
+        rig.frame(vec![]);
+    }
+    assert!(moved, "the wheel moved the list");
+    rig.settle();
+    rig.settle();
+    assert!(!rig.acts.scrolled, "at rest again");
+}

@@ -46,6 +46,8 @@ impl VideoPlayer {
     pub fn mute(&self, _muted: bool) {}
     pub fn silent(&self) -> bool { false }
     pub fn blind(&self) -> bool { false }
+    // shortcut: the Media Foundation child still hands over the file's size; scale there if Windows proves slow.
+    pub fn limit(&self, _side: u32) {}
     pub fn frame(&self) -> Option<Frame> { self.mf.frame() }
 }
 
@@ -78,6 +80,8 @@ impl VideoPlayer {
     pub fn muted(&self) -> bool { self.av.muted() }
     /// The AVPlayer itself, for AVKit's controller to show (the same player: the video stays in memory).
     pub fn av_player(&self) -> objc2::rc::Retained<objc2::runtime::AnyObject> { self.av.player_object() }
+    /// Pictures no longer than `side` pixels, never enlarged: a bubble needs no more. Call before the first `frame`.
+    pub fn limit(&self, side: u32) { self.av.limit(side) }
     /// The next picture to show, if the player has a new one since the last call.
     pub fn frame(&self) -> Option<Frame> { self.av.frame() }
 }
@@ -97,6 +101,7 @@ impl VideoPlayer {
     pub fn mute(&self, _muted: bool) {}
     pub fn silent(&self) -> bool { false }
     pub fn blind(&self) -> bool { false }
+    pub fn limit(&self, _side: u32) {}
     pub fn frame(&self) -> Option<Frame> { None }
 }
 
@@ -128,7 +133,7 @@ mod av {
     use objc2_core_media::CMTime;
     use objc2_core_video::{CVPixelBufferGetBaseAddress, CVPixelBufferGetBytesPerRow, CVPixelBufferGetHeight, CVPixelBufferGetWidth, CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags, CVPixelBufferUnlockBaseAddress};
     use objc2_foundation::{NSData, NSDictionary, NSNumber, NSObjectProtocol, NSString, NSURL};
-    use std::{cell::Cell, path::Path, sync::{atomic::{AtomicBool, Ordering}, Arc, LazyLock}};
+    use std::{cell::{Cell, RefCell}, path::Path, sync::{atomic::{AtomicBool, Ordering}, Arc, LazyLock}};
 
     /// The bytes AVFoundation reads; for a slow conversion they are made on the first request, on the loader's own queue.
     type Media = LazyLock<Option<Arc<[u8]>>, Box<dyn FnOnce() -> Option<Arc<[u8]>> + Send>>;
@@ -182,7 +187,10 @@ mod av {
     pub struct Av {
         player: Retained<AVPlayer>,
         item: Retained<AVPlayerItem>,
-        output: Retained<AVPlayerItemVideoOutput>,
+        /// `None` from `limit` until the video's size is known.
+        output: RefCell<Option<Retained<AVPlayerItemVideoOutput>>>,
+        /// Longest side of the pictures asked for; 0 is the file's own size.
+        side: Cell<u32>,
         looping: Cell<bool>,
         /// The video output hands the pictures over as recorded, without the track's matrix.
         orientation: Orientation,
@@ -194,6 +202,20 @@ mod av {
         silent: Arc<AtomicBool>,
         /// Set by the conversion that had to leave the pictures out.
         blind: Arc<AtomicBool>,
+    }
+
+    /// A video output handing over BGRA, scaled to `size` when given.
+    fn video_output(size: Option<(i32, i32)>) -> Retained<AVPlayerItemVideoOutput> {
+        let number = |n: i32| -> Retained<AnyObject> { Retained::into_super(Retained::into_super(NSNumber::new_i32(n))).into_super() };
+        // kCVPixelBufferPixelFormatTypeKey, kCVPixelBufferWidthKey, kCVPixelBufferHeightKey.
+        let (format, width, height) = (NSString::from_str("PixelFormatType"), NSString::from_str("Width"), NSString::from_str("Height"));
+        let (mut keys, mut values) = (vec![&*format], vec![number(BGRA)]);
+        if let Some((w, h)) = size {
+            keys.extend([&*width, &*height]);
+            values.extend([number(w), number(h)]);
+        }
+        let attributes = NSDictionary::from_retained_objects(&keys, &values);
+        unsafe { AVPlayerItemVideoOutput::initWithPixelBufferAttributes(AVPlayerItemVideoOutput::alloc(), Some(&attributes)) }
     }
 
     fn seconds(t: CMTime) -> f64 {
@@ -245,16 +267,13 @@ mod av {
 
         fn start(item: Retained<AVPlayerItem>, loader: Option<Retained<Loader>>, orientation: Orientation, slow: bool, mtm: MainThreadMarker) -> Self {
             unsafe {
-                let format: Retained<AnyObject> = Retained::into_super(Retained::into_super(NSNumber::new_i32(BGRA))).into_super();
-                let key = NSString::from_str("PixelFormatType"); // kCVPixelBufferPixelFormatTypeKey
-                let attributes = NSDictionary::from_retained_objects(&[&*key], &[format]);
-                let output = AVPlayerItemVideoOutput::initWithPixelBufferAttributes(AVPlayerItemVideoOutput::alloc(), Some(&attributes));
+                let output = video_output(None);
                 item.addOutput(&output);
                 let player = AVPlayer::playerWithPlayerItem(Some(&item), mtm);
                 if loader.is_some() && !slow {
                     player.setAutomaticallyWaitsToMinimizeStalling(false); // the loader answers at once; waiting only delays the start
                 }
-                Self { player, item, output, looping: Cell::new(false), orientation, _loader: loader, stop: Arc::default(), silent: Arc::default(), blind: Arc::default() }
+                Self { player, item, output: RefCell::new(Some(output)), side: Cell::new(0), looping: Cell::new(false), orientation, _loader: loader, stop: Arc::default(), silent: Arc::default(), blind: Arc::default() }
             }
         }
         pub fn set_looping(&self, on: bool) {
@@ -275,14 +294,34 @@ mod av {
         pub fn silent(&self) -> bool { self.silent.load(Ordering::Relaxed) }
         pub fn blind(&self) -> bool { self.blind.load(Ordering::Relaxed) }
         pub fn player_object(&self) -> Retained<AnyObject> { Retained::into_super(self.player.clone()).into_super() }
+        pub fn limit(&self, side: u32) {
+            self.side.set(side);
+            if let Some(output) = self.output.take() { unsafe { self.item.removeOutput(&output) } }
+        }
+        /// The output to read, made here after `limit`: the size asked for keeps the video's shape, known once it is ready.
+        fn output(&self) -> Option<Retained<AVPlayerItemVideoOutput>> {
+            if let Some(output) = self.output.borrow().as_ref() { return Some(output.clone()); }
+            // The shape as shown; the buffers come as recorded, so a quarter turn swaps the sides.
+            let shown = unsafe { self.item.presentationSize() };
+            let (mut w, mut h) = (shown.width, shown.height);
+            if w < 1. || h < 1. { return None; }
+            if matches!(self.orientation.turn, 90 | 270) { std::mem::swap(&mut w, &mut h); }
+            let scale = f64::from(self.side.get()) / w.max(h);
+            let size = (scale < 1.).then(|| (((w * scale).round() as i32).max(1), ((h * scale).round() as i32).max(1)));
+            let output = video_output(size);
+            unsafe { self.item.addOutput(&output) };
+            *self.output.borrow_mut() = Some(output.clone());
+            Some(output)
+        }
         pub fn frame(&self) -> Option<Frame> {
             // The poster of the last frame stays up until the first frame of the next lap arrives: no flash.
             let length = self.duration();
             if self.looping.get() && length > 0. && self.position() >= length - 0.05 { self.seek(0.); }
             unsafe {
+                let output = self.output()?;
                 let now = self.item.currentTime();
-                if !self.output.hasNewPixelBufferForItemTime(now) { return None; }
-                let buffer = self.output.copyPixelBufferForItemTime_itemTimeForDisplay(now, std::ptr::null_mut())?;
+                if !output.hasNewPixelBufferForItemTime(now) { return None; }
+                let buffer = output.copyPixelBufferForItemTime_itemTimeForDisplay(now, std::ptr::null_mut())?;
                 if CVPixelBufferLockBaseAddress(&buffer, CVPixelBufferLockFlags::ReadOnly) != 0 { return None; }
                 let (width, height, stride) = (CVPixelBufferGetWidth(&buffer), CVPixelBufferGetHeight(&buffer), CVPixelBufferGetBytesPerRow(&buffer));
                 let base = CVPixelBufferGetBaseAddress(&buffer).cast::<u8>();
@@ -302,7 +341,7 @@ mod av {
             self.stop.store(true, Ordering::Relaxed);
             unsafe {
                 self.player.pause();
-                self.item.removeOutput(&self.output);
+                if let Some(output) = self.output.take() { self.item.removeOutput(&output); }
                 self.player.replaceCurrentItemWithPlayerItem(None);
             }
         }

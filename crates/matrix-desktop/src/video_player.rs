@@ -91,6 +91,7 @@ pub struct Players {
     inline: BTreeMap<String, PlayerState>,
     fullscreen: Option<Fullscreen>,
     reduce_motion: bool,
+    scrolling: bool,
     remember_errors: bool,
     start_muted: bool,
 }
@@ -124,9 +125,14 @@ impl Players {
         self.inline.get(key).copied().unwrap_or(PlayerState::Idle)
     }
 
-    /// The thumbnail covers the bubble until the video really plays.
+    /// While the list moves the bubbles' players pause and none starts.
+    pub fn set_scrolling(&mut self, on: bool) {
+        self.scrolling = on;
+    }
+
+    /// The thumbnail covers the bubble until the video really plays; a paused one keeps its last picture.
     pub fn thumbnail_visible(&self, key: &str) -> bool {
-        self.state(key) != PlayerState::Playing
+        !matches!(self.state(key), PlayerState::Playing | PlayerState::Paused)
     }
 
     /// Bring the inline players in line with the videos on screen, most important first.
@@ -142,17 +148,31 @@ impl Players {
         let on_screen = |k: &str| visible.iter().any(|v| v.key == k);
         // Stop what is no longer visible; some backends retain errors until an explicit retry.
         let remember_errors = self.remember_errors;
+        let scrolling = self.scrolling;
         self.inline.retain(|k, s| {
-            if active(*s) && !wanted.contains(&k.as_str()) {
+            // During a scroll only what left the screen (or may not play at all) goes: a picture in view never drops back to its thumbnail.
+            let keep = if scrolling { allowed && on_screen(k) } else { wanted.contains(&k.as_str()) };
+            if (active(*s) || *s == PlayerState::Paused) && !keep {
                 out.push(cmd(Surface::Inline, k, Op::Release));
                 return false;
             }
+            if scrolling && *s == PlayerState::Playing {
+                *s = PlayerState::Paused;
+                out.push(cmd(Surface::Inline, k, Op::Pause));
+            }
             on_screen(k) || (remember_errors && *s == PlayerState::Error)
         });
-        for k in wanted {
-            if self.state(k) == PlayerState::Idle {
-                self.inline.insert(k.into(), PlayerState::Loading);
-                out.push(cmd(Surface::Inline, k, Op::Prepare { muted: true, looping: true }));
+        for k in wanted.into_iter().filter(|_| !scrolling) {
+            match self.state(k) {
+                PlayerState::Idle => {
+                    self.inline.insert(k.into(), PlayerState::Loading);
+                    out.push(cmd(Surface::Inline, k, Op::Prepare { muted: true, looping: true }));
+                }
+                PlayerState::Paused => {
+                    self.inline.insert(k.into(), PlayerState::Playing);
+                    out.push(cmd(Surface::Inline, k, Op::Play));
+                }
+                _ => {}
             }
         }
         out
@@ -164,6 +184,10 @@ impl Players {
             Surface::Fullscreen => self.fullscreen.as_mut().filter(|f| f.key == key).map(|f| &mut f.view.state),
         };
         match state {
+            Some(s) if *s == PlayerState::Loading && surface == Surface::Inline && self.scrolling => {
+                *s = PlayerState::Paused;
+                vec![]
+            }
             Some(s) if *s == PlayerState::Loading => {
                 *s = PlayerState::Playing;
                 vec![cmd(surface, key, Op::Play)]
@@ -237,7 +261,7 @@ impl Players {
     pub fn open_fullscreen(&mut self, key: &str) -> Vec<Cmd> {
         let mut out = self.close_fullscreen();
         for (k, s) in std::mem::take(&mut self.inline) {
-            if active(s) {
+            if active(s) || s == PlayerState::Paused {
                 out.push(cmd(Surface::Inline, &k, Op::Release));
             } else if self.remember_errors && s == PlayerState::Error {
                 self.inline.insert(k, s);

@@ -2923,6 +2923,7 @@ impl App {
                     s.press_call_row(&room, &id, answer);
                 }
                 s.video_seen = acts.video_seen.iter().map(|id| id.as_str().to_owned()).collect();
+                if acts.scrolled { s.list_scrolled(ui.ctx()); }
                 s.thread_ask.seen = std::mem::take(&mut acts.thread_seen);
                 if s.thread_ask.changed() { ui.ctx().request_repaint(); }
                 if acts.flash_drawn && let Some(id) = &acts.flash { s.flash.mark_drawn(id, now); }

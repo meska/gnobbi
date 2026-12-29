@@ -1,7 +1,7 @@
 //! Runs the [`Cmd`]s of `video_player` on real players and reports what they do back to the logic.
 //! The players come from an [`Open`] closure (AVPlayer over memory on Apple, see `matrix_engine::video_play`);
 //! everything here is platform-free and tested with a fake player. Call `poll` once per frame, on the main thread.
-use crate::video_player::{Cmd, Op, Players, Surface};
+use crate::video_player::{Cmd, Op, PlayerState, Players, Surface};
 pub use matrix_engine::video_play::Frame;
 use matrix_engine::video_play::VideoPlayer;
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
@@ -17,6 +17,8 @@ pub trait Playback {
     fn silent(&self) -> bool { false }
     /// The file's pictures were left out (see `VideoPlayer::blind`).
     fn blind(&self) -> bool { false }
+    /// Longest side of the pictures a bubble wants (see `VideoPlayer::limit`).
+    fn limit(&self, _side: u32) {}
     fn set_looping(&self, on: bool);
     fn seek(&self, seconds: f64);
     fn position(&self) -> f64;
@@ -48,6 +50,7 @@ impl Playback for VideoPlayer {
     fn playing(&self) -> bool { VideoPlayer::playing(self) }
     fn failed(&self) -> bool { VideoPlayer::failed(self) }
     fn ended(&self) -> bool { VideoPlayer::ended(self) }
+    fn limit(&self, side: u32) { VideoPlayer::limit(self, side) }
     fn frame(&self) -> Option<Frame> { VideoPlayer::frame(self) }
     #[cfg(target_os = "ios")]
     fn muted(&self) -> Option<bool> { Some(VideoPlayer::muted(self)) }
@@ -80,6 +83,10 @@ pub struct Polled {
     pub repaint_after: Option<Duration>,
 }
 
+fn held(logic: &Players, surface: Surface, key: &str) -> bool {
+    surface == Surface::Inline && logic.state(key) == PlayerState::Paused
+}
+
 struct Entry {
     player: Box<dyn Playback>,
     loaded: bool,
@@ -90,11 +97,13 @@ struct Entry {
 pub struct Backend {
     open: Open,
     live: BTreeMap<(Surface, String), Entry>,
+    /// Longest side in pixels of a bubble's pictures; 0 leaves the file's size.
+    pub inline_side: u32,
 }
 
 impl Backend {
     pub fn new(open: Open) -> Self {
-        Self { open, live: BTreeMap::new() }
+        Self { open, live: BTreeMap::new(), inline_side: 0 }
     }
 
     pub fn alive(&self) -> usize {
@@ -109,6 +118,7 @@ impl Backend {
             match op {
                 Op::Prepare { muted, looping } => match (self.open)(&id.1) {
                     Some(player) => {
+                        if id.0 == Surface::Inline && self.inline_side > 0 { player.limit(self.inline_side); }
                         player.mute(muted);
                         player.set_looping(looping);
                         self.live.insert(id, Entry { player, loaded: false, wait: WAIT });
@@ -177,6 +187,8 @@ impl Backend {
                 out.blind |= *surface == Surface::Fullscreen && e.player.blind();
                 cmds.extend(logic.loaded(*surface, key));
             }
+            // A bubble held still by a scroll is asked nothing: AVPlayer answers only once the pause is done (100 ms stall).
+            if held(logic, *surface, key) { continue; }
             if e.loaded {
                 if let Some(frame) = e.player.frame() {
                     e.wait = 0;
@@ -192,9 +204,9 @@ impl Backend {
         }
         self.run(logic, cmds);
         // Repaint only while something moves: a load, a playing video, a seek still waiting for its picture.
-        let moving = self.live.values_mut().any(|e| {
+        let moving = self.live.iter_mut().any(|((surface, key), e)| {
             e.wait = e.wait.saturating_sub(1);
-            !e.loaded || e.player.playing() || e.wait > 0
+            !held(logic, *surface, key) && (!e.loaded || e.player.playing() || e.wait > 0)
         });
         out.repaint_after = if moving { Some(TICK) } else if self.live.values().any(|e| e.player.poll_while_paused()) { Some(Duration::from_millis(250)) } else { None };
         out

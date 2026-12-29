@@ -25,12 +25,17 @@ fn apply_audio_session(muted: bool) {
     let _ = session;
 }
 
+/// Seconds the list stays still before the videos go on.
+const SETTLE: f64 = 0.2;
+
 pub struct VideoUi {
     logic: Players,
     backend: Backend,
     bytes: Bytes,
     textures: BTreeMap<(Surface, String), egui::TextureHandle>,
     keep: Option<String>,
+    /// egui time of the last move of the list.
+    scrolled_at: Option<f64>,
     /// The system can play from memory here (Apple); elsewhere nothing is asked for and the bubbles keep their thumbnail.
     supported: bool,
     /// Linux preference «System player»: no in-app player and no probe, a Play goes straight to the system's.
@@ -49,7 +54,7 @@ struct LinuxProbe {
 impl VideoUi {
     pub fn with(supported: bool, open: impl FnOnce(Bytes) -> Open) -> Self {
         let bytes = Bytes::default();
-        Self { keep: None, logic: Players::new(), backend: Backend::new(open(bytes.clone())), bytes, textures: BTreeMap::new(), supported, system: false, #[cfg(target_os = "linux")] probe: None }
+        Self { keep: None, scrolled_at: None, logic: Players::new(), backend: Backend::new(open(bytes.clone())), bytes, textures: BTreeMap::new(), supported, system: false, #[cfg(target_os = "linux")] probe: None }
     }
 
     pub fn system() -> Self {
@@ -159,6 +164,11 @@ impl VideoUi {
         self.bytes.borrow_mut().insert(key.to_owned(), bytes);
     }
 
+    /// The list the bubbles are in moved.
+    pub fn scrolled(&mut self, ctx: &egui::Context) {
+        self.scrolled_at = Some(ctx.input(|i| i.time));
+    }
+
     /// One frame: `seen` are the downloaded video bubbles drawn on screen (nothing while the app is suspended).
     /// Once, when the viewer's video turns out to play without its sound or without its pictures: the line that says so (an `i18n` key).
     pub fn frame(&mut self, ctx: &egui::Context, seen: &[String]) -> Option<&'static str> {
@@ -168,6 +178,11 @@ impl VideoUi {
             return None;
         }
         self.logic.set_reduce_motion(crate::mobile::reduce_motion());
+        let settling = self.scrolled_at.map(|at| SETTLE - (ctx.input(|i| i.time) - at)).filter(|left| *left > 0.);
+        self.logic.set_scrolling(settling.is_some());
+        // Nothing else repaints a still list: ask for the frame that starts the videos again.
+        if let Some(left) = settling { ctx.request_repaint_after(std::time::Duration::from_secs_f64(left)); }
+        self.backend.inline_side = (crate::timeline::PIC_COLUMN * ctx.pixels_per_point()).ceil() as u32;
         let visible: Vec<Visible> = seen.iter().map(|key| Visible { key: key.clone(), downloaded: self.has(key) }).collect();
         let cmds = self.logic.sync(&visible);
         self.backend.run(&mut self.logic, cmds);
@@ -306,6 +321,10 @@ mod tests {
         dropped: bool,
         silent: bool,
         blind: bool,
+        limit: Option<u32>,
+        opened: usize,
+        pictures: usize,
+        asked: usize,
     }
 
     struct Fake(Rc<RefCell<State>>);
@@ -317,14 +336,15 @@ mod tests {
         fn muted(&self) -> Option<bool> { self.0.borrow().muted }
         fn silent(&self) -> bool { self.0.borrow().silent }
         fn blind(&self) -> bool { self.0.borrow().blind }
+        fn limit(&self, side: u32) { self.0.borrow_mut().limit = Some(side) }
         fn set_looping(&self, on: bool) { self.0.borrow_mut().log.push(format!("loop {on}")) }
         fn seek(&self, t: f64) { self.0.borrow_mut().log.push(format!("seek {t}")) }
         fn position(&self) -> f64 { 1. }
         fn duration(&self) -> f64 { 5. }
-        fn playing(&self) -> bool { true }
+        fn playing(&self) -> bool { self.0.borrow_mut().asked += 1; true }
         fn failed(&self) -> bool { false }
-        fn ended(&self) -> bool { false }
-        fn frame(&self) -> Option<Frame> { Some(Frame { width: 2, height: 2, rgba: vec![200; 16] }) }
+        fn ended(&self) -> bool { self.0.borrow_mut().asked += 1; false }
+        fn frame(&self) -> Option<Frame> { self.0.borrow_mut().pictures += 1; Some(Frame { width: 2, height: 2, rgba: vec![200; 16] }) }
     }
 
     impl Drop for Fake {
@@ -335,7 +355,7 @@ mod tests {
     fn rig() -> (VideoUi, Rc<RefCell<State>>) {
         let state = Rc::new(RefCell::new(State::default()));
         let shared = state.clone();
-        let ui = VideoUi::with(true, move |bytes| Box::new(move |key| bytes.borrow().contains_key(key).then(|| Box::new(Fake(shared.clone())) as Box<dyn Playback>)));
+        let ui = VideoUi::with(true, move |bytes| Box::new(move |key| bytes.borrow().contains_key(key).then(|| { shared.borrow_mut().opened += 1; Box::new(Fake(shared.clone())) as Box<dyn Playback> })));
         (ui, state)
     }
 
@@ -411,6 +431,58 @@ mod tests {
         silent.set_system(true);
         silent.request_probe();
         assert!(!silent.probe.as_ref().unwrap().started && silent.external(), "the preference needs no probe");
+    }
+
+    fn at(ctx: &egui::Context, time: f64) {
+        let mut out = ctx.run_ui(egui::RawInput { time: Some(time), ..Default::default() }, |_| {});
+        out.textures_delta.clear();
+    }
+
+    #[test]
+    fn while_the_list_scrolls_the_bubbles_hold_their_last_picture_and_resume_after_it_stops() {
+        let ctx = crate::icons::test_context();
+        let (mut ui, state) = rig();
+        ui.put("a", vec![1u8].into());
+        at(&ctx, 1.);
+        frames(&mut ui, &ctx, &["a"], 3);
+        state.borrow_mut().log.clear();
+        let taken = state.borrow().pictures;
+        ui.scrolled(&ctx);
+        ui.put("b", vec![1u8].into());
+        // "b" comes into view during the scroll: it waits.
+        frames(&mut ui, &ctx, &["a", "b"], 3);
+        assert_eq!((state.borrow().log.clone(), state.borrow().pictures, state.borrow().opened), (vec!["pause".to_owned()], taken, 1), "paused, no picture taken, nothing opened");
+        assert!(ui.inline("a").is_some(), "the last picture stays up, not the thumbnail");
+        // AVPlayer answers these only once the pause is done: asking would stall the frame (measured 100 ms).
+        let asked = state.borrow().asked;
+        frames(&mut ui, &ctx, &["a", "b"], 1);
+        assert_eq!(state.borrow().asked, asked, "a held player is not asked where it is");
+        at(&ctx, 1.1);
+        frames(&mut ui, &ctx, &["a", "b"], 1);
+        assert_eq!(state.borrow().opened, 1, "still settling");
+        state.borrow_mut().log.clear();
+        at(&ctx, 1.3);
+        frames(&mut ui, &ctx, &["a", "b"], 3);
+        let log = state.borrow().log.clone();
+        assert!(log.contains(&"play".to_owned()) && !log.iter().any(|l| l.starts_with("seek")), "goes on from where it was: {log:?}");
+        assert!(state.borrow().opened == 2 && !state.borrow().dropped, "the player is the same one, the new video opens now");
+        // Out of view while paused: released all the same.
+        ui.scrolled(&ctx);
+        frames(&mut ui, &ctx, &["a", "b"], 1);
+        frames(&mut ui, &ctx, &[], 1);
+        assert!(state.borrow().dropped && ui.inline("a").is_none() && !ui.has("a"));
+    }
+
+    #[test]
+    fn a_bubble_asks_for_pictures_of_its_own_size_and_the_viewer_for_the_original() {
+        let ctx = crate::icons::test_context();
+        let (mut ui, state) = rig();
+        ui.put("a", vec![1u8].into());
+        frames(&mut ui, &ctx, &["a"], 3);
+        assert_eq!(state.borrow_mut().limit.take(), Some((crate::timeline::PIC_COLUMN * ctx.pixels_per_point()).ceil() as u32));
+        ui.open_fullscreen("a", None);
+        frames(&mut ui, &ctx, &["a"], 3);
+        assert_eq!(state.borrow().limit, None);
     }
 
     #[test]

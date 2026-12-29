@@ -43,6 +43,7 @@ impl Playback for Timed {
     fn playing(&self) -> bool { self.0.playing() }
     fn failed(&self) -> bool { self.0.failed() }
     fn ended(&self) -> bool { self.0.ended() }
+    fn limit(&self, side: u32) { self.0.limit(side) }
     fn frame(&self) -> Option<Frame> {
         let at = Instant::now();
         let frame = self.0.frame();
@@ -169,6 +170,7 @@ impl eframe::App for Bench {
         egui::CentralPanel::default().show(ui, |ui| {
             timeline::show(ui, 0, self.history.events(), &self.history, &mut self.heights, &self.pictures, &self.avatars, &mut acts, 3, &Default::default(), &tokens, None, None);
         });
+        if acts.scrolled { self.video.scrolled(&ctx); }
         if measuring {
             self.timeline_ms.push(ms(at));
             self.visible.push(acts.video_seen.len() as f64);
