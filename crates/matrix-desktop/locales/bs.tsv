@@ -786,3 +786,5 @@ tab	Join	Pridruži
 	No LiveKit token received	LiveKit token nije primljen
 	LiveKit not reached	LiveKit nije dostupan
 	LiveKit connected, but no sound came back	LiveKit povezan, ali zvuk se nije vratio
+	Input volume	Ulazna jačina zvuka
+	Output volume	Izlazna jačina zvuka

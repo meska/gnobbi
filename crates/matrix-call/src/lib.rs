@@ -92,22 +92,46 @@ fn pick(names: impl Iterator<Item = String>, saved: Option<&str>) -> usize {
         .unwrap_or(0)
 }
 
+/// Which of the two devices to switch: both at the start of a call, later only a changed one,
+/// since a switch restarts its stream.
+fn switched(before: Option<&AudioSettings>, now: &AudioSettings) -> (bool, bool) {
+    before.map_or((true, true), |before| {
+        (before.microphone != now.microphone, before.speaker != now.speaker)
+    })
+}
+
+/// The volumes of `settings` as factors: (sent, played).
+fn gains(settings: &AudioSettings) -> (f32, f32) {
+    (
+        f32::from(settings.input_volume) / 100.0,
+        f32::from(settings.output_volume) / 100.0,
+    )
+}
+
+/// Devices and volumes: what can change while the call runs.
+fn route(platform: &PlatformAudio, before: Option<&AudioSettings>, settings: &AudioSettings) {
+    let (microphone, speaker) = switched(before, settings);
+    choose_devices(platform, settings, microphone, speaker);
+    let (sent, played) = gains(settings);
+    platform.set_gains(sent, played);
+}
+
 /// Desktop only: a phone routes the sound itself.
-fn choose_devices(platform: &PlatformAudio, settings: &AudioSettings) {
+fn choose_devices(platform: &PlatformAudio, settings: &AudioSettings, microphone: bool, speaker: bool) {
     if cfg!(any(target_os = "ios", target_os = "android")) {
         return;
     }
     // shortcut: on Windows the first device is not the default one, so an unset choice is left
     // alone there; going back to «Default» takes effect at the next start of the app.
     let keep = |saved: &Option<String>| cfg!(windows) && saved.is_none();
-    if !keep(&settings.microphone) {
+    if microphone && !keep(&settings.microphone) {
         let names = platform.recording_devices().map(|d| d.name);
         let at = pick(names, settings.microphone.as_deref());
         if let Err(error) = platform.switch_recording_device_by_index(at) {
             tracing::warn!(%error, "call microphone not chosen");
         }
     }
-    if !keep(&settings.speaker) {
+    if speaker && !keep(&settings.speaker) {
         let names = platform.playout_devices().map(|d| d.name);
         let at = pick(names, settings.speaker.as_deref());
         if let Err(error) = platform.switch_playout_device_by_index(at) {
@@ -707,7 +731,7 @@ async fn end_share(
 }
 
 async fn run(
-    audio: Audio,
+    mut audio: Audio,
     screen: Option<Screen>,
     mut commands: mpsc::Receiver<CallCommand>,
     events: &mpsc::Sender<CallEvent>,
@@ -730,6 +754,11 @@ async fn run(
                 key,
             }) => keys.set(identity, index, key),
             Some(CallCommand::Mute(mute)) => muted = mute,
+            Some(CallCommand::Audio(changed)) => {
+                if let Audio::Devices(settings) = &mut audio {
+                    *settings = changed;
+                }
+            }
             // Never before `Join`, and the camera only in a running call.
             Some(
                 CallCommand::Subscribe { .. }
@@ -747,18 +776,21 @@ async fn run(
     // Held for the whole call: dropping it turns the devices off.
     let mut devices = None;
     let mut kbps = None;
+    // What the devices are set to, to apply a later change.
+    let mut applied = None;
     let source = match audio {
         Audio::Devices(settings) => {
             let platform = PlatformAudio::new().map_err(|error| {
                 tracing::warn!(%error, "call audio devices not available");
                 CallError::Audio
             })?;
-            choose_devices(&platform, &settings);
+            route(&platform, None, &settings);
             // Before the track is made: it takes the processing with it.
             if let Err(error) = platform.configure_audio_processing(processing(&settings)) {
                 tracing::warn!(%error, "call audio processing not set");
             }
             kbps = Some(settings.kbps);
+            applied = Some(settings);
             let source = platform.rtc_source();
             devices = Some(platform);
             source
@@ -882,6 +914,12 @@ async fn run(
                 Some(CallCommand::Mute(true)) => track.mute(),
                 Some(CallCommand::Mute(false)) => track.unmute(),
                 Some(CallCommand::Join { .. }) => {}
+                Some(CallCommand::Audio(changed)) => {
+                    if let Some(platform) = &devices {
+                        route(platform, applied.as_ref(), &changed);
+                        applied = Some(changed);
+                    }
+                }
                 Some(CallCommand::Share(true)) => {
                     if screen.is_some() && share::available() {
                         sharing.get_or_insert_with(Sharing::start);
@@ -1422,6 +1460,22 @@ mod tests {
         assert_eq!(pick(names().into_iter(), Some("Unplugged")), 0);
         assert_eq!(pick(names().into_iter(), None), 0);
         assert_eq!(listed(names().into_iter()), ["Built-in", "Headset"]);
+    }
+
+    #[test]
+    fn a_change_in_call_switches_only_what_changed_and_sets_the_volumes() {
+        let before = AudioSettings::default();
+        let mut now = before.clone();
+        assert_eq!(switched(None, &now), (true, true), "a call starts");
+        assert_eq!(switched(Some(&before), &now), (false, false));
+        now.speaker = Some("Headset".into());
+        assert_eq!(switched(Some(&before), &now), (false, true));
+        now.microphone = Some("Headset".into());
+        assert_eq!(switched(Some(&before), &now), (true, true));
+        assert_eq!(gains(&before), (1.0, 1.0));
+        now.input_volume = 50;
+        now.output_volume = 200;
+        assert_eq!(gains(&now), (0.5, 2.0));
     }
 
     #[test]

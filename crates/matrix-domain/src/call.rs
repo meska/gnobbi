@@ -45,6 +45,8 @@ pub enum CallCommand {
     FlipCamera,
     /// Share a screen or a window (the system asks which one), or stop.
     Share(bool),
+    /// The sound settings changed during the call: devices and volumes apply now.
+    Audio(AudioSettings),
     /// Disconnect. Always the last command.
     Leave,
 }
@@ -63,7 +65,13 @@ pub struct AudioSettings {
     pub auto_gain: bool,
     /// One of [`CALL_KBPS`].
     pub kbps: u32,
+    /// Percent of the microphone's level that is sent, and of the others' that is played:
+    /// 0..=[`CALL_VOLUME_MAX`], 100 leaves it alone.
+    pub input_volume: u16,
+    pub output_volume: u16,
 }
+
+pub const CALL_VOLUME_MAX: u16 = 200;
 
 impl Default for AudioSettings {
     fn default() -> Self {
@@ -74,6 +82,8 @@ impl Default for AudioSettings {
             noise_suppression: true,
             auto_gain: true,
             kbps: 48,
+            input_volume: 100,
+            output_volume: 100,
         }
     }
 }
@@ -117,6 +127,7 @@ impl std::fmt::Debug for CallCommand {
             Self::Camera(on) => write!(f, "Camera({on})"),
             Self::FlipCamera => f.write_str("FlipCamera"),
             Self::Share(on) => write!(f, "Share({on})"),
+            Self::Audio(settings) => write!(f, "Audio({settings:?})"),
             Self::Leave => f.write_str("Leave"),
         }
     }

@@ -851,3 +851,5 @@ emoji	Pin	Špendlík
 	No LiveKit token received	Nepřišel žádný token LiveKit
 	LiveKit not reached	LiveKit není dostupný
 	LiveKit connected, but no sound came back	LiveKit připojen, ale zvuk se nevrátil
+	Input volume	Vstupní hlasitost
+	Output volume	Výstupní hlasitost

@@ -786,3 +786,5 @@ tab	Join	Katıl
 	No LiveKit token received	LiveKit belirteci alınamadı
 	LiveKit not reached	LiveKit'e ulaşılamadı
 	LiveKit connected, but no sound came back	LiveKit bağlandı, ancak ses geri gelmedi
+	Input volume	Giriş ses düzeyi
+	Output volume	Çıkış ses düzeyi

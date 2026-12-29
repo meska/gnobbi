@@ -936,6 +936,9 @@ impl eframe::App for App {
     /// draining the backend here lets notifications go out with the window out of sight.
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.keep_awake();
+        // Here, not in `ui`: the microphone test gives the microphone back on time also out of sight.
+        #[cfg(feature = "calls")]
+        self.rail.call_test.tick(ctx, self.rail.call_test_open && !suspend::is_suspended());
         // Back from the background: the workers were ended (store and locks released); start them again.
         if suspend::take_resumed() {
             // The window focus does not follow the app lifecycle on iOS: do not wait for it to rewrite the badge.
@@ -1056,7 +1059,7 @@ impl eframe::App for App {
         #[cfg(feature = "calls")]
         {
             session.calls.model.filter = self.prefs.call_filter();
-            session.calls.audio = self.prefs.call_audio.clone();
+            session.calls.set_audio(&self.prefs.call_audio);
         }
         session.poll(ctx, self.prefs.notifications, self.prefs.message_preview);
         #[cfg(feature = "stt-whisper")]
@@ -1076,7 +1079,7 @@ impl eframe::App for App {
             #[cfg(feature = "calls")]
             {
                 p.session.calls.model.filter = self.prefs.call_filter();
-                p.session.calls.audio = self.prefs.call_audio.clone();
+                p.session.calls.set_audio(&self.prefs.call_audio);
             }
             p.session.poll(ctx, self.prefs.notifications, self.prefs.message_preview);
             if let Some(v) = &p.session.verification

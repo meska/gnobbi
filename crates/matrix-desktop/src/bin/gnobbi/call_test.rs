@@ -11,11 +11,37 @@ use matrix_desktop::{DesignTokens, i18n};
 /// The recording stops by itself and is played back.
 const SECONDS: u64 = 5;
 
+/// The microphone while it records: [`Recorder`], or a stand-in in tests, which have no device.
+trait Capture {
+    fn elapsed_secs(&self) -> u64;
+    fn level(&self) -> f32;
+    fn finish(self: Box<Self>) -> (Vec<i16>, u32);
+}
+
+impl Capture for Recorder {
+    fn elapsed_secs(&self) -> u64 {
+        Recorder::elapsed_secs(self)
+    }
+
+    fn level(&self) -> f32 {
+        Recorder::level(self)
+    }
+
+    fn finish(self: Box<Self>) -> (Vec<i16>, u32) {
+        Recorder::finish(*self)
+    }
+}
+
+/// `level` times a volume of «Audio», in percent.
+fn scaled(level: f32, percent: u16) -> f32 {
+    (level * f32::from(percent) / 100.).clamp(-1., 1.)
+}
+
 #[derive(Default)]
 enum Mic {
     #[default]
     Idle,
-    Recording(Recorder),
+    Recording(Box<dyn Capture>),
     Playing(AudioOutput),
     Failed(&'static str),
 }
@@ -52,9 +78,19 @@ impl State {
     fn press(&mut self, ctx: &egui::Context) {
         self.mic = match std::mem::take(&mut self.mic) {
             Mic::Idle | Mic::Failed(_) => record(ctx, self.audio.microphone.as_deref()),
-            Mic::Recording(recorder) => play(recorder, self.audio.speaker.as_deref()),
+            Mic::Recording(recorder) => play(recorder, &self.audio),
             Mic::Playing(_) => Mic::Idle,
         };
+    }
+
+    /// From `logic`, which also runs with the window out of sight (`ui` then does not): the
+    /// microphone is given back when its time is up, or with the page.
+    pub fn tick(&mut self, ctx: &egui::Context, open: bool) {
+        if open {
+            self.meter(ctx);
+        } else {
+            self.mic = Mic::Idle;
+        }
     }
 
     /// Moves the recording and the playback on; returns what to draw.
@@ -72,7 +108,7 @@ impl State {
         }
         match &self.mic {
             Mic::Idle => Meter::Idle,
-            Mic::Recording(r) => Meter::Recording(r.level()),
+            Mic::Recording(r) => Meter::Recording(scaled(r.level(), self.audio.input_volume)),
             Mic::Playing(_) => Meter::Playing,
             Mic::Failed(line) => Meter::Failed(line),
         }
@@ -87,20 +123,21 @@ fn record(ctx: &egui::Context, microphone: Option<&str>) -> Mic {
     }
     let ctx = ctx.clone();
     match Recorder::start_on(microphone, 10 << 20, move || ctx.request_repaint()) {
-        Ok(recorder) => Mic::Recording(recorder),
+        Ok(recorder) => Mic::Recording(Box::new(recorder)),
         Err(matrix_desktop::voice_recorder::PERMISSION_PENDING) => Mic::Idle,
         Err(line) => Mic::Failed(line),
     }
 }
 
-fn play(recorder: Recorder, speaker: Option<&str>) -> Mic {
+fn play(recorder: Box<dyn Capture>, audio: &AudioSettings) -> Mic {
     let (samples, rate) = recorder.finish();
     if samples.is_empty() {
         return Mic::Failed(i18n::t("No audio recorded"));
     }
-    let samples = samples.into_iter().map(|s| f32::from(s) / f32::from(i16::MAX)).collect();
+    // As in a call: what would be sent, at the volume it would be played.
+    let samples = samples.into_iter().map(|s| scaled(scaled(f32::from(s) / f32::from(i16::MAX), audio.input_volume), audio.output_volume)).collect();
     // shortcut: played at the microphone's own rate; resample if an output ever refuses it.
-    match AudioOutput::start_on(speaker, Player::new(samples, rate)) {
+    match AudioOutput::start_on(audio.speaker.as_deref(), Player::new(samples, rate)) {
         Ok(out) => Mic::Playing(out),
         Err(line) => Mic::Failed(line),
     }
@@ -257,6 +294,43 @@ mod tests {
             }
         }
         (texts, pressed, buttons)
+    }
+
+    /// A microphone that records nothing and tells when it is given back.
+    struct Fake(u64, std::rc::Rc<std::cell::Cell<bool>>);
+    impl Capture for Fake {
+        fn elapsed_secs(&self) -> u64 { self.0 }
+        fn level(&self) -> f32 { 0. }
+        fn finish(self: Box<Self>) -> (Vec<i16>, u32) { (vec![], 48_000) }
+    }
+    impl Drop for Fake {
+        fn drop(&mut self) { self.1.set(true) }
+    }
+
+    /// Minimized or hidden, the window runs `logic` only: never `ui`.
+    #[test]
+    fn a_window_out_of_sight_still_gives_the_microphone_back() {
+        use eframe::App as _;
+        let _only = crate::suspend::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let ctx = crate::icons::test_context();
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut app = crate::App::new(None, std::env::temp_dir().join("gnobbi-mic-release"), None, None, false);
+        for (elapsed, open, released) in [(0, true, false), (SECONDS, true, true), (0, false, true)] {
+            let gone = std::rc::Rc::new(std::cell::Cell::new(false));
+            app.rail.call_test_open = open;
+            app.rail.call_test.mic = Mic::Recording(Box::new(Fake(elapsed, gone.clone())));
+            let mut out = ctx.run_ui(Default::default(), |ui| app.logic(ui.ctx(), &mut frame));
+            out.textures_delta.clear();
+            assert_eq!(gone.get(), released, "{elapsed} s, page open: {open}");
+        }
+    }
+
+    #[test]
+    fn the_volumes_scale_the_level_and_stop_at_full_scale() {
+        assert_eq!(scaled(0.5, 100), 0.5);
+        assert_eq!(scaled(0.5, 50), 0.25);
+        assert_eq!(scaled(0.8, 200), 1.);
+        assert_eq!(scaled(-0.8, 200), -1.);
     }
 
     #[test]

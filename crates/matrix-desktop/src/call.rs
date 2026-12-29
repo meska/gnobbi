@@ -25,6 +25,7 @@ enum Control {
     Camera(bool),
     Flip,
     Share(bool),
+    Audio(AudioSettings),
     Leave,
 }
 
@@ -52,6 +53,11 @@ impl CallSession {
     /// Ask the system what to share, or stop sharing.
     pub async fn share(&self, on: bool) {
         let _ = self.control.send(Control::Share(on)).await;
+    }
+
+    /// Other devices or volumes than the ones the call started with.
+    pub async fn audio(&self, settings: AudioSettings) {
+        let _ = self.control.send(Control::Audio(settings)).await;
     }
 
     /// `Ended` follows on `events`.
@@ -93,6 +99,9 @@ pub async fn join_with(room: Room, audio: Audio, screen: Option<Screen>) -> Resu
                     }
                     Some(Control::Share(on)) => {
                         let _ = media.send(CallCommand::Share(on)).await;
+                    }
+                    Some(Control::Audio(settings)) => {
+                        let _ = media.send(CallCommand::Audio(settings)).await;
                     }
                     Some(Control::Leave) | None => {
                         if let Some(call) = call.take() {
@@ -154,8 +163,8 @@ pub struct Account {
     pub model: Model,
     /// The video of the running call.
     pub screen: Screen,
-    /// The sound settings in force: a call takes them when it starts.
-    pub audio: AudioSettings,
+    /// The sound settings in force, see [`Account::set_audio`].
+    audio: AudioSettings,
     commands: mpsc::UnboundedSender<(Cmd, AudioSettings)>,
     updates: std_mpsc::Receiver<Update>,
 }
@@ -226,6 +235,15 @@ impl Account {
         }
     }
 
+    /// Takes the settings as they are now: a call starts with them, and a running one gets its
+    /// devices and volumes changed.
+    pub fn set_audio(&mut self, audio: &AudioSettings) {
+        if self.audio != *audio {
+            self.audio.clone_from(audio);
+            self.ask(Some(Cmd::Audio));
+        }
+    }
+
     pub fn test(&mut self) {
         let cmd = self.model.start_test();
         self.ask(cmd);
@@ -290,7 +308,7 @@ async fn serve(
         }
     });
     let mut rings = ringing::watch(&client);
-    let mut calls = HashMap::<u64, mpsc::UnboundedSender<Cmd>>::new();
+    let mut calls = HashMap::<u64, mpsc::UnboundedSender<(Cmd, AudioSettings)>>::new();
     let mut watches = HashMap::<String, tokio::task::AbortHandle>::new();
     let room_of = |id: &str| client.get_room(&RoomId::parse(id).ok()?);
     loop {
@@ -314,6 +332,11 @@ async fn serve(
             }
             command = commands.recv() => match command {
                 None => break,
+                Some((Cmd::Audio, audio)) => {
+                    for call in calls.values() {
+                        let _ = call.send((Cmd::Audio, audio.clone()));
+                    }
+                }
                 Some((Cmd::Test, _)) => {
                     tasks.spawn(test_call(client.clone(), updates.clone()));
                 }
@@ -327,7 +350,7 @@ async fn serve(
                 },
                 Some((command @ (Cmd::Mute { id, .. } | Cmd::Camera { id, .. } | Cmd::Flip { id } | Cmd::Share { id, .. } | Cmd::Leave { id }), _)) => {
                     if let Some(call) = calls.get(&id) {
-                        let _ = call.send(command);
+                        let _ = call.send((command, AudioSettings::default()));
                     }
                 }
                 Some((Cmd::Watch { rooms }, _)) => {
@@ -555,7 +578,7 @@ async fn one_call(
     audio: AudioSettings,
     id: u64,
     screen: Screen,
-    mut controls: mpsc::UnboundedReceiver<Cmd>,
+    mut controls: mpsc::UnboundedReceiver<(Cmd, AudioSettings)>,
     updates: Outbox,
 ) {
     let report = |event| updates.send(Update::Media { id, event });
@@ -598,10 +621,11 @@ async fn one_call(
                 }
             }
             command = controls.recv(), if open => match command {
-                Some(Cmd::Mute { muted, .. }) => session.mute(muted).await,
-                Some(Cmd::Camera { on, .. }) => session.camera(on).await,
-                Some(Cmd::Flip { .. }) => session.flip_camera().await,
-                Some(Cmd::Share { on, .. }) => session.share(on).await,
+                Some((Cmd::Mute { muted, .. }, _)) => session.mute(muted).await,
+                Some((Cmd::Camera { on, .. }, _)) => session.camera(on).await,
+                Some((Cmd::Flip { .. }, _)) => session.flip_camera().await,
+                Some((Cmd::Share { on, .. }, _)) => session.share(on).await,
+                Some((Cmd::Audio, audio)) => session.audio(audio).await,
                 Some(_) | None => {
                     open = false;
                     session.leave().await;
@@ -675,5 +699,19 @@ mod tests {
         let (cmd, audio) = sent.try_recv().unwrap();
         assert!(matches!(cmd, Cmd::Join { .. }), "{cmd:?}");
         assert_eq!(audio, account.audio);
+    }
+
+    #[test]
+    fn a_change_of_the_sound_settings_reaches_the_service_once() {
+        let (commands, mut sent) = mpsc::unbounded_channel();
+        let (_, updates) = std_mpsc::channel();
+        let mut account = Account { model: Model::default(), screen: Screen::new(matrix_engine::wake::now), audio: AudioSettings::default(), commands, updates };
+        account.set_audio(&AudioSettings::default());
+        assert!(sent.try_recv().is_err(), "nothing changed");
+        let changed = AudioSettings { speaker: Some("Headset".into()), output_volume: 50, ..Default::default() };
+        account.set_audio(&changed);
+        account.set_audio(&changed);
+        assert_eq!(sent.try_recv().ok(), Some((Cmd::Audio, changed)));
+        assert!(sent.try_recv().is_err(), "once");
     }
 }

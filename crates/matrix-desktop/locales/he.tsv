@@ -786,3 +786,5 @@ tab	Join	הצטרפות
 	No LiveKit token received	לא התקבל אסימון LiveKit
 	LiveKit not reached	אין גישה ל-LiveKit
 	LiveKit connected, but no sound came back	התחברנו ל-LiveKit, אבל שום צליל לא חזר
+	Input volume	עוצמת קלט
+	Output volume	עוצמת פלט

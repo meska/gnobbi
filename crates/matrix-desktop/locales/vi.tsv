@@ -938,3 +938,5 @@ emoji	Pin	Ghim
 	No LiveKit token received	Không nhận được mã LiveKit
 	LiveKit not reached	Không kết nối được LiveKit
 	LiveKit connected, but no sound came back	Đã kết nối LiveKit nhưng không có âm thanh trở lại
+	Input volume	Âm lượng đầu vào
+	Output volume	Âm lượng đầu ra

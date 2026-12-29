@@ -871,3 +871,5 @@ tab	Join	შესვლა
 	No LiveKit token received	LiveKit ტოკენი არ მიღებულა
 	LiveKit not reached	LiveKit მიუწვდომელია
 	LiveKit connected, but no sound came back	LiveKit დაკავშირდა, მაგრამ ხმა არ დაბრუნდა
+	Input volume	შეყვანის ხმა
+	Output volume	გამოტანის ხმა

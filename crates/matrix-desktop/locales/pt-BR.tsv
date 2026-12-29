@@ -852,3 +852,5 @@ emoji	Pin	Alfinete
 	No LiveKit token received	Nenhum token do LiveKit recebido
 	LiveKit not reached	LiveKit inacessível
 	LiveKit connected, but no sound came back	LiveKit conectado, mas nenhum som voltou
+	Input volume	Volume de entrada
+	Output volume	Volume de saída

@@ -937,3 +937,5 @@ emoji	Pin	Πινέζα
 	No LiveKit token received	Δεν ελήφθη διακριτικό LiveKit
 	LiveKit not reached	Δεν ήταν δυνατή η σύνδεση στο LiveKit
 	LiveKit connected, but no sound came back	Συνδέθηκε στο LiveKit, αλλά δεν επέστρεψε ήχος
+	Input volume	Ένταση εισόδου
+	Output volume	Ένταση εξόδου

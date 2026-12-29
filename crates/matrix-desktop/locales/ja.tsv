@@ -851,3 +851,5 @@ emoji	Pin	ピン
 	No LiveKit token received	LiveKitトークンを受信できませんでした
 	LiveKit not reached	LiveKitに接続できません
 	LiveKit connected, but no sound came back	LiveKitに接続しましたが、音が戻りません
+	Input volume	入力音量
+	Output volume	出力音量

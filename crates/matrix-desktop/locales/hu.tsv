@@ -852,3 +852,5 @@ emoji	Pin	Rajszeg
 	No LiveKit token received	Nem érkezett LiveKit token
 	LiveKit not reached	A LiveKit nem érhető el
 	LiveKit connected, but no sound came back	LiveKit csatlakoztatva, de nem jött vissza hang
+	Input volume	Bemeneti hangerő
+	Output volume	Kimeneti hangerő

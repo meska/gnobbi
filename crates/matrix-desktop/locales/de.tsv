@@ -1250,3 +1250,5 @@ emoji	Pin	Stecknadel
 	No LiveKit token received	Kein LiveKit-Token erhalten
 	LiveKit not reached	LiveKit nicht erreicht
 	LiveKit connected, but no sound came back	Mit LiveKit verbunden, aber kein Ton kam zurück
+	Input volume	Eingangslautstärke
+	Output volume	Ausgangslautstärke

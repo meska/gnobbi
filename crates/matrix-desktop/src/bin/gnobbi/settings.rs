@@ -764,6 +764,7 @@ mod tests {
         let mut chosen = matrix_desktop::Preferences::default();
         chosen.call_audio.microphone = Some("USB mic".into());
         chosen.call_audio.speaker = Some("Headset".into());
+        (chosen.call_audio.input_volume, chosen.call_audio.output_volume) = (50, 200);
         (chosen.call_audio.echo_cancellation, chosen.call_audio.noise_suppression, chosen.call_audio.auto_gain, chosen.call_audio.kbps) = (false, false, false, 12);
         super::persist(Some(&dirs), &chosen);
         matrix_desktop::flush_writes();

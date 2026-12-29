@@ -937,3 +937,5 @@ emoji	Pin	Кабърче
 	No LiveKit token received	Не е получен LiveKit токен
 	LiveKit not reached	LiveKit е недостъпен
 	LiveKit connected, but no sound came back	Свързано с LiveKit, но звукът не се върна
+	Input volume	Сила на звука на входа
+	Output volume	Сила на звука на изхода

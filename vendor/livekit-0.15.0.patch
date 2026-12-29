@@ -81,7 +81,7 @@
              track: event.track,
 --- a/src/platform_audio/mod.rs
 +++ b/src/platform_audio/mod.rs
-@@ -292,6 +292,19 @@
+@@ -292,7 +292,20 @@
  use parking_lot::Mutex;
 
  use crate::rtc_engine::lk_runtime::LkRuntime;
@@ -89,7 +89,7 @@
 +/// The processing asked for the next device track: libwebrtc takes it from the track's source
 +/// (the software modules), not from the ADM.
 +static DEVICE_PROCESSING: Mutex<Option<AudioProcessingOptions>> = parking_lot::const_mutex(None);
-+
+
 +pub(crate) fn device_source_options() -> libwebrtc::audio_source::AudioSourceOptions {
 +    let options = DEVICE_PROCESSING.lock().unwrap_or_default();
 +    libwebrtc::audio_source::AudioSourceOptions {
@@ -98,11 +98,19 @@
 +        auto_gain_control: options.auto_gain_control,
 +    }
 +}
-
++
  // =============================================================================
  // PlatformAudio - Reference-counted platform audio device management
-@@ -1293,6 +1306,7 @@
+ // =============================================================================
+@@ -1291,8 +1304,14 @@
+     ///     ..Default::default()
+     /// })?;
      /// ```
++    /// Factors on what the microphone sends and on what is played, 1.0 leaves it alone.
++    pub fn set_gains(&self, capture: f32, playout: f32) {
++        self.handle.runtime.set_audio_gains(capture, playout)
++    }
++
      pub fn configure_audio_processing(&self, options: AudioProcessingOptions) -> AudioResult<()> {
          let runtime = &self.handle.runtime;
 +        *DEVICE_PROCESSING.lock() = Some(options);
@@ -123,3 +131,17 @@
              }
              #[allow(unreachable_patterns)]
              _ => panic!("unsupported audio source"),
+--- a/src/rtc_engine/lk_runtime.rs
++++ b/src/rtc_engine/lk_runtime.rs
+@@ -146,6 +146,11 @@
+         self.pc_factory.set_playout_device(index)
+     }
+
++    #[cfg(not(target_arch = "wasm32"))]
++    pub(crate) fn set_audio_gains(&self, capture: f32, playout: f32) {
++        self.pc_factory.set_audio_gains(capture, playout)
++    }
++
+     /// Set the recording device by index
+     #[cfg(not(target_arch = "wasm32"))]
+     pub(crate) fn set_recording_device(&self, index: u16) -> bool {

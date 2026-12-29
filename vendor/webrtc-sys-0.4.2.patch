@@ -292,15 +292,17 @@
  }
 
  /// The hermetic libc++ tracks LLVM trunk, so it freely uses builtins that only
---- a/include/livekit/audio_mixer.h	2006-07-24 03:21:28
-+++ b/include/livekit/audio_mixer.h	2026-12-28 12:43:55
-@@ -34,6 +34,12 @@
+--- a/include/livekit/audio_mixer.h
++++ b/include/livekit/audio_mixer.h
+@@ -34,6 +34,14 @@
 
  namespace livekit_ffi {
 
 +// Gnobbi: the mixer of the playout path. A remote stream is silent there until
 +// allow_remote_audio() is given its SSRC (by RtpTransceiver::allow_remote_audio()).
 +webrtc::scoped_refptr<webrtc::AudioMixer> create_gated_mixer();
++// Gnobbi: factor on what the gated mixer plays, 1.0 leaves it alone.
++void set_playout_gain(float gain);
 +// Opens the stream with this SSRC if exactly one exists. Returns how many have it.
 +size_t allow_remote_audio(uint32_t ssrc);
 +
@@ -319,12 +321,13 @@
    RtpTransceiverDirection fired_direction() const;
 
    void stop_standard() const;
---- a/src/audio_mixer.cpp	2006-07-24 03:21:28
-+++ b/src/audio_mixer.cpp	2026-12-28 12:42:42
-@@ -16,15 +16,147 @@
+--- a/src/audio_mixer.cpp
++++ b/src/audio_mixer.cpp
+@@ -16,16 +16,162 @@
 
  #include "livekit/audio_mixer.h"
 
++#include <algorithm>
 +#include <atomic>
 +#include <cstdint>
  #include <iostream>
@@ -341,7 +344,7 @@
 
  namespace livekit_ffi {
 +namespace {
-+
+
 +// Gnobbi: WebRTC plays a remote stream as soon as it exists, so also what arrived before the
 +// application put a decryptor on it. Here every stream starts closed.
 +constexpr int64_t kClosed = INT64_MAX;
@@ -350,6 +353,9 @@
 +  // The clock of RtpPacketInfo::receive_time().
 +  return webrtc::Clock::GetRealTimeClock()->CurrentTime().us();
 +}
++
++// Gnobbi: factor on the mix that goes to the output (and to the echo canceller).
++std::atomic<float> playout_gain{1.0f};
 +
 +class GatedSource;
 +// The live streams, to find one by SSRC. Never taken on the audio thread. Never freed: a
@@ -437,6 +443,12 @@
 +  }
 +  void Mix(size_t number_of_channels, webrtc::AudioFrame* frame) override {
 +    mixer_->Mix(number_of_channels, frame);
++    const float gain = playout_gain;
++    if (gain == 1.0f || frame->muted()) return;
++    int16_t* data = frame->mutable_data();
++    const size_t n = frame->samples_per_channel() * frame->num_channels();
++    for (size_t i = 0; i < n; ++i)
++      data[i] = static_cast<int16_t>(std::clamp(data[i] * gain, -32768.0f, 32767.0f));
 +  }
 +
 + private:
@@ -447,6 +459,10 @@
 +};
 +
 +}  // namespace
++
++void set_playout_gain(float gain) {
++  playout_gain = gain;
++}
 +
 +webrtc::scoped_refptr<webrtc::AudioMixer> create_gated_mixer() {
 +  return webrtc::make_ref_counted<GatedMixer>();
@@ -466,9 +482,10 @@
 +  if (count == 1) match->open();
 +  return count;
 +}
-
++
  AudioMixer::AudioMixer() {
    audio_mixer_ = webrtc::AudioMixerImpl::Create();
+ }
 --- a/src/peer_connection_factory.cpp
 +++ b/src/peer_connection_factory.cpp
 @@ -36,6 +36,7 @@
@@ -479,7 +496,32 @@
  #include "livekit/audio_track.h"
  #include "livekit/peer_connection.h"
  #include "livekit/rtc_error.h"
-@@ -199,6 +200,7 @@
+@@ -65,6 +66,24 @@
+   }
+ };
+
++// Gnobbi: keeps the processing module the factory builds, to set its capture gain later.
++class KeptAudioProcessingBuilder final
++    : public webrtc::AudioProcessingBuilderInterface {
++ public:
++  explicit KeptAudioProcessingBuilder(
++      webrtc::scoped_refptr<webrtc::AudioProcessing>* kept)
++      : kept_(kept) {}
++
++  webrtc::scoped_refptr<webrtc::AudioProcessing> Build(
++      const webrtc::Environment& env) override {
++    *kept_ = webrtc::BuiltinAudioProcessingBuilder().Build(env);
++    return *kept_;
++  }
++
++ private:
++  webrtc::scoped_refptr<webrtc::AudioProcessing>* const kept_;
++};
++
+ // Enables SPED (DTLS-in-STUN) via the WebRTC-IceHandshakeDtls field trial.
+ // SNAP (SCTP-INIT-in-SDP) is intentionally NOT set here: it maps to the
+ // immutable enable_sctp_snap RTCConfiguration field, so it must be carried on
+@@ -199,6 +218,7 @@
        std::make_shared<AudioDeviceController>(rtc_runtime_, adm_proxy_);
 
    dependencies.adm = adm_proxy_;
@@ -487,7 +529,34 @@
 
    auto video_encoder_factory =
        std::make_unique<livekit_ffi::VideoEncoderFactory>();
-@@ -260,12 +262,15 @@
+@@ -208,7 +228,8 @@
+       std::move(std::make_unique<livekit_ffi::VideoDecoderFactory>());
+   dependencies.audio_encoder_factory = webrtc::CreateBuiltinAudioEncoderFactory();
+   dependencies.audio_decoder_factory = webrtc::CreateBuiltinAudioDecoderFactory();
+-  dependencies.audio_processing_builder = std::make_unique<webrtc::BuiltinAudioProcessingBuilder>();
++  dependencies.audio_processing_builder =
++      std::make_unique<KeptAudioProcessingBuilder>(&audio_processing_);
+
+   webrtc::EnableMedia(dependencies);
+   peer_factory_ =
+@@ -229,6 +250,16 @@
+       [this] { adm_proxy_ = nullptr; });
+ }
+
++void PeerConnectionFactory::set_audio_gains(float capture, float playout) const {
++  set_playout_gain(playout);
++  if (!audio_processing_) return;
++  // Applied after echo, noise and automatic gain, which would otherwise undo it.
++  auto config = audio_processing_->GetConfig();
++  config.capture_level_adjustment.enabled = capture != 1.0f;
++  config.capture_level_adjustment.post_gain_factor = capture;
++  audio_processing_->ApplyConfig(config);
++}
++
+ std::shared_ptr<PeerConnection> PeerConnectionFactory::create_peer_connection(
+     RtcConfiguration config,
+     rust::Box<PeerConnectionObserverWrapper> observer) const {
+@@ -260,12 +291,15 @@
  }
 
  std::shared_ptr<AudioTrack> PeerConnectionFactory::create_device_audio_track(
@@ -827,7 +896,15 @@
 +xcopy src\*.inc "%ARTIFACTS_DIR%\include" /C /S /I /F /H
 --- a/include/livekit/peer_connection_factory.h
 +++ b/include/livekit/peer_connection_factory.h
-@@ -68,7 +68,10 @@
+@@ -20,6 +20,7 @@
+ #include "api/peer_connection_interface.h"
+ #include "api/scoped_refptr.h"
+ #include "api/task_queue/task_queue_factory.h"
++#include "api/audio/audio_processing.h"
+ #include "livekit/adm_proxy.h"
+ #include "livekit/audio_device_controller.h"
+ #include "media_stream.h"
+@@ -68,8 +69,14 @@
    // Create an audio track that uses the ADM for capture (microphone)
    // This creates a track that captures from the selected recording device
    std::shared_ptr<AudioTrack> create_device_audio_track(
@@ -837,11 +914,24 @@
 +      bool noise_suppression,
 +      bool auto_gain_control) const;
 
++  // Gnobbi: factors on what the microphone sends and on what is played, 1.0 leaves it alone.
++  void set_audio_gains(float capture, float playout) const;
++
    RtpCapabilities rtp_sender_capabilities(MediaType type) const;
 
+   RtpCapabilities rtp_receiver_capabilities(MediaType type) const;
+@@ -90,6 +97,8 @@
+   // be running at that point.
+   std::shared_ptr<RtcRuntime> rtc_runtime_;
+   webrtc::scoped_refptr<AdmProxy> adm_proxy_;
++  // Gnobbi: the factory's processing module, for the capture gain.
++  webrtc::scoped_refptr<webrtc::AudioProcessing> audio_processing_;
+   std::shared_ptr<AudioDeviceController> audio_device_;
+   webrtc::scoped_refptr<webrtc::PeerConnectionFactoryInterface> peer_factory_;
+   // Not owned: the media engine inside peer_factory_ owns it, so it lives as
 --- a/src/peer_connection_factory.rs
 +++ b/src/peer_connection_factory.rs
-@@ -120,6 +120,9 @@
+@@ -120,8 +120,13 @@
          fn create_device_audio_track(
              self: &PeerConnectionFactory,
              label: String,
@@ -850,4 +940,8 @@
 +            auto_gain_control: bool,
          ) -> SharedPtr<AudioTrack>;
 
++        fn set_audio_gains(self: &PeerConnectionFactory, capture: f32, playout: f32);
++
          fn rtp_sender_capabilities(
+             self: &PeerConnectionFactory,
+             kind: MediaType,

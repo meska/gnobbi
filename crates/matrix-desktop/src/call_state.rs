@@ -105,6 +105,8 @@ pub enum Cmd {
     },
     /// The call test of Settings.
     Test,
+    /// The sound settings changed: they come with the command.
+    Audio,
 }
 
 /// What the service reports.

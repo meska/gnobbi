@@ -1095,3 +1095,5 @@ tab	Join	Intra
 	No LiveKit token received	Nulla tessera LiveKit accepta
 	LiveKit not reached	Ad LiveKit perveniri non potuit
 	LiveKit connected, but no sound came back	LiveKit conexum, sed nullus sonus rediit
+	Input volume	Sonus intrans
+	Output volume	Sonus exiens

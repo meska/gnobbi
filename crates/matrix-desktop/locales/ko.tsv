@@ -786,3 +786,5 @@ tab	Join	참여
 	No LiveKit token received	LiveKit 토큰을 받지 못했습니다
 	LiveKit not reached	LiveKit에 연결할 수 없습니다
 	LiveKit connected, but no sound came back	LiveKit에 연결했지만 소리가 돌아오지 않았습니다
+	Input volume	입력 음량
+	Output volume	출력 음량

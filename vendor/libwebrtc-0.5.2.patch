@@ -39,9 +39,20 @@
              },
          }
      }
+@@ -208,6 +217,10 @@
+         self.sys_handle.audio_device().set_playout_device(index)
+     }
+
++    pub fn set_audio_gains(&self, capture: f32, playout: f32) {
++        self.sys_handle.set_audio_gains(capture, playout)
++    }
++
+     /// Set the recording device by index
+     pub fn set_recording_device(&self, index: u16) -> bool {
+         self.sys_handle.audio_device().set_recording_device(index)
 --- a/src/peer_connection_factory.rs
 +++ b/src/peer_connection_factory.rs
-@@ -227,7 +227,11 @@
+@@ -227,8 +227,15 @@
 
          /// Create an audio track that uses the Platform ADM for capture.
          /// The track will capture audio from the selected recording device.
@@ -52,9 +63,13 @@
 +            options: crate::audio_source::AudioSourceOptions,
 +        ) -> RtcAudioTrack;
 
++        /// Factors on what the microphone sends and on what is played.
++        fn set_audio_gains(&self, capture: f32, playout: f32);
++
          // Device enumeration
          fn playout_devices(&self) -> i16;
-@@ -297,8 +301,12 @@
+         fn recording_devices(&self) -> i16;
+@@ -297,10 +304,18 @@
              self.handle.create_audio_track(label, source)
          }
 
@@ -68,4 +83,10 @@
 +            self.handle.create_device_audio_track(label, options)
          }
 
++        fn set_audio_gains(&self, capture: f32, playout: f32) {
++            self.handle.set_audio_gains(capture, playout)
++        }
++
          fn playout_devices(&self) -> i16 {
+             self.handle.playout_devices()
+         }

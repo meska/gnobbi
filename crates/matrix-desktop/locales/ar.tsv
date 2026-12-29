@@ -852,3 +852,5 @@ emoji	Pin	دَبُّوس
 	No LiveKit token received	لم يُستلم رمز LiveKit
 	LiveKit not reached	تعذّر الوصول إلى LiveKit
 	LiveKit connected, but no sound came back	تم الاتصال بـ LiveKit، لكن لم يعد أي صوت
+	Input volume	مستوى صوت الإدخال
+	Output volume	مستوى صوت الإخراج

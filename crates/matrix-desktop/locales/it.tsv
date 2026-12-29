@@ -1257,3 +1257,5 @@ emoji	Pin	Puntina
 	No LiveKit token received	Nessun token LiveKit ricevuto
 	LiveKit not reached	LiveKit non raggiunto
 	LiveKit connected, but no sound came back	LiveKit collegato, ma nessun suono è tornato
+	Input volume	Volume in entrata
+	Output volume	Volume in uscita

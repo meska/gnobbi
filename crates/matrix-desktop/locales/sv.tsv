@@ -937,3 +937,5 @@ emoji	Pin	Häftstift
 	No LiveKit token received	Ingen LiveKit-token mottagen
 	LiveKit not reached	LiveKit kunde inte nås
 	LiveKit connected, but no sound came back	LiveKit anslutet, men inget ljud kom tillbaka
+	Input volume	Ingångsvolym
+	Output volume	Utgångsvolym

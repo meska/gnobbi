@@ -937,3 +937,5 @@ emoji	Pin	Кнопка
 	No LiveKit token received	Токен LiveKit не отримано
 	LiveKit not reached	LiveKit недоступний
 	LiveKit connected, but no sound came back	LiveKit під’єднано, але звук не повернувся
+	Input volume	Гучність входу
+	Output volume	Гучність виходу

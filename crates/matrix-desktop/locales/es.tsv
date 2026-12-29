@@ -912,3 +912,5 @@ emoji	Pin	Alfiler
 	No LiveKit token received	No se recibió el token de LiveKit
 	LiveKit not reached	No se pudo conectar con LiveKit
 	LiveKit connected, but no sound came back	LiveKit conectado, pero no volvió ningún sonido
+	Input volume	Volumen de entrada
+	Output volume	Volumen de salida

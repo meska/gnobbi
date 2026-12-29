@@ -5,6 +5,8 @@
 //!   cargo test -p matrix-call --test audio_live -- --ignored --nocapture
 //! a: CALL_MIC, CALL_SPEAKER (device names), CALL_EC=0, CALL_NS=0, CALL_AGC=0, CALL_KBPS.
 //! b: SEND, HEARD (raw s16le, 48 kHz, mono).
+//! a: CALL_IN_VOLUME, CALL_OUT_VOLUME (percent). CHANGE_AT=<seconds> changes them during the call
+//! to CALL_MIC2, CALL_SPEAKER2, CALL_IN_VOLUME2, CALL_OUT_VOLUME2 (unset: as before).
 
 use std::time::Duration;
 
@@ -19,17 +21,28 @@ async fn audio_live() {
     let on = |name: &str| env(name).as_deref() != Some("0");
     let (input, frames) = mpsc::channel(10);
     let (heard_in, mut heard) = mpsc::channel::<(String, Vec<i16>)>(4000);
+    let mut later = None;
     let audio = if env("SIDE").as_deref() == Some("a") {
         println!("devices: {:?}", matrix_call::devices());
         drop((frames, heard_in)); // so the recorder below ends
-        Audio::Devices(AudioSettings {
+        let first = AudioSettings {
             microphone: env("CALL_MIC"),
             speaker: env("CALL_SPEAKER"),
             echo_cancellation: on("CALL_EC"),
             noise_suppression: on("CALL_NS"),
             auto_gain: on("CALL_AGC"),
             kbps: number("CALL_KBPS").unwrap_or(48),
-        })
+            input_volume: number("CALL_IN_VOLUME").map_or(100, |v| v as u16),
+            output_volume: number("CALL_OUT_VOLUME").map_or(100, |v| v as u16),
+        };
+        later = Some(AudioSettings {
+            microphone: env("CALL_MIC2").or(first.microphone.clone()),
+            speaker: env("CALL_SPEAKER2").or(first.speaker.clone()),
+            input_volume: number("CALL_IN_VOLUME2").map_or(first.input_volume, |v| v as u16),
+            output_volume: number("CALL_OUT_VOLUME2").map_or(first.output_volume, |v| v as u16),
+            ..first.clone()
+        });
+        Audio::Devices(first)
     } else {
         let send = env("SEND").map_or_else(Vec::new, |path| std::fs::read(path).unwrap());
         tokio::spawn(async move {
@@ -71,6 +84,9 @@ async fn audio_live() {
     commands.send(join).await.unwrap();
     let leave = tokio::time::sleep(Duration::from_secs(number("SECONDS").unwrap_or(20).into()));
     tokio::pin!(leave);
+    let change = tokio::time::sleep(Duration::from_secs(number("CHANGE_AT").unwrap_or(0).into()));
+    tokio::pin!(change);
+    let mut changing = number("CHANGE_AT").is_some();
     let mut leaving = false;
     loop {
         tokio::select! {
@@ -81,6 +97,13 @@ async fn audio_live() {
                 }
                 event => println!("{event:?}"),
             },
+            () = &mut change, if changing => {
+                changing = false;
+                if let Some(settings) = later.take() {
+                    println!("change: {settings:?}");
+                    commands.send(CallCommand::Audio(settings)).await.unwrap();
+                }
+            }
             () = &mut leave, if !leaving => {
                 leaving = true;
                 commands.send(CallCommand::Leave).await.unwrap();

@@ -912,3 +912,5 @@ emoji	Pin	Punaise
 	No LiveKit token received	Aucun jeton LiveKit reçu
 	LiveKit not reached	LiveKit injoignable
 	LiveKit connected, but no sound came back	LiveKit connecté, mais aucun son n’est revenu
+	Input volume	Volume d’entrée
+	Output volume	Volume de sortie

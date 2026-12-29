@@ -878,6 +878,8 @@ impl Preferences {
         }
         // Outside the literal above: one more key there passes the macro's recursion limit.
         map.insert("video_viewer_fill".into(), json!(self.video_viewer_fill));
+        map.insert("call_input_volume".into(), json!(self.call_audio.input_volume));
+        map.insert("call_output_volume".into(), json!(self.call_audio.output_volume));
         map.insert("translate_into".into(), json!(self.translate_into));
         map.insert("translate_skip".into(), json!(self.translate_skip));
         map.insert("translate_hidden".into(), json!(self.translate_hidden));
@@ -924,7 +926,10 @@ fn call_audio(map: &serde_json::Map<String, Value>) -> matrix_domain::call::Audi
     let text = |k| map.get(k).and_then(Value::as_str).map(str::to_owned);
     let on = |k| map.get(k).and_then(Value::as_bool).unwrap_or(true);
     let kbps = map.get("call_kbps").and_then(Value::as_u64).and_then(|v| matrix_domain::call::CALL_KBPS.into_iter().find(|&k| u64::from(k) == v));
+    let volume = |k| map.get(k).and_then(Value::as_u64).and_then(|v| u16::try_from(v).ok()).filter(|&v| v <= matrix_domain::call::CALL_VOLUME_MAX).unwrap_or(100);
     matrix_domain::call::AudioSettings {
+        input_volume: volume("call_input_volume"),
+        output_volume: volume("call_output_volume"),
         microphone: text("call_microphone"),
         speaker: text("call_speaker"),
         echo_cancellation: on("call_echo_cancellation"),

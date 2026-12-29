@@ -111,6 +111,7 @@ async fn call_media_live() {
             noise_suppression: on("CALL_NS"),
             auto_gain: on("CALL_AGC"),
             kbps: number("CALL_KBPS").map_or(48, |k| k as u32),
+            ..Default::default()
         })
     } else {
         Audio::Pcm {

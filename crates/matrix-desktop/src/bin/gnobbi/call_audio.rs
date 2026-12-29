@@ -5,7 +5,7 @@ use crate::settings::{choice, choice_cut, switch};
 use eframe::egui;
 use matrix_desktop::call::AudioSettings;
 use matrix_desktop::{AppDirs, DesignTokens, Preferences, i18n};
-use matrix_domain::call::CALL_KBPS;
+use matrix_domain::call::{CALL_KBPS, CALL_VOLUME_MAX};
 
 /// Draws the page; returns the new preferences when something changed (already saved).
 pub fn page(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferences, dirs: Option<&AppDirs>, t: &DesignTokens) -> Option<Preferences> {
@@ -33,7 +33,9 @@ fn show(ui: &mut egui::Ui, p: &mut Preferences, t: &DesignTokens) -> bool {
     let mut changed = false;
     if !phone {
         changed |= device(ui, i18n::t("Microphone"), &mut a.microphone, |d| d.0);
+        changed |= volume(ui, i18n::t("Input volume"), &mut a.input_volume);
         changed |= device(ui, i18n::t("Speaker"), &mut a.speaker, |d| d.1);
+        changed |= volume(ui, i18n::t("Output volume"), &mut a.output_volume);
         changed |= processing(ui, a, t);
     }
     let label = |kbps: u32| format!("{kbps} kbit/s");
@@ -41,6 +43,21 @@ fn show(ui: &mut egui::Ui, p: &mut Preferences, t: &DesignTokens) -> bool {
         for kbps in CALL_KBPS {
             changed |= ui.selectable_value(&mut a.kbps, kbps, label(kbps)).changed();
         }
+    });
+    changed
+}
+
+/// A volume in percent: the label and, at the other end, its slider.
+fn volume(ui: &mut egui::Ui, label: &str, value: &mut u16) -> bool {
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        ui.set_min_height(crate::metrics::button());
+        ui.with_layout(crate::dir::row_rev(egui::Align::Center), |ui| {
+            let slider = ui.add(egui::Slider::new(value, 0..=CALL_VOLUME_MAX).step_by(5.).suffix("%").trailing_fill(true));
+            changed = slider.changed();
+            let text = crate::settings::wrapped_label(ui, label);
+            slider.labelled_by(text.id);
+        });
     });
     changed
 }

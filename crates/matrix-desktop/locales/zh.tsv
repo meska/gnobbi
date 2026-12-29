@@ -937,3 +937,5 @@ emoji	Pin	图钉
 	No LiveKit token received	未收到 LiveKit 令牌
 	LiveKit not reached	无法连接 LiveKit
 	LiveKit connected, but no sound came back	已连接 LiveKit，但没有声音返回
+	Input volume	输入音量
+	Output volume	输出音量
