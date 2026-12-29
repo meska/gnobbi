@@ -122,7 +122,6 @@ fn roundtrip_keeps_values() {
         translate_into: [("!r:x".to_owned(), "fr".to_owned())].into(),
         translate_skip: ["es".to_owned()].into(),
         translate_hidden: ["!h:x".to_owned()].into(),
-        video_viewer_fill: true,
     };
     p.save(&d).unwrap();
     assert_eq!(Preferences::load(&d), p);
