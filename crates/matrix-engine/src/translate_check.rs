@@ -10,6 +10,9 @@ const INT32: u8 = 3;
 const FLOAT16: u8 = 4;
 const BFLOAT16: u8 = 5;
 const FLOATS: [u8; 3] = [FLOAT32, FLOAT16, BFLOAT16];
+/// The names `Vars::side` can take with 64 layers: 1,037 of the encoder, 1,748 of the decoder. Every variable,
+/// and every alias that adds one, is one of them.
+const MOST: u32 = 2_785;
 
 #[derive(Clone)]
 struct Var { dims: Vec<u64>, kind: u8, scalar: [u8; 4] }
@@ -25,6 +28,8 @@ impl Reader {
     }
     fn u8(&mut self) -> Option<u8> { Some(self.bytes::<1>()?[0]) }
     fn u32(&mut self) -> Option<u32> { Some(u32::from_le_bytes(self.bytes()?)) }
+    /// How many variables or aliases follow: refused before any is held in memory.
+    fn count(&mut self) -> Option<u32> { self.u32().filter(|n| *n <= MOST) }
     /// A length that counts the closing NUL.
     fn string(&mut self) -> Option<String> {
         let len = u64::from(u16::from_le_bytes(self.bytes()?));
@@ -47,7 +52,7 @@ fn read(path: &Path) -> Option<HashMap<String, Var>> {
     // Binary version, specification and its revision.
     if r.u32()? != 6 || r.string()? != "TransformerSpec" || r.u32()? != 7 { return None; }
     let mut vars = HashMap::new();
-    for _ in 0..r.u32()? {
+    for _ in 0..r.count()? {
         let name = r.string()?;
         let rank = r.u8()?;
         if rank > 2 { return None; }
@@ -65,7 +70,7 @@ fn read(path: &Path) -> Option<HashMap<String, Var>> {
         }
         if vars.insert(name, Var { dims, kind, scalar }).is_some() { return None; }
     }
-    for _ in 0..r.u32()? {
+    for _ in 0..r.count()? {
         let (alias, target) = (r.string()?, r.string()?);
         for suffix in ["", "_scale"] {
             if let Some(var) = vars.get(&format!("{target}{suffix}")).cloned() { vars.entry(format!("{alias}{suffix}")).or_insert(var); }

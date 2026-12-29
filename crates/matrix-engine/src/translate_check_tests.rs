@@ -46,6 +46,11 @@ fn model() -> Vec<Var> {
 }
 
 fn write(dir: &Path, vars: &[Var]) {
+    write_with(dir, vars, &[("decoder/projection/weight", "decoder/embeddings/weight"), ("encoder/embeddings_0/weight", "decoder/embeddings/weight"),
+        ("encoder/position_encodings/encodings", "decoder/position_encodings/encodings")]);
+}
+
+fn write_with(dir: &Path, vars: &[Var], aliases: &[(&str, &str)]) {
     fn string(out: &mut Vec<u8>, s: &str) {
         out.extend((s.len() as u16 + 1).to_le_bytes());
         out.extend(s.as_bytes());
@@ -63,8 +68,6 @@ fn write(dir: &Path, vars: &[Var]) {
         out.extend((v.data.len() as u32).to_le_bytes());
         out.extend(&v.data);
     }
-    let aliases = [("decoder/projection/weight", "decoder/embeddings/weight"), ("encoder/embeddings_0/weight", "decoder/embeddings/weight"),
-        ("encoder/position_encodings/encodings", "decoder/position_encodings/encodings")];
     out.extend((aliases.len() as u32).to_le_bytes());
     for (alias, target) in aliases {
         string(&mut out, alias);
@@ -118,6 +121,16 @@ fn with(name: &str, change: impl Fn(&mut Var)) -> Vec<Var> {
 #[test]
 fn a_small_pack_loads_and_translates() {
     assert!(probe(&model()));
+}
+
+#[test]
+fn a_pack_with_64_layers_a_side_is_accepted() {
+    let mut vars = model();
+    let layer: Vec<Var> = vars.iter().filter(|v| v.name.contains("/layer_0/")).cloned().collect();
+    for i in 1..64 {
+        vars.extend(layer.iter().map(|v| Var { name: v.name.replace("/layer_0/", &format!("/layer_{i}/")), ..v.clone() }));
+    }
+    assert!(super::pack(pack(&vars).path()).is_some());
 }
 
 /// Both ended the process inside CTranslate2.
@@ -201,6 +214,27 @@ fn a_character_map_that_jumps_out_of_itself_is_refused() {
             assert!(super::pack(with_map(file, field, 0, 0).path()).is_some(), "control");
         }
     }
+}
+
+/// Whether a `model.bin` of so many tiny variables and aliases is read at all.
+fn read(vars: usize, aliases: usize) -> bool {
+    let tmp = tempfile::tempdir().unwrap();
+    let vars: Vec<Var> = (0..vars).map(|i| byte(&format!("v{i}"), 0)).collect();
+    write_with(tmp.path(), &vars, &vec![("a", "b"); aliases]);
+    super::read(&tmp.path().join("model.bin")).is_some()
+}
+
+/// 64 layers a side and every optional variable make 2,785 names.
+#[test]
+fn more_variables_than_a_model_can_have_are_refused() {
+    assert!(read(2785, 0));
+    assert!(!read(2786, 0));
+}
+
+#[test]
+fn more_aliases_than_a_model_can_have_are_refused() {
+    assert!(read(0, 2785));
+    assert!(!read(0, 2786));
 }
 
 /// `QA_PACKS=<unpacked pack folders, ':' between them>`: real conversions must keep passing.
