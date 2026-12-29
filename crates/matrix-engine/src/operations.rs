@@ -625,6 +625,13 @@ pub enum OperationCommand {
     PublishPresence {
         state: matrix_sdk::ruma::presence::PresenceState,
     },
+    /// Set our phrase (`status_msg`), empty to remove it; cleaned as `presence::clean_status`. Answered with
+    /// `OperationResult::StatusSet`.
+    SetStatus {
+        status: String,
+    },
+    /// Whether the server has presence at all (ask after the first `PublishPresence`); answered with `OperationResult::PresenceSupport`.
+    PresenceSupport,
 }
 /// One explicit change of the personal groups. `tag` is the full tag name (`m.favourite`,
 /// `m.lowpriority` or `u.<name>`); a group exists as long as one room carries its tag.
@@ -966,8 +973,18 @@ pub enum OperationResult {
     PresenceRead {
         user: String,
         presence: Option<crate::presence::Presence>,
+        /// The user's phrase: untrusted text, already one bounded line. Draw it as a plain label, never as markup or a link.
+        status: Option<String>,
     },
     PresencePublished,
+    /// `status`: what was sent (`None` = removed). `ok` also when the server rate limit delays it; false = not applied.
+    StatusSet {
+        status: Option<String>,
+        ok: bool,
+    },
+    PresenceSupport {
+        supported: bool,
+    },
 }
 
 /// What a directory search lists: rooms (`room_types: [null]`) or spaces (`["m.space"]`).

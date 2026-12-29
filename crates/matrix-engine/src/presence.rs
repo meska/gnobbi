@@ -1,15 +1,23 @@
 //! Presence through the SDK: ours is the client-owned value (`Client::set_presence`, sent with every sync and,
 //! immediately, to the endpoint); the others' is one `get_presence` call. A server with presence off gives an error
 //! or an offline user with no last activity: both mean «nothing to show», never an error for the user.
-use matrix_sdk::ruma::{
-    OwnedUserId,
-    api::{client::presence::get_presence, error::{ErrorKind, RetryAfter}},
-    presence::PresenceState,
+use matrix_sdk::{
+    HttpError,
+    config::RequestConfig,
+    ruma::{
+        OwnedUserId,
+        api::{
+            client::presence::{get_presence, set_presence},
+            error::{ErrorKind, RetryAfter},
+        },
+        presence::PresenceState,
+    },
 };
 use std::{
     sync::{Arc, atomic::{AtomicU64, Ordering}},
     time::Duration,
 };
+use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Presence {
@@ -31,51 +39,176 @@ pub fn classify(state: &PresenceState, last_active_ago: Option<Duration>, now_ms
     }
 }
 
-/// The presence of `user`; any failure (endpoint off, forbidden, network) is `None`, without a log line.
-pub(crate) async fn read(client: &matrix_sdk::Client, user: &str) -> Option<Presence> {
-    let user: OwnedUserId = user.parse().ok()?;
-    let answer = client.send(get_presence::v3::Request::new(user)).await.ok()?;
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64;
-    classify(&answer.presence, answer.last_active_ago, now)
+/// The presence and phrase of `user`; any failure (endpoint off, forbidden, network) is nothing, without a log line.
+/// Neither server puts presence in simplified sliding sync, so it is read on demand.
+pub(crate) async fn read(client: &matrix_sdk::Client, user: &str) -> (Option<Presence>, Option<String>) {
+    let Ok(user) = user.parse::<OwnedUserId>() else { return (None, None) };
+    let Ok(answer) = client.send(get_presence::v3::Request::new(user)).await else { return (None, None) };
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+    (classify(&answer.presence, answer.last_active_ago, now), answer.status_msg.as_deref().and_then(clean_status))
 }
 
-/// Our own presence: `Online`, `Unavailable` (idle) or `Offline`. Synapse answers 429 to a second update within 10 s
-/// (`rc_presence.per_user`) and drops it, so the newest value is sent again once the server says it may; a newer
-/// publish cancels the older retry (last write wins). Other errors are dropped: the next sync carries the same value.
-#[derive(Clone, Default)]
-pub(crate) struct Publisher(Arc<AtomicU64>);
+/// Longest phrase, in graphemes (an emoji counts one); the byte cap bounds stacked combining marks.
+pub const STATUS_MAX: usize = 100;
+const STATUS_MAX_BYTES: usize = 512;
 
-/// Server pause asked by a 429, `None` for any other outcome (done, or not worth a retry).
-async fn send(client: &matrix_sdk::Client, state: &PresenceState) -> Option<Duration> {
+/// A phrase as one bounded plain line, `None` when nothing visible is left. Used on what we send and, as untrusted text, on
+/// what others sent: whitespace runs become one space, control and direction characters go, an emoji is never cut.
+pub fn clean_status(raw: &str) -> Option<String> {
+    let line: String = raw
+        .chars()
+        .map(|c| if c.is_whitespace() { ' ' } else { c })
+        // Controls, direction marks and invisible fillers; the joiners of emoji and scripts (U+200C/D) stay.
+        .filter(|&c| !c.is_control() && !matches!(c, '\u{061c}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}'))
+        .collect();
+    let line = line.split(' ').filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
+    let mut out = String::new();
+    for grapheme in line.graphemes(true).take(STATUS_MAX) {
+        if out.len() + grapheme.len() > STATUS_MAX_BYTES {
+            break;
+        }
+        out.push_str(grapheme);
+    }
+    out.truncate(out.trim_end().len());
+    out.chars().any(|c| !matches!(c, ' ' | '\u{200c}' | '\u{200d}' | '\u{fe00}'..='\u{fe0f}')).then_some(out)
+}
+
+/// Our own presence: `Online`, `Unavailable` (idle) or `Offline`, together with our phrase. A `PUT` without `status_msg`
+/// removes it (Synapse and Tuwunel), so every `PUT` carries the one the server holds, read just before: a phrase set on
+/// another device survives, one removed there stays removed. Syncs do not touch it. Synapse answers 429 to a second update
+/// within 10 s (`rc_presence.per_user`) and drops it, so the newest value is sent again once the server says it may; a
+/// newer publish cancels the older retry (last write wins). Other errors are dropped: the next sync carries the same state.
+#[derive(Clone, Default)]
+pub(crate) struct Publisher(Arc<Shared>);
+
+#[derive(Default)]
+struct Shared {
+    newest: AtomicU64,
+    /// Held across read and write, so a retry cannot put back a phrase just replaced from here.
+    ours: tokio::sync::Mutex<Ours>,
+}
+
+#[derive(Default)]
+struct Ours {
+    /// `None` until the shell publishes: offline, as the worker starts.
+    state: Option<PresenceState>,
+    /// A phrase (or its removal) chosen here and not yet accepted by the server.
+    pending: Option<Option<String>>,
+}
+
+enum Sent {
+    Done,
+    /// Server pause asked by a 429.
+    Later(Duration),
+    Failed,
+}
+
+fn refused(error: &HttpError) -> Sent {
     // The server's own limit is 10 s per user; used when it names no time.
     const DEFAULT: Duration = Duration::from_secs(11);
-    match client.set_presence(state.clone(), None, true).await.err()?.client_api_error_kind()? {
-        ErrorKind::LimitExceeded(limit) => Some(match &limit.retry_after {
+    match error.client_api_error_kind() {
+        Some(ErrorKind::LimitExceeded(limit)) => Sent::Later(match &limit.retry_after {
             Some(RetryAfter::Delay(d)) => *d + Duration::from_millis(250),
             _ => DEFAULT,
         }),
-        _ => None,
+        _ => Sent::Failed,
     }
 }
 
 impl Publisher {
-    pub(crate) async fn publish(&self, client: &matrix_sdk::Client, state: PresenceState) {
-        let mine = self.0.fetch_add(1, Ordering::AcqRel) + 1;
-        let Some(mut wait) = send(client, &state).await else { return };
-        let (client, newest) = (client.clone(), self.0.clone());
-        // One-shot retries, no timer running while nothing is pending; shortcut: 3 tries, a server asking more is left to the next sync.
+    async fn send(&self, client: &matrix_sdk::Client) -> Sent {
+        let Some(user) = client.user_id().map(ToOwned::to_owned) else { return Sent::Failed };
+        // No SDK retry: it would hold a phrase read before the wait.
+        let once = RequestConfig::new().disable_retry();
+        let mut ours = self.0.ours.lock().await;
+        let state = ours.state.clone().unwrap_or(PresenceState::Offline);
+        let status = match &ours.pending {
+            // Removal is an empty one: Tuwunel keeps the old phrase when an offline `PUT` names none.
+            Some(chosen) => Some(chosen.clone().unwrap_or_default()),
+            None => match client.send(get_presence::v3::Request::new(user.clone())).with_request_config(once).await {
+                Ok(answer) => answer.status_msg,
+                // Tuwunel, a user with no presence yet.
+                Err(e) if matches!(e.client_api_error_kind(), Some(ErrorKind::NotFound)) => None,
+                // Not knowing the phrase, a `PUT` could remove it.
+                Err(e) => return refused(&e),
+            },
+        };
+        let put = |status| {
+            let mut request = set_presence::v3::Request::new(user.clone(), state.clone());
+            request.status_msg = status;
+            client.send(request).with_request_config(once)
+        };
+        if let Err(e) = put(status).await {
+            return refused(&e);
+        }
+        // Tuwunel keeps one phrase per device and shows the newest non-empty one, so removing ours can bring back another
+        // device's. A blank one covers it (no client shows it) and the other devices then pass the blank on.
+        if ours.pending == Some(None) {
+            let left = client.send(get_presence::v3::Request::new(user.clone())).with_request_config(once).await;
+            if left.is_ok_and(|a| a.status_msg.as_deref().and_then(clean_status).is_some())
+                && let Err(e) = put(Some(" ".to_owned())).await
+            {
+                return refused(&e);
+            }
+        }
+        ours.pending = None;
+        Sent::Done
+    }
+
+    /// Sends what we hold; false when it failed for good.
+    async fn flush(&self, client: &matrix_sdk::Client) -> bool {
+        let mine = self.0.newest.fetch_add(1, Ordering::AcqRel) + 1;
+        let mut wait = match self.send(client).await {
+            Sent::Done => return true,
+            Sent::Failed => return false,
+            Sent::Later(wait) => wait,
+        };
+        let (client, publisher) = (client.clone(), self.clone());
+        // One-shot retries, no timer running while nothing is pending; shortcut: 3 tries, a server asking more is left to the next publish.
         tokio::spawn(async move {
             for _ in 0..3 {
                 tokio::time::sleep(wait.min(Duration::from_secs(30))).await;
-                if newest.load(Ordering::Acquire) != mine {
+                if publisher.0.newest.load(Ordering::Acquire) != mine {
                     return;
                 }
-                match send(&client, &state).await {
-                    Some(again) => wait = again,
-                    None => return,
+                match publisher.send(&client).await {
+                    Sent::Later(again) => wait = again,
+                    _ => return,
                 }
             }
         });
+        true
+    }
+
+    pub(crate) async fn publish(&self, client: &matrix_sdk::Client, state: PresenceState) {
+        // The value of the next syncs, whatever happens to the `PUT`.
+        let _ = client.set_presence(state.clone(), None, false).await;
+        self.0.ours.lock().await.state = Some(state);
+        self.flush(client).await;
+    }
+
+    /// Sets (cleaned) or, with nothing visible, removes our phrase. Returns what was asked and whether it stands:
+    /// sent, or waiting out the server's rate limit.
+    pub(crate) async fn set_status(&self, client: &matrix_sdk::Client, text: &str) -> (Option<String>, bool) {
+        let status = clean_status(text);
+        self.0.ours.lock().await.pending = Some(status.clone());
+        let ok = self.flush(client).await;
+        if !ok {
+            // Told as failed: never applied later behind the user's back.
+            self.0.ours.lock().await.pending = None;
+        }
+        (status, ok)
+    }
+}
+
+/// Whether the server has presence, judged from our own entry (nothing advertises it): Tuwunel refuses the endpoint,
+/// Synapse answers a bare offline. Ask after the first publish. A failure that says nothing (network) is `true`.
+/// shortcut: an account never seen online, with the online option off and no phrase, reads as unsupported on Synapse.
+pub(crate) async fn supported(client: &matrix_sdk::Client) -> bool {
+    let Some(user) = client.user_id().map(ToOwned::to_owned) else { return false };
+    match client.send(get_presence::v3::Request::new(user)).await {
+        Ok(a) => !(a.presence == PresenceState::Offline && a.status_msg.is_none() && a.last_active_ago.is_none() && a.currently_active.is_none()),
+        Err(e) => !matches!(e.client_api_error_kind(), Some(ErrorKind::Forbidden | ErrorKind::Unrecognized)),
     }
 }
 
@@ -166,6 +299,26 @@ mod tests {
     fn presence_off_on_the_server_shows_nothing() {
         // Synapse and Tuwunel with presence disabled answer offline with no last activity.
         assert_eq!(classify(&PresenceState::Offline, None, 1_000_000), None);
+    }
+
+    #[test]
+    fn a_phrase_is_one_clean_line() {
+        assert_eq!(clean_status("  in\r\n\tferie\u{2028}ora  ").as_deref(), Some("in ferie ora"));
+        assert_eq!(clean_status("a\u{0}b\u{202e}c\u{2066}d\u{200b}e\u{feff}").as_deref(), Some("abcde"));
+        assert_eq!(clean_status("👨‍👩‍👧 🏳️‍🌈").as_deref(), Some("👨‍👩‍👧 🏳️‍🌈"));
+        for empty in ["", "   ", "\n\u{202e}", "\u{200d}\u{fe0f}"] {
+            assert_eq!(clean_status(empty), None, "{empty:?}");
+        }
+    }
+
+    #[test]
+    fn a_long_phrase_never_splits_an_emoji() {
+        let family = "👨‍👩‍👧";
+        assert_eq!(clean_status(&family.repeat(500)).unwrap(), family.repeat(STATUS_MAX_BYTES / family.len()));
+        let text = format!("{}{family}", "a".repeat(STATUS_MAX - 1));
+        assert_eq!(clean_status(&format!("{text}tail")), Some(text));
+        // One grapheme of endless combining marks is bounded too.
+        assert_eq!(clean_status(&format!("a{}", "\u{301}".repeat(5000))), None);
     }
 
     const S: fn(u64) -> Duration = Duration::from_secs;

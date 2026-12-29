@@ -3517,7 +3517,7 @@ impl Session {
             }
             return true;
         }
-        if let OperationResult::PresenceRead { user, presence } = &result {
+        if let OperationResult::PresenceRead { user, presence, .. } = &result {
             self.presence.insert(user.clone(), (std::time::Instant::now(), *presence));
             return true;
         }

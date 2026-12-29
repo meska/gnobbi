@@ -320,6 +320,8 @@ impl LiveOperations {
             | OperationResult::Typed { .. }
             | OperationResult::PresencePublished
             | OperationResult::PresenceRead { .. }
+            | OperationResult::StatusSet { .. }
+            | OperationResult::PresenceSupport { .. }
             | OperationResult::NotificationModeSet { .. }
             | OperationResult::TagsEdited { .. }
             | OperationResult::RoomStarted { .. }

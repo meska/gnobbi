@@ -993,12 +993,19 @@ impl RoomListWorker {
                                     continue;
                                 }
                                 OperationCommand::ReadPresence { user } => {
-                                    let presence = crate::presence::read(&operation_client, &user).await;
-                                    OperationResult::PresenceRead { user, presence }
+                                    let (presence, status) = crate::presence::read(&operation_client, &user).await;
+                                    OperationResult::PresenceRead { user, presence, status }
                                 }
                                 OperationCommand::PublishPresence { state } => {
                                     presence.publish(&operation_client, state).await;
                                     OperationResult::PresencePublished
+                                }
+                                OperationCommand::SetStatus { status } => {
+                                    let (status, ok) = presence.set_status(&operation_client, &status).await;
+                                    OperationResult::StatusSet { status, ok }
+                                }
+                                OperationCommand::PresenceSupport => {
+                                    OperationResult::PresenceSupport { supported: crate::presence::supported(&operation_client).await }
                                 }
                                 OperationCommand::MarkReadTo { scope, target, public } => {
                                     // Same receipts as `MarkRoom`, same queue.

@@ -4691,6 +4691,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "unicode-normalization",
+ "unicode-segmentation",
  "url",
  "webpki-root-certs",
  "whichlang",

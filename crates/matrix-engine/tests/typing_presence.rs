@@ -147,6 +147,40 @@ impl Peer {
         }
     }
 
+    async fn status_of(&mut self, user: &str) -> Option<String> {
+        let want = user.to_owned();
+        match self.ask(OperationCommand::ReadPresence { user: user.to_owned() }, move |r| matches!(r, OperationResult::PresenceRead { user, .. } if *user == want)).await {
+            OperationResult::PresenceRead { status, .. } => status,
+            _ => unreachable!(),
+        }
+    }
+
+    async fn set_status(&mut self, text: &str) {
+        let r = self.ask(OperationCommand::SetStatus { status: text.to_owned() }, |r| matches!(r, OperationResult::StatusSet { .. })).await;
+        assert!(matches!(r, OperationResult::StatusSet { ok: true, .. }), "status refused");
+    }
+
+    async fn presence_supported(&mut self) -> bool {
+        match self.ask(OperationCommand::PresenceSupport, |r| matches!(r, OperationResult::PresenceSupport { .. })).await {
+            OperationResult::PresenceSupport { supported } => supported,
+            _ => unreachable!(),
+        }
+    }
+
+    /// `user`'s phrase must become `want` within 15 s, then stay so for `secs`.
+    async fn status_is(&mut self, user: &str, what: &str, want: Option<&str>, secs: f32) {
+        let start = Instant::now();
+        while self.status_of(user).await.as_deref() != want {
+            assert!(start.elapsed() < Duration::from_secs(15), "{what}: status never became {want:?}: {:?}", self.status_of(user).await);
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        let end = Instant::now() + Duration::from_secs_f32(secs);
+        while Instant::now() < end {
+            assert_eq!(self.status_of(user).await.as_deref(), want, "{what}: status changed");
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+    }
+
     /// Everything `user` shows for `secs`: all values, polled every 200 ms.
     async fn watch(&mut self, user: &str, secs: f32) -> Vec<Option<Presence>> {
         let end = Instant::now() + Duration::from_secs_f32(secs);
@@ -279,6 +313,8 @@ fn presence_off_on_the_server() {
         a.publish(true).await;
         tokio::time::sleep(Duration::from_secs(2)).await;
         assert_eq!(b.presence_of(&format!("@alice:{SERVER}")).await, None);
+        assert!(!a.presence_supported().await, "the UI must be able to hide the phrase");
+        assert_eq!(b.status_of(&format!("@alice:{SERVER}")).await, None);
         // Typing is not presence: it keeps working.
         let mut seen = None;
         for _ in 0..10 {
@@ -377,7 +413,7 @@ fn presence_transitions_under_the_standard_rate_limit() {
         let bob_plain = plain(&config, "bob").await;
         let user: OwnedUserId = format!("@bob:{SERVER}").try_into().unwrap();
         // No SDK retry: the 429 itself (the SDK would wait the 10 s and hide it).
-        let put = |state| bob_plain.send(matrix_sdk::ruma::api::client::presence::set_presence::v3::Request::new(user.clone(), state)).with_request_config(matrix_sdk::config::RequestConfig::new().disable_retry());
+        let put = |state| bob_plain.send(matrix_engine::sdk::ruma::api::client::presence::set_presence::v3::Request::new(user.clone(), state)).with_request_config(matrix_sdk::config::RequestConfig::new().disable_retry());
         put(PresenceState::Online).await.expect("the first update passes");
         let refused = put(PresenceState::Unavailable).await.expect_err("the second one is limited");
         let Some(matrix_sdk::ruma::api::error::ErrorKind::LimitExceeded(limit)) = refused.client_api_error_kind() else { panic!("{refused:?}") };
@@ -388,6 +424,10 @@ fn presence_transitions_under_the_standard_rate_limit() {
         let alice = format!("@alice:{SERVER}");
         let mut m = Machine::new(true, S(0));
         let started = Instant::now();
+        // A phrase set right after another update is refused at first and sent again.
+        a.publish(true).await;
+        a.set_status("subito").await;
+        b.status_is(&alice, "phrase under the rate limit", Some("subito"), 0.0).await;
         // Online, idle, online again, one after the other with no wait: B follows each one (the deferred ones arrive within ~11 s).
         assert!(a.feed(m.event(Event::Active, S(1))).await);
         b.until(&alice, "online", |p| *p == Some(Presence::Online)).await;
@@ -488,5 +528,90 @@ fn presence_two_sessions_of_one_account() {
             }
         }
         assert!(!strict || bad.is_empty(), "differs from the most-active-device rule: {bad:?}");
+    });
+}
+
+const PHRASE: &str = "in ferie 🌴👨‍👩‍👧";
+
+/// The phrase survives every presence change, the syncs after it, going to the background and closing the app.
+#[test]
+#[ignore = "requires the timeline_probe script with DISPOSABLE_NO_PRESENCE_LIMIT=1"]
+fn status_persists_across_states_and_close() {
+    let config = config();
+    runtime().block_on(async {
+        let _scope = dm(&config).await;
+        let (mut a, mut b) = (peer(&config, "alice", 1), peer(&config, "bob", 2));
+        let alice = format!("@alice:{SERVER}");
+        let mut m = Machine::new(true, S(0));
+        a.feed(m.event(Event::Active, S(1))).await;
+        assert!(a.presence_supported().await);
+        a.set_status(PHRASE).await;
+        b.status_is(&alice, "set", Some(PHRASE), 3.0).await;
+        a.feed(m.tick(S(400))).await;
+        b.status_is(&alice, "idle", Some(PHRASE), 3.0).await;
+        a.feed(m.event(Event::Active, S(401))).await;
+        a.feed(m.event(Event::Hidden, S(402))).await;
+        a.feed(m.tick(S(900))).await;
+        b.status_is(&alice, "background", Some(PHRASE), 3.0).await;
+        a.feed(m.event(Event::Closed, S(901))).await;
+        b.status_is(&alice, "offline", Some(PHRASE), 3.0).await;
+        a.feed(m.event(Event::Active, S(902))).await;
+        b.status_is(&alice, "online again", Some(PHRASE), 3.0).await;
+        // Its own too (to prefill the field).
+        a.status_is(&alice, "own", Some(PHRASE), 0.0).await;
+        a.close();
+        b.status_is(&alice, "app closed, no sync", Some(PHRASE), 40.0).await;
+        println!("[status] kept through online, idle, background, offline, close and 40 s without sync");
+    });
+}
+
+/// A device that never set a phrase keeps the one set elsewhere; an explicit clear removes it and nothing brings it back.
+#[test]
+#[ignore = "requires the timeline_probe script with DISPOSABLE_NO_PRESENCE_LIMIT=1"]
+fn status_two_devices() {
+    let config = config();
+    runtime().block_on(async {
+        let _scope = dm(&config).await;
+        let (mut mac, mut phone, mut b) = (peer_in(&config, "alice", "mac"), peer_in(&config, "alice", "phone"), peer(&config, "bob", 2));
+        let alice = format!("@alice:{SERVER}");
+        let (mut m_mac, mut m_phone) = (Machine::new(true, S(0)), Machine::new(true, S(0)));
+        mac.feed(m_mac.event(Event::Active, S(1))).await;
+        phone.feed(m_phone.event(Event::Active, S(1))).await;
+        phone.set_status("al mare").await;
+        b.status_is(&alice, "set on the phone", Some("al mare"), 2.0).await;
+        mac.feed(m_mac.tick(S(400))).await;
+        mac.feed(m_mac.event(Event::Active, S(401))).await;
+        mac.feed(m_mac.event(Event::Closed, S(402))).await;
+        b.status_is(&alice, "mac states", Some("al mare"), 3.0).await;
+        mac.set_status("").await;
+        b.status_is(&alice, "cleared on the mac", None, 2.0).await;
+        phone.feed(m_phone.tick(S(400))).await;
+        phone.feed(m_phone.event(Event::Active, S(401))).await;
+        b.status_is(&alice, "phone states after the clear", None, 3.0).await;
+        println!("[status] two devices: kept and cleared");
+    });
+}
+
+/// Whatever another client wrote arrives as one short line without control or direction characters.
+#[test]
+#[ignore = "requires the timeline_probe script with DISPOSABLE_NO_PRESENCE_LIMIT=1"]
+fn status_of_others_is_cleaned() {
+    let config = config();
+    runtime().block_on(async {
+        let _scope = dm(&config).await;
+        let bob = plain(&config, "bob").await;
+        let mut a = peer(&config, "alice", 1);
+        let user: OwnedUserId = format!("@bob:{SERVER}").try_into().unwrap();
+        let mut request = matrix_engine::sdk::ruma::api::client::presence::set_presence::v3::Request::new(user.clone(), PresenceState::Online);
+        request.status_msg = Some(format!("uno\ndue\u{202e}\u{0} {}", "x".repeat(2000)));
+        bob.send(request).await.unwrap();
+        let start = Instant::now();
+        let seen = loop {
+            if let Some(seen) = a.status_of(user.as_str()).await { break seen; }
+            assert!(start.elapsed() < Duration::from_secs(15), "no status");
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        };
+        assert!(seen.starts_with("uno due x"), "{seen:?}");
+        assert_eq!(seen.chars().count(), matrix_engine::presence::STATUS_MAX, "{seen:?}");
     });
 }
