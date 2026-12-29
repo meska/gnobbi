@@ -55,15 +55,21 @@ fn packaged_location() -> Result<(std::path::PathBuf, Pin), VideoError> {
 
 /// Exit code of `gnobbi --self-check`: 0 the pair matches, 1 this build has no valid pin,
 /// 2 the helper is missing, 3 the helper is not the pinned one (length, SHA-256, or not an executable file).
-/// Reads files only: no display, no GStreamer.
-pub fn self_check() -> i32 {
+/// `None`: this host could not read the file, which says nothing about the package.
+/// Reads files only: no display, no GStreamer, no memfd (a host may refuse it; `verify_helper` still guards the start).
+pub fn self_check() -> Option<i32> {
     check(packaged_location())
 }
 
-fn check(location: Result<(std::path::PathBuf, Pin), VideoError>) -> i32 {
-    let Ok((path, pin)) = location else { return 1 };
-    if matches!(std::fs::symlink_metadata(&path), Err(e) if e.kind() == std::io::ErrorKind::NotFound) { return 2; }
-    if verify_helper(&path, &pin).is_err() { 3 } else { 0 }
+fn check(location: Result<(std::path::PathBuf, Pin), VideoError>) -> Option<i32> {
+    let Ok((path, pin)) = location else { return Some(1) };
+    let meta = match std::fs::symlink_metadata(&path) {
+        Ok(meta) => meta,
+        Err(e) => return (e.kind() == std::io::ErrorKind::NotFound).then_some(2),
+    };
+    if !meta.is_file() || meta.mode() & 0o111 == 0 || meta.len() != pin.len { return Some(3); }
+    let bytes = std::fs::read(&path).ok()?;
+    Some(if Sha256::digest(bytes).as_slice() == pin.sha256 { 0 } else { 3 })
 }
 
 pub fn packaged_probe() -> Result<(), VideoError> {
@@ -315,13 +321,22 @@ mod thread_failure_tests {
         let path = tmp.path().join("gnobbi-video-gst");
         let pin = Pin { len: 6, sha256: Sha256::digest(b"helper").into() };
         let code = |pin: &Pin| check(Ok((path.clone(), pin.clone())));
-        assert_eq!(check(Err(VideoError::Unavailable)), 1);
-        assert_eq!(code(&pin), 2);
+        assert_eq!(check(Err(VideoError::Unavailable)), Some(1));
+        assert_eq!(code(&pin), Some(2));
         std::fs::write(&path, b"helper").unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert_eq!(code(&pin), 0);
-        assert_eq!(code(&Pin { len: 7, ..pin.clone() }), 3);
-        assert_eq!(code(&Pin { sha256: [0; 32], ..pin.clone() }), 3);
+        assert_eq!(code(&pin), Some(0));
+        assert_eq!(code(&Pin { len: 7, ..pin.clone() }), Some(3));
+        std::fs::write(&path, b"helpeR").unwrap();
+        assert_eq!(code(&pin), Some(3));
+        std::fs::write(&path, b"helper").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(code(&pin), Some(3));
+        let real = tmp.path().join("real");
+        std::fs::rename(&path, &real).unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::os::unix::fs::symlink(&real, &path).unwrap();
+        assert_eq!(code(&pin), Some(3));
     }
 
     // The AppImage (and cargo itself) set LD_LIBRARY_PATH and friends: the helper must get none of it,

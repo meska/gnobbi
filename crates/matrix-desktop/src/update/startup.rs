@@ -313,16 +313,16 @@ pub(super) fn leave_after_restore(target: &Path, spawn: impl Fn(&Path) -> std::i
 pub fn run_at_start() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     // Linux packages ship the video helper next to the binary: CI asks with `--self-check`, and the updater's
-    // `--self-test` refuses a new package whose pair does not match (a build without a pin passes).
+    // `--self-test` refuses a new package whose pair certainly does not match (no pin or an unreadable file passes).
     #[cfg(target_os = "linux")]
     if args.iter().any(|a| a == "--self-check") {
-        let code = crate::linux_video_helper::self_check();
+        let code = crate::linux_video_helper::self_check().unwrap_or(3);
         matrix_domain::qprintln!("gnobbi self-check={code}");
         std::process::exit(code);
     }
     if let Some(line) = self_test_line(&args, crate::build_info::BUILD_INFO.build) {
         #[cfg(target_os = "linux")]
-        if let code @ 2.. = crate::linux_video_helper::self_check() {
+        if let Some(code @ 2..) = crate::linux_video_helper::self_check() {
             std::process::exit(code);
         }
         matrix_domain::qprintln!("{line}");
