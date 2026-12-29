@@ -3612,7 +3612,7 @@ async fn call_steps(room: &matrix_sdk::Room) -> Vec<crate::status_line::CallStep
                 (content["member"]["id"].as_str()?.to_owned(), content["member"]["membership"] == "join")
             };
             let at_ms = raw.get_field::<u64>("origin_server_ts").ok().flatten()?;
-            Some(crate::status_line::CallStep { sender: field("sender")?, member, join, at_ms })
+            Some(crate::status_line::CallStep { sender: field("sender")?, member, join, failed: crate::call::never_connected(&content), at_ms })
         })
         .collect();
     steps.sort_by_key(|s| s.at_ms);

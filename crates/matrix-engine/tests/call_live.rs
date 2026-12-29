@@ -183,6 +183,35 @@ async fn call_rows_live() {
     row(&alice_room, &Arc::new(alice_room.timeline().await.unwrap()), &answered, "Call { mine: true, live: false, end: Lasted(").await;
     row(&bob_room, &timeline, &ring, "end: Unanswered }").await;
 
+    // Answered, but the media of one side never connects (as with an unreachable SFU): no duration.
+    let mut failed = Vec::new();
+    for (alice_media, bob_media) in [(true, false), (false, true)] {
+        let (call, mut commands) = matrix_engine::call::join(alice_room.clone()).await.expect("join");
+        let drain = tokio::spawn(async move { while commands.recv().await.is_some() {} });
+        if alice_media {
+            call.sfu_connected().await;
+        }
+        let ring = matrix_engine::call::ringing::ring(&alice_room).await.expect("rung");
+        let (answer, mut commands) = matrix_engine::call::join(bob_room.clone()).await.expect("answer");
+        let drain_bob = tokio::spawn(async move { while commands.recv().await.is_some() {} });
+        if bob_media {
+            answer.sfu_connected().await;
+        }
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        // The side without media gives up first, as the app does.
+        let (first, second) = if bob_media { (call, answer) } else { (answer, call) };
+        first.leave().await;
+        second.leave().await;
+        drain.await.unwrap();
+        drain_bob.await.unwrap();
+        row(&bob_room, &timeline, &ring, "live: false, end: Unanswered }").await;
+        failed.push(ring);
+    }
+    // One row per ring: five attempts, five rows, also the two made within the same minute.
+    let rows = rows_for_test(&bob_room, &timeline).await;
+    let calls = rows.iter().filter(|r| matches!(r.status_row.as_ref().map(|s| &s.status), Some(matrix_engine::status_line::Status::Call { .. }))).count();
+    assert_eq!(calls, 5, "one row per attempt");
+
     bob_sync.stop().await;
     let session = bob.matrix_auth().session().unwrap();
     drop((timeline, bob_room, bob_sync, bob));
@@ -194,6 +223,9 @@ async fn call_rows_live() {
     row(&room, &timeline, &ring, "end: Unanswered }").await;
     row(&room, &timeline, &refused, "end: Declined }").await;
     row(&room, &timeline, &answered, "end: Lasted(").await;
+    for ring in &failed {
+        row(&room, &timeline, ring, "end: Unanswered }").await;
+    }
     again_sync.stop().await;
     alice_sync.stop().await;
     let _ = std::fs::remove_dir_all(store);

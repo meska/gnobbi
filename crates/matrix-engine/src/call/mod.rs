@@ -6,6 +6,7 @@
 mod ring;
 pub mod ringing;
 mod wire;
+pub(crate) use wire::never_connected;
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::time::Duration;
@@ -166,6 +167,7 @@ pub async fn join(room: Room) -> Result<(Call, mpsc::Receiver<CallCommand>), Cal
         members: HashMap::new(),
         early: VecDeque::new(),
         delay_id: String::new(),
+        connected: false,
         delegated: false,
         switch_at: None,
         commands,
@@ -253,6 +255,8 @@ struct Session {
     members: HashMap<(String, String), Member>,
     early: VecDeque<ReceivedKey>,
     delay_id: String,
+    /// The media reached the SFU at least once.
+    connected: bool,
     delegated: bool,
     switch_at: Option<Instant>,
     commands: mpsc::Sender<CallCommand>,
@@ -281,7 +285,10 @@ impl Session {
             let switch_at = self.switch_at;
             tokio::select! {
                 control = controls.recv() => match control {
-                    Some(Control::SfuConnected) => self.delegate().await,
+                    Some(Control::SfuConnected) => {
+                        self.connected = true;
+                        self.delegate().await;
+                    }
                     Some(Control::Leave) | None => break,
                 },
                 update = sticky.recv() => {
@@ -317,8 +324,19 @@ impl Session {
             }
         }
         // Also reached when the server ended the membership: the leave below then changes nothing.
+        // A call whose media never connected says so in its leave, for the row in the chat; the
+        // scheduled one cannot, its content was fixed before.
+        if !self.connected
+            && self
+                .send(&wire::failed_leave_content(&self.member_id))
+                .await
+                .is_ok()
+        {
+            self.update_delayed(&self.delay_id, UpdateAction::Cancel)
+                .await
+                .ok();
         // Sending the scheduled leave is one request; the plain event is the fallback.
-        if self
+        } else if self
             .update_delayed(&self.delay_id, UpdateAction::Send)
             .await
             .is_err()

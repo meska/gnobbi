@@ -172,6 +172,19 @@ struct ClaimedDevice {
     claimed_device_id: String,
 }
 
+/// Our `leave_reason` code (MSC4143) for a device that left without its media ever connecting.
+const NEVER_CONNECTED: &str = "net.meskatech.gnobbi.media_never_connected";
+
+pub(super) fn failed_leave_content(member_id: &str) -> Value {
+    let mut content = leave_content(member_id);
+    content["leave_reason"] = json!({ "code": NEVER_CONNECTED });
+    content
+}
+
+pub(crate) fn never_connected(content: &Value) -> bool {
+    content["leave_reason"]["code"] == NEVER_CONNECTED
+}
+
 pub(super) fn key_content(
     room_id: &str,
     member_id: &str,
