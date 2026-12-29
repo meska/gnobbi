@@ -1,4 +1,4 @@
-//! WebM on Apple: AVFoundation does not open the container, but its decoders take VP9/AV1 and Opus. The tracks are unpacked
+//! WebM and Matroska on Apple: AVFoundation does not open the container, but its decoders take H.264/VP9/AV1, AAC and Opus. The tracks are unpacked
 //! here (`matroska-demuxer`) and packed again, untouched, as an MP4 in memory (`mp4-atom`), so the player, seek, mute, the
 //! poster and the system controller are the ones of any MP4. The system has no Vorbis decoder: that sound is decoded here
 //! (`lewton`) into PCM. A sound that cannot be taken never refuses the pictures. The file comes from a stranger: everything is bounded.
@@ -64,7 +64,9 @@ fn demux(webm: &[u8]) -> Result<Tracks, &'static str> {
     let scale = file.info().timestamp_scale().get();
     let first = |kind| file.tracks().iter().find(|t| t.track_type() == kind);
     let video = first(TrackType::Video).ok_or("no video track")?.clone();
-    let audio = first(TrackType::Audio).cloned();
+    // A film may carry several sounds: the first one that can be taken, else the first (and the pictures go mute).
+    let playable = |t: &&TrackEntry| t.track_type() == TrackType::Audio && matches!(t.codec_id(), "A_OPUS" | "A_AAC" | "A_VORBIS");
+    let audio = file.tracks().iter().find(playable).or_else(|| first(TrackType::Audio)).cloned();
     if video.content_encodings().is_some() {
         return Err("compressed or encrypted track");
     }
@@ -97,6 +99,7 @@ const VP8: bool = cfg!(all(feature = "vp8", any(target_os = "ios", target_os = "
 fn convert(tracks: Tracks, decodes: impl Fn(&[u8; 4]) -> bool, stop: &std::sync::atomic::AtomicBool) -> Result<(Vec<u8>, bool), &'static str> {
     let Tracks { video, audio, mut pictures, mut sounds } = tracks;
     let fourcc: &[u8; 4] = match video.codec_id() {
+        "V_MPEG4/ISO/AVC" => b"avc1",
         "V_VP9" => b"vp09",
         "V_AV1" => b"av01",
         "V_VP8" if VP8 => b"vp08",
@@ -112,6 +115,7 @@ fn convert(tracks: Tracks, decodes: impl Fn(&[u8; 4]) -> bool, stop: &std::sync:
     }
     let Some(head) = pictures.first() else { return Err("no pictures") };
     let codec = match fourcc {
+        b"avc1" => h264(&video, width as u16, height as u16)?,
         b"vp09" => vp9(&head.data, width as u16, height as u16)?,
         b"av01" => av1(&video, width as u16, height as u16)?,
         #[cfg(all(feature = "vp8", any(target_os = "ios", target_os = "macos")))]
@@ -132,12 +136,18 @@ fn convert(tracks: Tracks, decodes: impl Fn(&[u8; 4]) -> bool, stop: &std::sync:
     };
     let start = pictures.iter().chain(&sounds).map(|s| s.at).min().unwrap_or(0);
 
-    // Each picture lasts until the next one, the last as long as the one before it.
+    // Pictures are stored in the order they are decoded and stamped with the time they are shown, which differs with
+    // B-frames. Each lasts until the next one shown, the last as long as the one before it.
     let units = |ns: u64| (ns - start) / 1000;
-    let mut durations: Vec<u32> = pictures.windows(2).map(|w| clamp(units(w[1].at).saturating_sub(units(w[0].at)))).collect();
+    let at: Vec<u64> = pictures.iter().map(|s| units(s.at)).collect();
+    let mut shown = at.clone();
+    shown.sort_unstable();
+    let mut durations: Vec<u32> = shown.windows(2).map(|w| clamp(w[1] - w[0])).collect();
     durations.push(durations.last().copied().unwrap_or(VIDEO_SCALE / 30));
-    let delay = units(pictures[0].at) / 1000;
-    let mut tracks = vec![track(1, *b"vide", VIDEO_SCALE, codec, &pictures, &durations, delay, 0, Some((width as u16, height as u16)))];
+    let delay = shown[0] / 1000;
+    let mut video = track(1, *b"vide", VIDEO_SCALE, codec, &pictures, &durations, delay, 0, Some((width as u16, height as u16)));
+    reorder(&mut video, &at, &shown);
+    let mut tracks = vec![video];
     let mut silent = false;
     if let (Some(audio), false) = (&audio, sounds.is_empty()) {
         // What the pictures leave of the size limit is for the decoded sound.
@@ -155,6 +165,27 @@ fn convert(tracks: Tracks, decodes: impl Fn(&[u8; 4]) -> bool, stop: &std::sync:
     Ok((write(tracks, [&pictures, &sounds])?, silent))
 }
 
+/// Decoding follows the shown times in order, each picture then waits for its own (`ctts`); the longest a picture is
+/// ahead of its turn is added to every wait, and taken off again by the edit list.
+fn reorder(video: &mut Trak, at: &[u64], shown: &[u64]) {
+    if at == shown {
+        return;
+    }
+    let ahead = at.iter().zip(shown).map(|(at, turn)| turn.saturating_sub(*at)).max().unwrap_or(0);
+    let mut entries: Vec<CttsEntry> = vec![];
+    for (at, turn) in at.iter().zip(shown) {
+        let sample_offset = (at + ahead - turn) as i64;
+        match entries.last_mut() {
+            Some(e) if e.sample_offset == sample_offset => e.sample_count += 1,
+            _ => entries.push(CttsEntry { sample_count: 1, sample_offset }),
+        }
+    }
+    video.mdia.minf.stbl.ctts = Some(Ctts { entries });
+    if let Some(edit) = video.edts.as_mut().and_then(|e| e.elst.as_mut()).and_then(|e| e.entries.last_mut()) {
+        edit.media_time = Some(ahead);
+    }
+}
+
 /// The sound track of the MP4, or why the pictures go without it. For Vorbis `sounds` becomes one block of PCM.
 fn sound(audio: &TrackEntry, sounds: &mut Vec<Sample>, start: u64, budget: usize, stop: &std::sync::atomic::AtomicBool) -> Result<Trak, &'static str> {
     if audio.content_encodings().is_some() {
@@ -164,8 +195,13 @@ fn sound(audio: &TrackEntry, sounds: &mut Vec<Sample>, start: u64, budget: usize
     match audio.codec_id() {
         "A_OPUS" => {
             let (codec, skip) = opus(audio)?;
-            let durations = opus_durations(sounds, start);
+            let durations = packet_durations(sounds, start, AUDIO_SCALE, opus_length);
             Ok(track(2, *b"soun", AUDIO_SCALE, codec, sounds, &durations, delay, skip, None))
+        }
+        "A_AAC" => {
+            let (codec, rate, length) = aac(audio)?;
+            let durations = packet_durations(sounds, start, rate, |_| length);
+            Ok(track(2, *b"soun", rate, codec, sounds, &durations, delay, 0, None))
         }
         "A_VORBIS" => {
             let (rate, channels, data) = vorbis(audio.codec_private().ok_or("damaged sound")?, sounds, budget, stop)?;
@@ -264,6 +300,16 @@ fn vp9(first: &[u8], width: u16, height: u16) -> Result<Codec, &'static str> {
     }))
 }
 
+/// Matroska keeps the `avcC` payload as the codec private data, and the samples already carry their lengths.
+fn h264(track: &TrackEntry, width: u16, height: u16) -> Result<Codec, &'static str> {
+    let mut private = track.codec_private().ok_or("damaged file")?;
+    let avcc = Avcc::decode_body(&mut private).map_err(|_| "damaged file")?;
+    if avcc.sequence_parameter_sets.is_empty() || avcc.picture_parameter_sets.is_empty() {
+        return Err("damaged file");
+    }
+    Ok(Codec::Avc1(Avc1 { visual: visual(width, height), avcc, ..Default::default() }))
+}
+
 /// Matroska keeps the `av1C` payload as the codec private data.
 fn av1(track: &TrackEntry, width: u16, height: u16) -> Result<Codec, &'static str> {
     let Some([0x81, b1, b2, b3, config @ ..]) = track.codec_private() else { return Err("damaged file") };
@@ -305,6 +351,26 @@ fn opus(track: &TrackEntry) -> Result<(Codec, u16), &'static str> {
     Ok((Codec::Opus(mp4_atom::Opus { audio, dops, btrt: None }), pre_skip))
 }
 
+/// The `esds` of the AudioSpecificConfig in the codec private data, with the sample rate and the samples per packet.
+fn aac(track: &TrackEntry) -> Result<(Codec, u32, u32), &'static str> {
+    const RATES: [u32; 13] = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350];
+    let config = track.codec_private().filter(|c| (2..=256).contains(&c.len())).ok_or("damaged sound")?;
+    let (object, freq_index, chan_conf) = (config[0] >> 3, (config[0] & 7) << 1 | config[1] >> 7, config[1] >> 3 & 15);
+    let rate = *RATES.get(usize::from(freq_index)).ok_or("sound layout not supported")?;
+    let channels = match chan_conf {
+        1..=6 => u16::from(chan_conf),
+        7 => 8,
+        _ => return Err("sound layout not supported"),
+    };
+    // With SBR announced this is still the core: its rate and its 1024 samples give the same time.
+    let length = if object == 2 && config[1] & 4 != 0 { 960 } else { 1024 };
+    let specific = esds::DecoderSpecific { profile: object, freq_index, chan_conf, raw: config.to_vec() };
+    let dec_config = esds::DecoderConfig { object_type_indication: 0x40, stream_type: 5, dec_specific: Some(specific), ..Default::default() };
+    let audio = Audio { data_reference_index: 1, channel_count: channels, sample_size: 16, sample_rate: u16::try_from(rate).unwrap_or(u16::MAX).into() };
+    let esds = Esds { es_desc: esds::EsDescriptor { dec_config, ..Default::default() } };
+    Ok((Codec::Mp4a(Mp4a { audio, esds, btrt: None, taic: None }), rate, length))
+}
+
 /// Samples at 48 kHz that one Opus packet holds (RFC 6716, the first byte).
 fn opus_length(packet: &[u8]) -> u32 {
     let toc = packet.first().copied().unwrap_or(0);
@@ -322,15 +388,15 @@ fn opus_length(packet: &[u8]) -> u32 {
 }
 
 /// Packets last what they hold (the file's millisecond times would make the sound jitter); a real hole is kept.
-fn opus_durations(sounds: &[Sample], start: u64) -> Vec<u32> {
-    let at = |s: &Sample| (s.at - start) * 48 / 1_000_000;
+fn packet_durations(sounds: &[Sample], start: u64, rate: u32, holds: impl Fn(&[u8]) -> u32) -> Vec<u32> {
+    let at = |s: &Sample| (s.at - start) / 1000 * u64::from(rate) / 1_000_000;
     let mut clock = sounds.first().map_or(0, at);
     (0..sounds.len())
         .map(|i| {
-            let mut length = u64::from(opus_length(&sounds[i].data));
+            let mut length = u64::from(holds(&sounds[i].data));
             if let Some(next) = sounds.get(i + 1) {
                 let gap = at(next).saturating_sub(clock + length);
-                if gap > u64::from(AUDIO_SCALE) / 20 {
+                if gap > u64::from(rate) / 20 {
                     length += gap;
                 }
             }
@@ -650,6 +716,151 @@ mod tests {
         // The dropped sound is not left in the file either (the pictures only gain the delay they had behind it).
         assert_eq!((moov(&stopped).trak.len(), silent), (1, true));
         assert!(stopped.len() < pictures_only.len() + 64, "{} {}", stopped.len(), pictures_only.len());
+    }
+
+    // Made only for the tests, H.264 High with two B-frames between references:
+    // ffmpeg -nostdin -f lavfi -i color=c=red:s=320x240:r=10:d=1 -f lavfi -i sine=frequency=440:sample_rate=48000:duration=1
+    //   -c:v libx264 -profile:v high -pix_fmt yuv420p -g 5 -bf 2 -b_strategy 0 -flags +bitexact -fflags +bitexact
+    //   -map_metadata -1 -c:a {libopus|aac|ac3} -ac 2 h264_{opus|aac|ac3}.mkv
+    const H264_OPUS: &[u8] = include_bytes!("../tests/fixtures/h264_opus.mkv");
+    const H264_AAC: &[u8] = include_bytes!("../tests/fixtures/h264_aac.mkv");
+    const H264_AC3: &[u8] = include_bytes!("../tests/fixtures/h264_ac3.mkv");
+
+    /// The bytes of each sample of a track, read back through the tables.
+    fn samples<'a>(mp4: &'a [u8], trak: &Trak) -> Vec<&'a [u8]> {
+        let table = &trak.mdia.minf.stbl;
+        let StszSamples::Different { sizes } = &table.stsz.samples else { panic!("sizes") };
+        let mut at = table.stco.as_ref().unwrap().entries[0] as usize;
+        sizes.iter().map(|&size| { at += size as usize; &mp4[at - size as usize..at] }).collect()
+    }
+
+    /// When each picture is shown, in the order they are stored (microseconds).
+    fn shown(trak: &Trak) -> Vec<i64> {
+        let table = &trak.mdia.minf.stbl;
+        let skip = trak.edts.as_ref().unwrap().elst.as_ref().unwrap().entries.last().unwrap().media_time.unwrap() as i64;
+        let deltas: Vec<i64> = table.stts.entries.iter().flat_map(|e| std::iter::repeat_n(i64::from(e.sample_delta), e.sample_count as usize)).collect();
+        let offsets: Vec<i64> = table.ctts.iter().flat_map(|c| &c.entries).flat_map(|e| std::iter::repeat_n(e.sample_offset, e.sample_count as usize)).collect();
+        deltas.iter().scan(0, |clock, d| { let now = *clock; *clock += d; Some(now) }).enumerate().map(|(i, dts)| dts + offsets.get(i).copied().unwrap_or(0) - skip).collect()
+    }
+
+    #[test]
+    fn an_h264_opus_mkv_becomes_an_mp4_shown_in_the_right_order() {
+        let mp4 = to_mp4(H264_OPUS, |_| true).unwrap();
+        let moov = moov(&mp4);
+        assert_eq!(moov.trak.len(), 2);
+        let video = &moov.trak[0];
+        assert!(matches!(&video.mdia.minf.stbl.stsd.codecs[0], Codec::Avc1(v) if (v.visual.width, v.visual.height) == (320, 240) && v.avcc.avc_profile_indication == 100 && v.avcc.length_size == 4 && !v.avcc.picture_parameter_sets.is_empty()));
+        assert!(matches!(&moov.trak[1].mdia.minf.stbl.stsd.codecs[0], Codec::Opus(o) if o.dops.output_channel_count == 2));
+        let tracks = demux(H264_OPUS).unwrap();
+        for (trak, expected) in moov.trak.iter().zip([&tracks.pictures, &tracks.sounds]) {
+            assert_eq!(samples(&mp4, trak), expected.iter().map(|s| &s.data[..]).collect::<Vec<_>>());
+        }
+        // B-frames: stored out of the order they are shown in.
+        let at: Vec<i64> = tracks.pictures.iter().map(|s| (s.at / 1000) as i64).collect();
+        assert!(!at.is_sorted(), "{at:?}");
+        let shown = shown(video);
+        assert_eq!(shown.iter().map(|t| t - shown[0]).collect::<Vec<_>>(), at.iter().map(|t| t - at[0]).collect::<Vec<_>>());
+        assert!((950..=1100).contains(&moov.mvhd.duration.unwrap()), "{:?}", moov.mvhd.duration);
+    }
+
+    #[test]
+    fn an_h264_aac_mkv_keeps_the_aac_and_its_configuration() {
+        let mp4 = to_mp4(H264_AAC, |_| true).unwrap();
+        let moov = moov(&mp4);
+        assert_eq!(moov.trak.len(), 2);
+        let sound = &moov.trak[1].mdia;
+        let Codec::Mp4a(aac) = &sound.minf.stbl.stsd.codecs[0] else { panic!("{:?}", sound.minf.stbl.stsd.codecs[0]) };
+        let private = demux(H264_AAC).unwrap().audio.unwrap().codec_private().unwrap().to_vec();
+        assert_eq!(aac.esds.es_desc.dec_config.object_type_indication, 0x40);
+        assert_eq!(aac.esds.es_desc.dec_config.dec_specific.as_ref().unwrap().raw, private);
+        assert_eq!((aac.audio.channel_count, sound.mdhd.timescale), (2, 48_000));
+        assert_eq!(sound.minf.stbl.stts.entries, [SttsEntry { sample_count: samples(&mp4, &moov.trak[1]).len() as u32, sample_delta: 1024 }]);
+    }
+
+    #[test]
+    fn the_sound_that_can_be_taken_is_chosen() {
+        // As the files above, with `-map 0 -map 1 -map 1 -c:a:0 ac3 -c:a:1 aac`.
+        let mp4 = to_mp4(include_bytes!("../tests/fixtures/h264_ac3_aac.mkv"), |_| true).unwrap();
+        assert!(matches!(&moov(&mp4).trak[1].mdia.minf.stbl.stsd.codecs[0], Codec::Mp4a(_)));
+    }
+
+    #[test]
+    fn an_h264_mkv_with_a_sound_nobody_takes_plays_mute() {
+        let (mp4, silent) = to_mp4_until(H264_AC3, |_| true, &std::sync::atomic::AtomicBool::new(false), true).unwrap();
+        assert_eq!((moov(&mp4).trak.len(), silent), (1, true));
+    }
+
+    /// An MKV of one H.264 picture and `sounds` in a single laced block (1 Xiph, 2 fixed, 3 EBML).
+    fn laced(lacing: u8, sounds: &[&[u8]]) -> Vec<u8> {
+        fn element(id: u32, body: &[u8]) -> Vec<u8> {
+            let id: Vec<u8> = id.to_be_bytes().into_iter().skip_while(|&b| b == 0).collect();
+            let size = (body.len() as u64 | 1 << 56).to_be_bytes();
+            [&id[..], &size, body].concat()
+        }
+        let number = |id, n: u64| element(id, &n.to_be_bytes());
+        let tracks = demux(H264_AAC).unwrap();
+        let entry = |n, kind, track: &TrackEntry, extra: Vec<u8>| {
+            element(0xae, &[number(0xd7, n), number(0x73c5, n), number(0x83, kind), element(0x86, track.codec_id().as_bytes()), element(0x63a2, track.codec_private().unwrap()), extra].concat())
+        };
+        let video = entry(1, 1, &tracks.video, element(0xe0, &[number(0xb0, 320), number(0xba, 240)].concat()));
+        let audio = entry(2, 2, tracks.audio.as_ref().unwrap(), vec![]);
+        let picture = element(0xa3, &[&[0x81, 0, 0, 0x80][..], &tracks.pictures[0].data].concat());
+        let mut block = vec![0x82, 0, 0, 0x80 | lacing << 1, sounds.len() as u8 - 1];
+        let rest = &sounds[..sounds.len() - 1];
+        match lacing {
+            1 => rest.iter().for_each(|s| { block.extend(std::iter::repeat_n(255, s.len() / 255)); block.push((s.len() % 255) as u8); }),
+            3 => rest.iter().enumerate().for_each(|(i, s)| {
+                // Four bytes each: the first size as it is, then the differences, shifted to be unsigned.
+                let value = if i == 0 { s.len() as i64 } else { s.len() as i64 - rest[i - 1].len() as i64 + 0x07ff_ffff };
+                block.extend((value as u32 | 1 << 28).to_be_bytes());
+            }),
+            _ => {}
+        }
+        sounds.iter().for_each(|s| block.extend_from_slice(s));
+        let info = element(0x1549a966, &[number(0x2ad7b1, 1_000_000), element(0x4d80, b"t"), element(0x5741, b"t")].concat());
+        let cluster = element(0x1f43b675, &[number(0xe7, 0), picture, element(0xa3, &block)].concat());
+        let head = element(0x1a45dfa3, &[number(0x4287, 4), number(0x4285, 2), element(0x4282, b"matroska")].concat());
+        [head, element(0x18538067, &[info, element(0x1654ae6b, &[video, audio].concat()), cluster].concat())].concat()
+    }
+
+    #[test]
+    fn laced_sound_is_unpacked() {
+        let sounds = demux(H264_AAC).unwrap().sounds;
+        let different: Vec<&[u8]> = sounds.iter().take(5).map(|s| &s.data[..]).collect();
+        let equal = vec![different[0]; 4];
+        for (lacing, sounds) in [(1, &different), (3, &different), (2, &equal)] {
+            let mp4 = to_mp4(&laced(lacing, sounds), |_| true).unwrap();
+            let moov = moov(&mp4);
+            assert_eq!(moov.trak.len(), 2, "lacing {lacing}");
+            assert_eq!(&samples(&mp4, &moov.trak[1]), sounds, "lacing {lacing}");
+        }
+    }
+
+    #[test]
+    fn hostile_h264_never_panics_and_damaged_configurations_are_refused() {
+        for file in [H264_OPUS, H264_AAC, &laced(1, &[&[1; 600], &[2; 3]]), &laced(3, &[&[1; 600], &[2; 3], &[3; 9]])] {
+            for end in (0..file.len()).step_by(13) {
+                let _ = to_mp4(&file[..end], |_| true);
+            }
+            let mut bytes = file.to_vec();
+            for i in (0..900.min(bytes.len())).chain((900..bytes.len()).step_by(17)) {
+                for mask in [0x01, 0x80, 0xff] {
+                    bytes[i] ^= mask;
+                    let _ = to_mp4(&bytes, |_| true);
+                    bytes[i] ^= mask;
+                }
+            }
+        }
+        // The avcC of the pictures: a wrong version refuses the file, a damaged AAC one only its sound.
+        let tracks = demux(H264_AAC).unwrap();
+        let start = |private: &[u8]| H264_AAC.windows(private.len()).position(|w| w == private).unwrap();
+        let mut bytes = H264_AAC.to_vec();
+        bytes[start(tracks.video.codec_private().unwrap())] = 9;
+        assert_eq!(to_mp4(&bytes, |_| true).unwrap_err(), "damaged file");
+        let mut bytes = H264_AAC.to_vec();
+        let at = start(tracks.audio.as_ref().unwrap().codec_private().unwrap());
+        bytes[at..at + 2].fill(0);
+        assert_eq!(moov(&to_mp4(&bytes, |_| true).unwrap()).trak.len(), 1);
     }
 
     #[test]

@@ -91,6 +91,29 @@ fn main() {
         assert!((0.9..1.2).contains(&player.duration()), "{name}: length {}", player.duration());
         println!("{name}: ok");
     }
+    // MKV with H.264 and Opus, AAC or a sound nobody takes (AC-3, played mute): system decoders only, so the Simulator too.
+    for (name, bytes, silent) in [
+        ("h264+opus", &include_bytes!("fixtures/h264_opus.mkv")[..], false),
+        ("h264+aac", &include_bytes!("fixtures/h264_aac.mkv")[..], false),
+        ("h264+ac3", &include_bytes!("fixtures/h264_ac3.mkv")[..], true),
+    ] {
+        let player = VideoPlayer::open_memory(std::sync::Arc::from(bytes)).unwrap_or_else(|| panic!("{name} opens"));
+        player.mute(true);
+        player.play();
+        let start = Instant::now();
+        let mut red = 0;
+        while start.elapsed().as_secs() < 8 && !player.failed() && red < 3 {
+            turn();
+            if let Some(f) = player.frame() {
+                assert_eq!((f.width, f.height), (320, 240), "{name}");
+                if f.rgba[0] > 200 && f.rgba[1] < 60 && f.rgba[2] < 60 { red += 1; }
+            }
+        }
+        assert!(!player.failed() && red >= 3, "{name}: red {red}");
+        assert_eq!(player.silent(), silent, "{name}");
+        assert!((0.9..1.2).contains(&player.duration()), "{name}: length {}", player.duration());
+        println!("{name}: ok");
+    }
     // VP8 (no system decoder, `vp8` feature): the player opens at once and the pictures arrive once it is converted.
     // With Opus, with a sound that cannot be played (silent), with an alpha channel (ignored) and odd sides (cut to even).
     #[cfg(not(feature = "vp8"))]
