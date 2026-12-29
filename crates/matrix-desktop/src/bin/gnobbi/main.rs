@@ -46,6 +46,8 @@ mod emoji_picker;
 mod calendar;
 #[cfg(feature = "calls")]
 mod calls;
+#[cfg(feature = "calls")]
+mod group_calls;
 mod forward_picker;
 mod pinned;
 mod page;
@@ -1363,6 +1365,8 @@ impl eframe::App for App {
         invite::demo(&ctx, &t);
         #[cfg(all(debug_assertions, feature = "calls"))]
         calls::demo(&ctx, &t);
+        #[cfg(all(debug_assertions, feature = "calls"))]
+        group_calls::demo(&ctx, &t);
         #[cfg(debug_assertions)]
         devices::demo(&ctx, &t);
         #[cfg(debug_assertions)]
