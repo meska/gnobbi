@@ -11,11 +11,10 @@ use matrix_sdk::{
     ruma::{
         EventId, MilliSecondsSinceUnixEpoch, RoomId, UInt,
         api::client::{
-            profile::{get_avatar_url, get_display_name}, room::get_room_event, state::get_state_event_for_key,
+            profile::{get_avatar_url, get_display_name}, membership::joined_members, room::get_room_event, state::get_state_event_for_key,
         },
         events::{
             StateEventType,
-            direct::DirectEventContent,
             room::encrypted::Relation,
             rtc::notification::{NotificationType, RtcNotificationEventContent},
         },
@@ -38,6 +37,8 @@ pub(crate) const HOLDER: &str = "gnobbi-nse";
 pub const NO_PREVIEW_FILE: &str = "push_no_preview";
 /// The system gives the extension about 30 s; the shell falls back to the generic text earlier on its own.
 const BUDGET: Duration = Duration::from_secs(20);
+/// Rooms with more joined members never ring (the threshold of matrix-engine `call::ringing`).
+pub const RING_MAX_MEMBERS: u64 = 10;
 /// Longest a call rings (same as matrix-engine `call::ringing::RING`).
 const RING_MS: u64 = 30_000;
 /// Extra time for the sender's picture, after the text is ready: 20 + 5 stays under the system's 30 s.
@@ -72,7 +73,7 @@ pub enum Outcome {
         sender_id: String,
         room: Option<String>,
     },
-    /// A call ringing for us (MSC4075 `ring`, one to one, not expired): `left_ms` is how long it still rings.
+    /// A call ringing for us (MSC4075 `ring`, at most `RING_MAX_MEMBERS` in the room, not expired): `left_ms` is how long it still rings.
     Ring {
         sender: String,
         sender_id: String,
@@ -216,13 +217,14 @@ fn ring_left(event: &Value, me: &str, now_ms: u64) -> Option<u64> {
     (left > 0).then_some(left)
 }
 
-/// `m.direct` has the room. A lite client has no state store: the account data is asked to the server.
-async fn is_direct(client: &Client, room: &RoomId) -> bool {
-    if let Some(room) = client.get_room(room) {
-        return room.is_direct().await.unwrap_or(false);
-    }
-    let direct = client.account().fetch_account_data_static::<DirectEventContent>().await;
-    direct.ok().flatten().and_then(|raw| raw.deserialize().ok()).is_some_and(|d| d.values().any(|rooms| rooms.iter().any(|r| r == room)))
+/// Few enough members to ring. A lite client has no state store: the server is asked; not known, no ring.
+async fn small_room(client: &Client, room: &RoomId) -> bool {
+    let known = client.get_room(room).map(|r| r.joined_members_count()).filter(|n| *n > 0);
+    let members = match known {
+        Some(n) => Some(n),
+        None => client.send(joined_members::v3::Request::new(room.to_owned())).await.ok().map(|r| r.joined.len() as u64),
+    };
+    members.is_some_and(|n| n <= RING_MAX_MEMBERS)
 }
 
 /// Body for display: trimmed, and every run of line breaks (blank lines, spaces between them) collapsed into one `\n`.
@@ -474,7 +476,7 @@ pub async fn read_event(client: &Client, room_id: &str, event_id: &str, sync_key
     let now = u64::from(MilliSecondsSinceUnixEpoch::now().0);
     if let Some(left_ms) = client.user_id().and_then(|me| ring_left(&event, me.as_str(), now))
         && let Outcome::Other { sender, sender_id, room, .. } = &outcome
-        && is_direct(client, rid).await
+        && small_room(client, rid).await
     {
         return Ok(Outcome::Ring { sender: sender.clone(), sender_id: sender_id.clone(), room: room.clone(), left_ms });
     }
@@ -776,6 +778,49 @@ mod tests {
             std::fs::remove_dir_all(&dir).unwrap();
             assert!(hs_hits.load(Ordering::SeqCst) >= 1, "{redirect_on}: homeserver never reached");
             assert_eq!(target_hits.load(Ordering::SeqCst), 0, "{redirect_on}: redirect followed");
+        }
+    }
+
+    /// A ring rings in any room small enough, direct or not; over `RING_MAX_MEMBERS` it is an ordinary event.
+    #[tokio::test]
+    async fn a_group_ring_rings_only_in_small_rooms() {
+        use matrix_sdk_store_encryption::StoreCipher;
+        use std::io::{Read, Write};
+        for (members, rings) in [(RING_MAX_MEMBERS, true), (RING_MAX_MEMBERS + 1, false)] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let hs = format!("http://{}", listener.local_addr().unwrap());
+            let now = u64::from(MilliSecondsSinceUnixEpoch::now().0);
+            std::thread::spawn(move || {
+                for mut s in listener.incoming().flatten() {
+                    let mut buf = [0u8; 4096];
+                    let got = s.read(&mut buf).unwrap_or(0);
+                    let path = String::from_utf8_lossy(&buf[..got]).split(' ').nth(1).unwrap_or("").to_owned();
+                    let (status, body) = if path.contains("/versions") {
+                        ("200 OK", json!({"versions": ["v1.11"]}))
+                    } else if path.contains("/event/") {
+                        ("200 OK", json!({"type": "m.rtc.notification", "event_id": "$e", "room_id": "!r:h", "sender": "@ann:h", "origin_server_ts": now,
+                            "content": {"sender_ts": now, "lifetime": 30_000, "notification_type": "ring", "m.mentions": {"user_ids": ["@me:h"]}}}))
+                    } else if path.contains("/joined_members") {
+                        let joined: serde_json::Map<_, _> = (0..members).map(|n| (format!("@u{n}:h"), json!({}))).collect();
+                        ("200 OK", json!({ "joined": joined }))
+                    } else {
+                        ("404 Not Found", json!({"errcode": "M_NOT_FOUND", "error": "no"}))
+                    };
+                    let body = body.to_string();
+                    let _ = write!(s, "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+                }
+            });
+            let dir = std::env::temp_dir().join(format!("nse-group-ring-{}-{members}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let cipher = StoreCipher::new().unwrap();
+            let session = json!({"user_id": "@me:h", "device_id": "DEV", "access_token": "tok"});
+            let payload = cipher.encrypt_value(&json!({"account": 1, "value": {"homeserver": hs, "session": session}})).unwrap();
+            let record = json!({"version": 1, "cipher": cipher.export("pw").unwrap(), "payload": payload});
+            std::fs::write(dir.join("session.sealed"), serde_json::to_vec(&record).unwrap()).unwrap();
+            let outcome = fetch(&dir, "pw", "!r:h", "$e", false).await;
+            std::fs::remove_dir_all(&dir).unwrap();
+            let outcome = outcome.unwrap().0;
+            assert_eq!(matches!(outcome, Outcome::Ring { .. }), rings, "{members} members: {outcome:?}");
         }
     }
 

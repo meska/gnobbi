@@ -50,7 +50,7 @@ fn clock(secs: u64) -> String {
 fn error_line(e: CallError) -> &'static str {
     match e {
         CallError::NoTransport | CallError::ServerUnsupported => i18n::t("Calls are not available on this server"),
-        CallError::Token | CallError::Keys | CallError::Media => i18n::t("Call failed"),
+        CallError::Token | CallError::Keys | CallError::Media | CallError::NotAllowed => i18n::t("Call failed"),
     }
 }
 

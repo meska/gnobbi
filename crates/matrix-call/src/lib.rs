@@ -5,7 +5,7 @@
 mod camera;
 mod video;
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
 use base64::Engine;
@@ -634,6 +634,10 @@ async fn run(
         departures: Departures::default(),
     }];
     let mut presence = Presence::default();
+    let own = sfus[0].room.local_participant().identity().to_string();
+    // Who speaks, as each SFU last said.
+    let mut speaking = HashMap::<usize, Vec<String>>::new();
+    let mut said = Vec::new();
     let mut silence = Silence::default();
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     // Video tracks being shown, by their sid.
@@ -837,6 +841,11 @@ async fn run(
                         }
                         remote.enable();
                         silence.audio(&from.identity().to_string(), true, Instant::now());
+                        // Muted before we came: no event will say it.
+                        if publication.is_muted() {
+                            let identity = from.identity().to_string();
+                            let _ = events.try_send(CallEvent::Muted { identity, muted: true });
+                        }
                         tracing::info!(identity = %from.identity(), "call audio subscribed");
                         // With devices WebRTC plays it by itself.
                         if let Some(output) = output.clone() {
@@ -883,8 +892,28 @@ async fn run(
                         remote.disable();
                         hide(&mut shown, &(index, publication.sid()), screen.as_ref());
                     }
-                    // The other one turned the camera off: its last frame must not stay.
-                    Some(RoomEvent::TrackMuted { publication, .. }) => {
+                    Some(RoomEvent::ActiveSpeakersChanged { speakers }) => {
+                        let speakers = speakers.iter().map(|p| p.identity().to_string());
+                        // Our own only counts on our SFU, where we publish.
+                        speaking.insert(index, speakers.filter(|s| known(s) || (index == 0 && *s == own)).collect());
+                        let all: BTreeSet<&String> = speaking.values().flatten().collect();
+                        let all: Vec<String> = all.into_iter().cloned().collect();
+                        if all != said && events.try_send(CallEvent::Speaking(all.clone())).is_ok() {
+                            said = all;
+                        }
+                    }
+                    Some(RoomEvent::TrackUnmuted { participant: from, publication }) => {
+                        let identity = from.identity().to_string();
+                        if publication.kind() == TrackKind::Audio && known(&identity) {
+                            let _ = events.try_send(CallEvent::Muted { identity, muted: false });
+                        }
+                    }
+                    Some(RoomEvent::TrackMuted { participant: from, publication }) => {
+                        let identity = from.identity().to_string();
+                        if publication.kind() == TrackKind::Audio && known(&identity) {
+                            let _ = events.try_send(CallEvent::Muted { identity, muted: true });
+                        }
+                        // The other one turned the camera off: its last frame must not stay.
                         if let Some(screen) = screen.as_ref().filter(|_| shown.contains_key(&(index, publication.sid()))) {
                             screen.remote.blank();
                         }

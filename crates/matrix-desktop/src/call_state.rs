@@ -303,7 +303,7 @@ impl Model {
                     return self.end();
                 }
             }
-            CallEvent::MissingKey { .. } => {}
+            CallEvent::MissingKey { .. } | CallEvent::Speaking(_) | CallEvent::Muted { .. } => {}
             CallEvent::Unreachable(unreachable) => c.unreachable = unreachable,
             CallEvent::CameraFailed => c.camera = Camera::Failed,
             CallEvent::Ended(None) => self.call = None,

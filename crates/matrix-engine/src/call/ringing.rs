@@ -1,4 +1,4 @@
-//! Ringing of a 1:1 call: can the server call at all, the MSC4075 notification both ways and the
+//! Ringing of a call: can the server call at all, the MSC4075 notification both ways and the
 //! MSC4310 decline.
 
 use std::time::Duration;
@@ -20,6 +20,9 @@ const DECLINE_TYPE: &str = "org.matrix.msc4310.rtc.decline";
 const DECLINE_STICKY: Duration = Duration::from_secs(120);
 /// How long a call rings (Element Call's value).
 pub const RING: Duration = Duration::from_secs(30);
+/// In rooms with more members nothing rings: the call is only told (an ordinary notification).
+/// Ten: a family or a team expects to ring, more phones ringing at once are a disturbance.
+pub use gnobbi_nse::RING_MAX_MEMBERS;
 /// A membership may reach us a little after the ring that follows it.
 const MEMBERSHIP_GRACE: Duration = Duration::from_secs(5);
 const POLL: Duration = Duration::from_secs(1);
@@ -57,27 +60,42 @@ fn joined(room: &Room, who: impl Fn(&UserId, Option<&str>) -> bool) -> bool {
     })
 }
 
+/// The MSC4075 notification: a ring naming the others in a small room, else a silent one.
+fn ring_content(members: u64, others: &[OwnedUserId]) -> serde_json::Value {
+    let ring = members <= RING_MAX_MEMBERS;
+    serde_json::json!({
+        "sender_ts": u64::from(MilliSecondsSinceUnixEpoch::now().0),
+        "lifetime": RING.as_millis() as u64,
+        "notification_type": if ring { "ring" } else { "notification" },
+        "m.mentions": if ring {
+            serde_json::json!({ "user_ids": others })
+        } else {
+            serde_json::json!({ "room": true })
+        },
+        "m.call.intent": "audio",
+    })
+}
+
 /// Ring the others of the room, unless one of them is already in the call. `None`: nothing rings.
 pub async fn ring(room: &Room) -> Option<OwnedEventId> {
     let own = room.own_user_id();
     if joined(room, |sender, _| sender != own) {
         return None;
     }
-    let others: Vec<OwnedUserId> = room
-        .members(RoomMemberships::ACTIVE)
-        .await
-        .ok()?
-        .iter()
-        .map(|m| m.user_id().to_owned())
-        .filter(|id| id != own)
-        .collect();
-    let content = serde_json::json!({
-        "sender_ts": u64::from(MilliSecondsSinceUnixEpoch::now().0),
-        "lifetime": RING.as_millis() as u64,
-        "notification_type": "ring",
-        "m.mentions": { "user_ids": others },
-        "m.call.intent": "audio",
-    });
+    let members = room.joined_members_count();
+    // A large room is told as a whole: no need of its member list.
+    let others: Vec<OwnedUserId> = if members > RING_MAX_MEMBERS {
+        Vec::new()
+    } else {
+        room.members(RoomMemberships::ACTIVE)
+            .await
+            .ok()?
+            .iter()
+            .map(|m| m.user_id().to_owned())
+            .filter(|id| id != own)
+            .collect()
+    };
+    let content = ring_content(members, &others);
     match room.send_raw(RING_TYPE, content).await {
         Ok(sent) => Some(sent.response.event_id),
         Err(error) => {
@@ -111,8 +129,17 @@ pub async fn decline(room: &Room, ring: &EventId) -> bool {
     sent.is_ok()
 }
 
-/// Resolves when somebody else declines our `ring`; never if nobody does.
+/// More than the two of us: one person's answer or absence does not speak for the others.
+fn group(room: &Room) -> bool {
+    room.active_members_count() > 2
+}
+
+/// Resolves when the other one of a two-person call declines our `ring`; never if nobody does,
+/// nor in a group, where the call goes on for the others.
 pub async fn declined(room: Room, ring: OwnedEventId) {
+    if group(&room) {
+        std::future::pending::<()>().await;
+    }
     let (_guard, mut declines) = room.subscribe_to_call_decline_events(&ring);
     loop {
         match declines.recv().await {
@@ -158,7 +185,8 @@ async fn incoming(event: AnySyncMessageLikeEvent, room: Room) -> Option<Incoming
         u64::from(until).saturating_sub(u64::from(MilliSecondsSinceUnixEpoch::now().0)),
     )
     .min(RING);
-    if left.is_zero() || !room.is_direct().await.unwrap_or(false) {
+    // Whatever the sender asked, a large room does not ring.
+    if left.is_zero() || room.joined_members_count() > RING_MAX_MEMBERS {
         return None;
     }
     Some(Incoming {
@@ -185,8 +213,8 @@ pub fn watch(client: &Client) -> mpsc::Receiver<Incoming> {
     out
 }
 
-/// Resolves when `ring` stops ringing on this device: out of time, the caller gone, or answered or
-/// declined on another device of ours.
+/// Resolves when `ring` stops ringing on this device: out of time, the caller gone (in a group:
+/// nobody left in the call), or answered or declined on another device of ours.
 pub async fn over(ring: &Incoming) {
     let room = &ring.room;
     let own = room.own_user_id().to_owned();
@@ -194,8 +222,15 @@ pub async fn over(ring: &Incoming) {
     let (_guard, mut declines) = room.subscribe_to_call_decline_events(&ring.event_id);
     let start = Instant::now();
     let mut seen = false;
+    let group = group(room);
     while start.elapsed() < ring.left {
-        let caller = joined(room, |sender, _| sender == ring.caller);
+        let caller = joined(room, |sender, _| {
+            if group {
+                sender != own
+            } else {
+                sender == ring.caller
+            }
+        });
         seen |= caller;
         if !caller && (seen || start.elapsed() >= MEMBERSHIP_GRACE) {
             return;

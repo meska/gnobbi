@@ -1,6 +1,18 @@
 //! What the MatrixRTC signalling tells the media layer. SDK-free, so the media side needs no
 //! Matrix dependency.
 
+/// Somebody in the call of a room, as the membership tells. `identity` is what `CallEvent` speaks
+/// of; `name` and `avatar` (an mxc URI) are those of the room.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Participant {
+    pub user_id: String,
+    pub name: String,
+    pub avatar: Option<String>,
+    pub identity: String,
+    /// This device.
+    pub own: bool,
+}
+
 /// From signalling to media. `Debug` never shows the token or a key.
 #[derive(Clone, PartialEq, Eq)]
 pub enum CallCommand {
@@ -42,6 +54,10 @@ pub enum CallEvent {
     Connected,
     /// A LiveKit participant came or went.
     Participant { identity: String, joined: bool },
+    /// Who speaks now (our own identity included), sent whole at every change.
+    Speaking(Vec<String>),
+    /// A participant's microphone was muted or unmuted.
+    Muted { identity: String, muted: bool },
     /// Frames of this participant cannot be decrypted for lack of their key.
     MissingKey { identity: String },
     /// `true`: somebody in the call cannot be heard (their SFU is not reached, or no audio of
@@ -81,6 +97,8 @@ pub enum CallError {
     Token,
     Keys,
     Media,
+    /// The room's power levels do not let us take part.
+    NotAllowed,
 }
 
 #[cfg(test)]
