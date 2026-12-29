@@ -6,7 +6,7 @@ use crate::icons::Icon;
 use crate::list::rgb;
 use eframe::egui::{self, Color32, Rect, RichText, Sense, pos2, vec2};
 use matrix_desktop::call::{Picture, Screen};
-pub use matrix_desktop::call_state::{CallError, Camera, Phase, Press};
+pub use matrix_desktop::call_state::{CallError, Camera, Phase, Press, Share};
 use matrix_desktop::{DesignTokens, i18n};
 
 const PAD: f32 = 12.;
@@ -27,6 +27,8 @@ pub struct Bar<'a> {
     pub camera: Option<Camera>,
     /// A phone has two cameras: the button to switch shows while ours is on.
     pub flip: bool,
+    /// `None`: this platform cannot share its screen.
+    pub share: Option<Share>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,34 +72,51 @@ fn end(ui: &mut egui::Ui, slot: Rect, t: &DesignTokens) -> bool {
     crate::metrics::clickable(resp).clicked()
 }
 
-/// «Retry» in `rect`.
-fn retry(ui: &mut egui::Ui, rect: Rect) -> bool {
+/// A button with its word in `rect`.
+fn word_button(ui: &mut egui::Ui, rect: Rect, label: &str) -> bool {
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::centered_and_justified(egui::Direction::LeftToRight)));
-    child.add(egui::Button::new(i18n::t("Retry"))).clicked()
+    child.add(egui::Button::new(label)).clicked()
 }
 
 /// The bar of a call, a top panel of `ui` (call it right after the header).
 pub fn bar(ui: &mut egui::Ui, b: &Bar, t: &DesignTokens) -> Option<Press> {
     let mut press = None;
     let (m, high) = (crate::metrics::get(), crate::metrics::button());
+    let said = match b.share {
+        Some(Share::On) => Some((i18n::t("You're sharing your screen"), t.accent)),
+        Some(Share::NotStarted) => Some((i18n::t("Screen not shared"), t.error)),
+        Some(Share::Ended) => Some((i18n::t("Sharing ended"), t.secondary)),
+        _ => None,
+    };
     let (second, ink) = match b.phase {
         Phase::Calling => (i18n::t("Calling…").to_owned(), t.secondary),
         Phase::Connecting => (i18n::t("Connecting…").to_owned(), t.secondary),
         Phase::Talking { unreachable: true, muted: true, .. } => (format!("{} · {}", i18n::t("Microphone off"), i18n::t("Someone can't be reached")), t.error),
         Phase::Talking { unreachable: true, .. } => (i18n::t("Someone can't be reached").to_owned(), t.error),
+        Phase::Talking { muted, .. } if said.is_some() => {
+            let (line, ink) = said.map_or_else(Default::default, |(line, ink)| (line.to_owned(), ink));
+            (if muted { format!("{} · {line}", i18n::t("Microphone off")) } else { line }, ink)
+        }
         Phase::Talking { .. } if b.camera == Some(Camera::Failed) => (i18n::t("Camera not available").to_owned(), t.error),
         Phase::Talking { secs, muted: false, .. } => (clock(secs), t.secondary),
         Phase::Talking { secs, muted: true, .. } => (format!("{} · {}", i18n::t("Microphone off"), clock(secs)), t.secondary),
         Phase::Failed(e) => (error_line(e).to_owned(), t.error),
     };
-    let word = egui::WidgetText::from(i18n::t("Retry")).into_galley(ui, None, f32::INFINITY, egui::TextStyle::Button).size().x + 2. * ui.spacing().button_padding.x + 8.;
+    let wide = |ui: &egui::Ui, label: &str| egui::WidgetText::from(label).into_galley(ui, None, f32::INFINITY, egui::TextStyle::Button).size().x + 2. * ui.spacing().button_padding.x + 8.;
+    let word = wide(ui, i18n::t("Retry"));
     let lead = PAD + LEAD + 10.;
     // Large text, a long word («Erneut versuchen»), a narrow phone: the error line keeps the room.
     let word = if ui.available_width() - lead - high - word - 2. * m.gap - PAD < TEXT_MIN { high } else { word };
     let flips = b.flip && b.camera == Some(Camera::On);
+    let icons = 2. + f32::from(u8::from(b.camera.is_some())) + f32::from(u8::from(flips));
+    // «Stop» is a word while the line keeps its room, else an icon like the others.
+    let stop = (b.share == Some(Share::On))
+        .then(|| wide(ui, i18n::t("Stop")))
+        .filter(|stop| ui.available_width() - lead - icons * (high + m.gap) - stop - m.gap - PAD >= TEXT_MIN);
+    let share = b.share.map_or(0., |_| stop.unwrap_or(high) + m.gap);
     // What the buttons at the end take, each with the gap before it.
     let taken = match b.phase {
-        Phase::Talking { .. } => (2. + f32::from(u8::from(b.camera.is_some())) + f32::from(u8::from(flips))) * (high + m.gap),
+        Phase::Talking { .. } => icons * (high + m.gap) + share,
         Phase::Failed(_) => high + word + 2. * m.gap,
         Phase::Calling | Phase::Connecting => high + m.gap,
     };
@@ -135,12 +154,23 @@ pub fn bar(ui: &mut egui::Ui, b: &Bar, t: &DesignTokens) -> Option<Press> {
                 if flips && crate::icons::button_at(ui, slot(high), egui::Id::new("call-bar-flip"), Icon::ArrowClockwise, false, m.icon, i18n::t("Switch camera"), None, true, 1.).clicked() {
                     press = Some(Press::Flip);
                 }
+                if let Some(share) = b.share {
+                    let on = matches!(share, Share::Picking | Share::On);
+                    let label = if on { i18n::t("Stop sharing") } else { i18n::t("Share screen") };
+                    let pressed = match stop {
+                        Some(stop) => word_button(ui, slot(stop), i18n::t("Stop")),
+                        None => crate::icons::button_at(ui, slot(high), egui::Id::new("call-bar-share"), Icon::MonitorArrowUp, on, m.icon, label, None, true, 1.).clicked(),
+                    };
+                    if pressed {
+                        press = Some(Press::Share(!on));
+                    }
+                }
             }
             Phase::Failed(_) => {
                 if crate::icons::button_at(ui, slot(high), egui::Id::new("call-bar-close"), Icon::X, false, m.icon, i18n::t("Close"), None, true, 1.).clicked() {
                     press = Some(Press::Dismiss);
                 }
-                let again = if word > high { retry(ui, slot(word)) } else { crate::icons::button_at(ui, slot(high), egui::Id::new("call-bar-retry"), Icon::ArrowClockwise, false, m.icon, i18n::t("Retry"), None, true, 1.).clicked() };
+                let again = if word > high { word_button(ui, slot(word), i18n::t("Retry")) } else { crate::icons::button_at(ui, slot(high), egui::Id::new("call-bar-retry"), Icon::ArrowClockwise, false, m.icon, i18n::t("Retry"), None, true, 1.).clicked() };
                 if again {
                     press = Some(Press::Retry);
                 }
@@ -171,8 +201,11 @@ pub fn bar(ui: &mut egui::Ui, b: &Bar, t: &DesignTokens) -> Option<Press> {
 /// The pictures of the running call, as textures.
 #[derive(Default)]
 pub struct Video {
+    share: Option<egui::TextureHandle>,
     remote: Option<egui::TextureHandle>,
     own: Option<egui::TextureHandle>,
+    /// The shared screen has the whole area under the bar.
+    full: bool,
 }
 
 /// The largest rectangle of the shape of `size` in the middle of `outer`.
@@ -194,40 +227,68 @@ fn upload(ctx: &egui::Context, name: &str, texture: &mut Option<egui::TextureHan
 impl Video {
     /// The newest pictures of `screen`, under the bar: the other side large, ours in a corner. Nothing without a picture.
     pub fn show(&mut self, ui: &mut egui::Ui, screen: &Screen, name: &str, t: &DesignTokens) {
+        upload(ui.ctx(), "call-share", &mut self.share, screen.share.take());
         upload(ui.ctx(), "call-remote", &mut self.remote, screen.remote.take());
         upload(ui.ctx(), "call-own", &mut self.own, screen.own.take());
         self.draw(ui, name, t);
     }
 
-    fn draw(&self, ui: &mut egui::Ui, name: &str, t: &DesignTokens) {
-        if self.remote.is_none() && self.own.is_none() {
+    /// The Back of a phone leaves the large view first; `true` if it did.
+    pub fn close_full(&mut self) -> bool {
+        std::mem::take(&mut self.full)
+    }
+
+    fn draw(&mut self, ui: &mut egui::Ui, name: &str, t: &DesignTokens) {
+        self.full &= self.share.is_some();
+        if self.share.is_none() && self.remote.is_none() && self.own.is_none() {
             return;
         }
+        if self.full && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            self.full = false;
+        }
         // The chat and its composer keep the larger part, also with a keyboard up.
-        let high = (ui.available_height() * 0.45).min(ui.available_width() * 0.75);
+        let high = if self.full { ui.available_height() } else { (ui.available_height() * 0.45).min(ui.available_width() * 0.75) };
         egui::Panel::top("call-video").exact_size(high).show_separator_line(false).frame(egui::Frame::NONE.fill(Color32::BLACK)).show(ui, |ui| {
             let area = ui.max_rect();
-            let mut paint = |texture: &egui::TextureHandle, at: Rect, mirrored: bool, label: &str, id: &str| {
+            let paint = |ui: &mut egui::Ui, texture: &egui::TextureHandle, at: Rect, mirrored: bool, label: &str, id: &str, sense: Sense| {
                 let (left, right) = if mirrored { (1., 0.) } else { (0., 1.) };
                 ui.painter().image(texture.id(), at, Rect::from_min_max(pos2(left, 0.), pos2(right, 1.)), Color32::WHITE);
-                ui.interact(at, egui::Id::new(id), Sense::hover()).widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Image, true, label));
+                let response = ui.interact(at, egui::Id::new(id), sense);
+                response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Image, true, label));
+                response
             };
+            // A small picture in the corner of the end side, above or below.
+            let corner = |size: egui::Vec2, below: bool| {
+                let wide = (area.width() * 0.28).min(area.height() * 0.4 * size.x / size.y);
+                let corner = vec2(wide, wide * size.y / size.x);
+                let top = if below { area.bottom() - corner.y - 8. } else { area.top() + 8. };
+                crate::dir::flip(area, Rect::from_min_size(pos2(area.right() - corner.x - 8., top), corner))
+            };
+            let framed = |ui: &egui::Ui, at: Rect| {
+                ui.painter().rect_stroke(at, 0., egui::Stroke::new(1., rgb(t.border)), egui::StrokeKind::Outside);
+            };
+            if let Some(share) = &self.share {
+                let at = fit(area, share.size_vec2());
+                let tap = paint(ui, share, at, false, i18n::t("Shared screen"), "call-video-share", Sense::click());
+                if tap.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    self.full = !self.full;
+                }
+            }
             if let Some(remote) = &self.remote {
-                paint(remote, fit(area, remote.size_vec2()), false, name, "call-video-remote");
+                let at = if self.share.is_some() { corner(remote.size_vec2(), false) } else { fit(area, remote.size_vec2()) };
+                paint(ui, remote, at, false, name, "call-video-remote", Sense::hover());
+                if self.share.is_some() {
+                    framed(ui, at);
+                }
             }
             // Ours is mirrored, as in a mirror.
             if let Some(own) = &self.own {
                 let size = own.size_vec2();
-                let at = if self.remote.is_some() {
-                    let wide = (area.width() * 0.28).min(area.height() * 0.4 * size.x / size.y);
-                    let corner = vec2(wide, wide * size.y / size.x);
-                    crate::dir::flip(area, Rect::from_min_size(area.max - corner - egui::Vec2::splat(8.), corner))
-                } else {
-                    fit(area, size)
-                };
-                paint(own, at, true, i18n::t("Camera"), "call-video-own");
-                if self.remote.is_some() {
-                    ui.painter().rect_stroke(at, 0., egui::Stroke::new(1., rgb(t.border)), egui::StrokeKind::Outside);
+                let small = self.share.is_some() || self.remote.is_some();
+                let at = if small { corner(size, true) } else { fit(area, size) };
+                paint(ui, own, at, true, i18n::t("Camera"), "call-video-own", Sense::hover());
+                if small {
+                    framed(ui, at);
                 }
             }
         });
@@ -290,7 +351,7 @@ pub fn ring(ctx: &egui::Context, r: &Ring, t: &DesignTokens) -> Drawn {
     drawn
 }
 
-/// Debug builds, `GNOBBI_EGUI_VIEW=call[-out|-connecting|-muted|-failed|-unsupported|-in|-long|-in-long]`: a made-up direct chat
+/// Debug builds, `GNOBBI_EGUI_VIEW=call[-out|-connecting|-sharing|-muted|-failed|-unsupported|-in|-long|-in-long]`: a made-up direct chat
 /// with the header button, the bar in every state and the card of an incoming call, for screenshots without an account.
 #[cfg(debug_assertions)]
 pub fn demo(ctx: &egui::Context, t: &DesignTokens) {
@@ -304,6 +365,7 @@ pub fn demo(ctx: &egui::Context, t: &DesignTokens) {
         "-unreachable" => Some(Phase::Talking { secs: 12, muted: false, unreachable: true }),
         "-long" => Some(Phase::Talking { secs: 3912, muted: true, unreachable: false }),
         "-failed" => Some(Phase::Failed(CallError::Media)),
+        "-sharing" => Some(Phase::Talking { secs: 312, muted: false, unreachable: false }),
         "-unsupported" => Some(Phase::Failed(CallError::ServerUnsupported)),
         "-in" | "-in-long" => None,
         _ => return,
@@ -332,7 +394,7 @@ pub fn demo(ctx: &egui::Context, t: &DesignTokens) {
             });
         }));
         if let Some(phase) = phase {
-            bar(&mut ui, &Bar { name, phase, camera: Some(Camera::On), flip: cfg!(any(target_os = "ios", target_os = "android")) }, t);
+            bar(&mut ui, &Bar { name, phase, camera: Some(Camera::On), flip: cfg!(any(target_os = "ios", target_os = "android")), share: Some(if state == "-sharing" { Share::On } else { Share::Off }) }, t);
         }
         egui::CentralPanel::default().frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(12, 10))).show(&mut ui, |ui| {
             ui.spacing_mut().item_spacing.y = 8.;
@@ -379,7 +441,7 @@ mod tests {
         for i in 0..(width as usize / 10) {
             for events in click(pos2(5. + 10. * i as f32, 28.)) {
                 frame(&ctx, vec2(width, 500.), events, |ui| {
-                    if let Some(p) = bar(ui, &Bar { name: "Anna", phase, camera, flip: false }, &matrix_desktop::DARK)
+                    if let Some(p) = bar(ui, &Bar { name: "Anna", phase, camera, flip: false, share: None }, &matrix_desktop::DARK)
                         && seen.last() != Some(&p)
                     {
                         seen.push(p);
@@ -433,7 +495,7 @@ mod tests {
             (Failed(CallError::ServerUnsupported), i18n::t("Calls are not available on this server").to_owned()),
         ] {
             let seen = texts(vec2(436., 500.), |ui| {
-                bar(ui, &Bar { name: "Anna", phase, camera: None, flip: false }, &matrix_desktop::DARK);
+                bar(ui, &Bar { name: "Anna", phase, camera: None, flip: false, share: None }, &matrix_desktop::DARK);
             });
             // Name, state, and the word of «Retry» after a failure: nothing explains anything.
             let words: Vec<_> = seen.iter().filter(|s| s.chars().count() > 1).collect();
@@ -452,7 +514,7 @@ mod tests {
             let mut rows = 0;
             for _ in 0..3 {
                 let full = frame(&ctx, screen, vec![], |ui| {
-                    bar(ui, &Bar { name, phase, camera: Some(Camera::Off), flip: false }, &matrix_desktop::DARK);
+                    bar(ui, &Bar { name, phase, camera: Some(Camera::Off), flip: false, share: None }, &matrix_desktop::DARK);
                     let bounds = Rect::from_min_size(egui::Pos2::ZERO, screen).shrink2(vec2(PAD - 0.5, 0.));
                     crate::icons::assert_no_overlap(ui.ctx(), ui.layer_id(), bounds);
                     let rects = crate::icons::interactive_rects(ui.ctx(), ui.layer_id());
@@ -474,7 +536,7 @@ mod tests {
         for (flip, camera, shown) in [(true, Camera::On, true), (true, Camera::Off, false), (false, Camera::On, false)] {
             let ctx = crate::icons::test_context();
             let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(Default::default(), egui::vec2(436., 700.))), ..Default::default() }, |ui| {
-                bar(ui, &Bar { name: "Anna", phase: talking, camera: Some(camera), flip }, &matrix_desktop::DARK);
+                bar(ui, &Bar { name: "Anna", phase: talking, camera: Some(camera), flip, share: None }, &matrix_desktop::DARK);
             });
             assert_eq!(ctx.read_response(egui::Id::new("call-bar-flip")).is_some(), shown, "{flip} {camera:?}");
             out.textures_delta.clear();
@@ -492,7 +554,7 @@ mod tests {
         }
         crate::mobile::FORCE_TOUCH.set(false);
         let failed = texts(vec2(436., 500.), |ui| {
-            bar(ui, &Bar { name: "Anna", phase: talking, camera: Some(Camera::Failed), flip: false }, &matrix_desktop::DARK);
+            bar(ui, &Bar { name: "Anna", phase: talking, camera: Some(Camera::Failed), flip: false, share: None }, &matrix_desktop::DARK);
         });
         assert!(failed.contains(&i18n::t("Camera not available").to_owned()), "{failed:?}");
     }
@@ -572,7 +634,7 @@ mod tests {
         let mut text = Rect::NOTHING;
         for _ in 0..2 {
             frame(&ctx, vec2(260., 500.), vec![], |ui| {
-                bar(ui, &Bar { name: "Anna", phase: Phase::Failed(CallError::Media), camera: None, flip: false }, &matrix_desktop::DARK);
+                bar(ui, &Bar { name: "Anna", phase: Phase::Failed(CallError::Media), camera: None, flip: false, share: None }, &matrix_desktop::DARK);
                 text = ui.ctx().read_response(egui::Id::new("call-bar-text")).map_or(Rect::NOTHING, |r| r.rect);
                 assert_eq!(crate::icons::interactive_rects(ui.ctx(), ui.layer_id()).len(), 2);
             });
@@ -580,6 +642,78 @@ mod tests {
         crate::mobile::FORCE_TOUCH.set(false);
         assert!(text.width() >= 100., "{text:?}");
         assert_eq!(presses(260., Phase::Failed(CallError::Media), None), [Press::Retry, Press::Dismiss]);
+    }
+
+    #[test]
+    fn sharing_can_be_stopped_at_every_width_and_has_no_button_where_it_cannot_be_done() {
+        let talking = Phase::Talking { secs: 5, muted: false, unreachable: false };
+        for width in [1280., 436., 291.] {
+            for (share, on) in [(Share::Off, true), (Share::Picking, false), (Share::On, false), (Share::NotStarted, true), (Share::Ended, true)] {
+                let ctx = context();
+                let mut seen = Vec::new();
+                for i in 0..(width as usize / 10) {
+                    for events in click(pos2(5. + 10. * i as f32, 28.)) {
+                        frame(&ctx, vec2(width, 500.), events, |ui| {
+                            let b = Bar { name: "Anna", phase: talking, camera: Some(Camera::Off), flip: false, share: Some(share) };
+                            if let Some(p) = bar(ui, &b, &matrix_desktop::DARK)
+                                && seen.last() != Some(&p)
+                            {
+                                seen.push(p);
+                            }
+                            crate::icons::assert_no_overlap(ui.ctx(), ui.layer_id(), Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 500.)));
+                        });
+                    }
+                }
+                assert!(seen.contains(&Press::Share(on)), "{width} {share:?}: {seen:?}");
+                assert_eq!(seen.len(), 4, "{width} {share:?}: {seen:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_bar_says_what_happens_to_the_share() {
+        let talking = Phase::Talking { secs: 5, muted: false, unreachable: false };
+        for (share, line) in [(Share::On, "You're sharing your screen"), (Share::NotStarted, "Screen not shared"), (Share::Ended, "Sharing ended")] {
+            let seen = texts(vec2(1280., 500.), |ui| {
+                bar(ui, &Bar { name: "Anna", phase: talking, camera: None, flip: false, share: Some(share) }, &matrix_desktop::DARK);
+            });
+            assert!(seen.contains(&i18n::t(line).to_owned()), "{share:?}: {seen:?}");
+            // On a wide bar «Stop» is a word, not only an icon.
+            assert_eq!(seen.contains(&i18n::t("Stop").to_owned()), share == Share::On, "{share:?}: {seen:?}");
+        }
+    }
+
+    #[test]
+    fn a_shared_screen_is_large_and_a_tap_gives_it_the_whole_area() {
+        let ctx = context();
+        let picture = || Some(Some(Picture { width: 160, height: 90, rgba: vec![255; 160 * 90 * 4] }));
+        let mut video = Video::default();
+        upload(&ctx, "s", &mut video.share, picture());
+        upload(&ctx, "r", &mut video.remote, picture());
+        upload(&ctx, "o", &mut video.own, picture());
+        let size = vec2(436., 860.);
+        let mut draw = |events| {
+            let mut seen = (0., [Rect::NOTHING; 3]);
+            for events in [events, vec![]] {
+                frame(&ctx, size, events, |ui| {
+                    video.draw(ui, "Anna", &matrix_desktop::DARK);
+                    let at = |id: &str| ui.ctx().read_response(egui::Id::new(id)).map_or(Rect::NOTHING, |r| r.rect);
+                    seen = (ui.available_height(), ["call-video-share", "call-video-remote", "call-video-own"].map(at));
+                });
+            }
+            seen
+        };
+        let (left, [share, remote, own]) = draw(vec![]);
+        assert!(left >= size.y * 0.54, "{left}");
+        assert!(share.width() > 2. * remote.width() && share.width() > 2. * own.width() && !remote.intersects(own), "{share:?} {remote:?} {own:?}");
+        for events in click(share.center()) {
+            draw(events);
+        }
+        let (left, [full, ..]) = draw(vec![]);
+        assert!(left < 1. && full.width() >= size.x - 1., "{left} {full:?}");
+        let escape = Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+        let (left, _) = draw(vec![escape]);
+        assert!(left >= size.y * 0.54, "back to the chat: {left}");
     }
 
     #[test]

@@ -2,6 +2,7 @@
 //! beeps and record what comes back, decrypted.
 //!
 //! CALL_CREDS=<creds.json> CALL_SECONDS=90 [CALL_MUTE_AT=60] [CALL_WAV=heard.wav] [CALL_VIDEO=1] \
+//!   [CALL_SHARE=1 [CALL_UNSHARE_AT=60]] \
 //!   cargo test -p matrix-desktop --features calls --test call_media_live -- --ignored --nocapture
 
 use std::collections::{BTreeMap, HashMap};
@@ -131,7 +132,11 @@ async fn call_media_live() {
     });
 
     // CALL_VIDEO=1 (Linux): send a made-up camera and count the pictures of the other side.
-    let screen = env("CALL_VIDEO").map(|_| {
+    // CALL_SHARE=1 (Linux, Wayland with a ScreenCast portal): share the screen once somebody is there.
+    let (video, share) = (env("CALL_VIDEO").is_some(), env("CALL_SHARE").is_some());
+    let mut unshare_at = number("CALL_UNSHARE_AT");
+    let (mut shared, mut unshared) = (0, 0);
+    let screen = (video || share || env("CALL_WATCH").is_some()).then(|| {
         let mut screen = Screen::new(|| {});
         screen.camera = "videotestsrc is-live=true".into();
         screen
@@ -150,8 +155,11 @@ async fn call_media_live() {
             event = session.events.recv() => {
                 let event = event.expect("Ended before the channel closes");
                 println!("[{:>3}s] {event:?}", started.elapsed().as_secs());
-                if event == CallEvent::Connected && screen.is_some() {
+                if event == CallEvent::Connected && video {
                     session.camera(true).await;
+                }
+                if share && matches!(event, CallEvent::Participant { joined: true, .. }) {
+                    session.share(true).await;
                 }
                 if let CallEvent::Ended(reason) = event {
                     break reason;
@@ -160,6 +168,24 @@ async fn call_media_live() {
             _ = look.tick(), if screen.is_some() => {
                 let new = screen.as_ref().and_then(|s| s.remote.take()).flatten();
                 pictures += u32::from(new.is_some());
+                match screen.as_ref().and_then(|s| s.share.take()) {
+                    Some(Some(picture)) => {
+                        if shared == 0 {
+                            println!("[{:>3}s] shared screen {}x{}, first pixel {:?}", started.elapsed().as_secs(), picture.width, picture.height, &picture.rgba[..4]);
+                        }
+                        shared += 1;
+                    }
+                    Some(None) if shared > 0 => {
+                        unshared += 1;
+                        println!("[{:>3}s] shared screen gone", started.elapsed().as_secs());
+                    }
+                    _ => {}
+                }
+            }
+            () = tokio::time::sleep_until(at(unshare_at.unwrap_or(0))), if unshare_at.is_some() => {
+                unshare_at = None;
+                println!("stopping the share");
+                session.share(false).await;
             }
             () = tokio::time::sleep_until(at(mute_at.unwrap_or(0))), if mute_at.is_some() => {
                 mute_at = None;
@@ -174,7 +200,8 @@ async fn call_media_live() {
         }
     };
     assert_eq!(ended, None, "call failed");
-    if screen.is_some() {
+    println!("shared screen pictures of the others: {shared}, gone {unshared} time(s)");
+    if video {
         println!("video pictures of the others: {pictures}");
         assert!(pictures > 50, "no video of the other side");
     }

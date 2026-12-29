@@ -1,6 +1,7 @@
 //! Calls: the signalling of matrix-engine wired to the media of matrix-call (`join`), and the
 //! service that runs them for one account (`Account`), driven by the states of `call_state`.
 
+pub use matrix_call::share::available as share_available;
 pub use matrix_call::{Audio, CallError, CallEvent, PCM_FRAME, PCM_RATE, Picture, Screen, install_crypto_provider};
 use std::collections::HashMap;
 use std::sync::mpsc as std_mpsc;
@@ -12,7 +13,7 @@ use matrix_engine::sdk::{Client, Room, ruma::RoomId};
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 
-use crate::call_state::{Cmd, Model, Press, Update};
+use crate::call_state::{Cmd, Model, Press, Share, Update};
 
 use matrix_call::CallCommand;
 
@@ -20,6 +21,7 @@ enum Control {
     Mute(bool),
     Camera(bool),
     Flip,
+    Share(bool),
     Leave,
 }
 
@@ -42,6 +44,11 @@ impl CallSession {
     /// The other camera of a phone.
     pub async fn flip_camera(&self) {
         let _ = self.control.send(Control::Flip).await;
+    }
+
+    /// Ask the system what to share, or stop sharing.
+    pub async fn share(&self, on: bool) {
+        let _ = self.control.send(Control::Share(on)).await;
     }
 
     /// `Ended` follows on `events`.
@@ -80,6 +87,9 @@ pub async fn join_with(room: Room, audio: Audio, screen: Option<Screen>) -> Resu
                     }
                     Some(Control::Flip) => {
                         let _ = media.send(CallCommand::FlipCamera).await;
+                    }
+                    Some(Control::Share(on)) => {
+                        let _ = media.send(CallCommand::Share(on)).await;
                     }
                     Some(Control::Leave) | None => {
                         if let Some(call) = call.take() {
@@ -194,6 +204,13 @@ impl Account {
         self.ask(cmd);
     }
 
+    /// The window goes away: nothing of the screen may keep going out unseen.
+    pub fn stop_share(&mut self) {
+        if matches!(self.model.share(), Share::Picking | Share::On) {
+            self.press(Press::Share(false));
+        }
+    }
+
     /// Take what the service said; `true` if anything may have changed.
     pub fn poll(&mut self) -> bool {
         let now = Instant::now();
@@ -268,7 +285,7 @@ async fn serve(
                     }
                     None => updates.send(Update::Media { id, event: CallEvent::Ended(Some(CallError::Keys)) }),
                 },
-                Some(command @ (Cmd::Mute { id, .. } | Cmd::Camera { id, .. } | Cmd::Flip { id } | Cmd::Leave { id })) => {
+                Some(command @ (Cmd::Mute { id, .. } | Cmd::Camera { id, .. } | Cmd::Flip { id } | Cmd::Share { id, .. } | Cmd::Leave { id })) => {
                     if let Some(call) = calls.get(&id) {
                         let _ = call.send(command);
                     }
@@ -488,6 +505,7 @@ async fn one_call(
                 Some(Cmd::Mute { muted, .. }) => session.mute(muted).await,
                 Some(Cmd::Camera { on, .. }) => session.camera(on).await,
                 Some(Cmd::Flip { .. }) => session.flip_camera().await,
+                Some(Cmd::Share { on, .. }) => session.share(on).await,
                 Some(_) | None => {
                     open = false;
                     session.leave().await;

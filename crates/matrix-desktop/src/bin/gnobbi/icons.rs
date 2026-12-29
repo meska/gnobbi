@@ -106,6 +106,7 @@ icons! {
     MicrophoneSlash = 0xe328 "microphone-slash",
     VideoCamera = 0xe4da "video-camera",
     VideoCameraSlash = 0xe4dc "video-camera-slash",
+    MonitorArrowUp = 0xe58a "monitor-arrow-up",
 }
 
 static REGULAR: &[u8] = include_bytes!("../../../assets/fonts/Phosphor-subset.ttf");

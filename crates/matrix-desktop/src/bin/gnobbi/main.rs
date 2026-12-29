@@ -1988,6 +1988,10 @@ impl App {
             #[cfg(not(target_os = "macos"))]
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
             self.window_visible = false;
+            #[cfg(feature = "calls")]
+            for s in self.session.iter_mut().chain(self.parked.iter_mut().map(|p| &mut p.session)) {
+                s.calls.stop_share();
+            }
         }
         if let Some(tray) = &mut self.tray {
             let mut rows = Vec::new();
@@ -2112,6 +2116,8 @@ impl App {
         let ctx = ui.ctx().clone();
         // Back closes what is on top first: the viewer, then (below) the message menu, the panel, the chat.
         let key = mobile::back_key(&ctx);
+        #[cfg(feature = "calls")]
+        if key && self.session.iter_mut().chain(self.parked.iter_mut().map(|p| &mut p.session)).any(|s| s.call_video.close_full()) { return None; }
         if key && self.session.as_mut().is_some_and(|s| s.close_viewer()) { return None; }
         if key && self.session.as_mut().is_some_and(|s| s.poll_votes.take().is_some()) { return None; }
         let drag = if !(single && !self.list_open && !self.rail.any_drawer()) { None } else if key {
@@ -2275,7 +2281,8 @@ impl App {
         let name = room.map_or_else(|| "Gnobbi".to_owned(), |r| r.name.clone());
         let camera = Some(s.calls.model.camera());
         let flip = cfg!(any(target_os = "ios", target_os = "android"));
-        if let Some(press) = calls::bar(ui, &calls::Bar { name: &name, phase, camera, flip }, t) {
+        let share = matrix_desktop::call::share_available().then(|| s.calls.model.share());
+        if let Some(press) = calls::bar(ui, &calls::Bar { name: &name, phase, camera, flip, share }, t) {
             s.calls.press(press);
             ui.ctx().request_repaint();
         }

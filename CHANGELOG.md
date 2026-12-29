@@ -2,6 +2,7 @@
 
 ## Non ancora rilasciato
 
+- Videochiamate 1:1: si può condividere lo schermo o una finestra da Linux (Wayland), Mac (macOS 14 o più recente) e Windows, scelti dal selettore di sistema; «Interrompi» resta sempre nella barra della chiamata. Lo schermo condiviso dagli altri si vede su tutti i dispositivi.
 - Trascrizione su Linux, Windows e Mac meno recenti: con «Auto» un vocale breve non esce più in un'altra lingua quando il riconoscimento è incerto, e rumore o tasti senza parlato danno «Nessun parlato» invece di testo inventato.
 - Impostazioni: Trascrizione e Traduzione hanno ciascuna la sua pagina. In Traduzione c'è una riga per lingua (italiano, francese, tedesco, spagnolo, verso e dall'inglese), da scaricare o eliminare una alla volta; se c'è una sola direzione lo dice.
 - Videochiamate 1:1: nelle chiamate si vede la fotocamera dell'altro. La propria si accende e si spegne solo su Linux, dove le chiamate non sono ancora nei pacchetti.

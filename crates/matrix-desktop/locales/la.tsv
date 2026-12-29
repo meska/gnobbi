@@ -1008,6 +1008,11 @@ tab	Join	Intra
 	Turn camera off	Cameram exstingue
 	Switch camera	Cameram muta
 	Camera not available	Camera praesto non est
+	Share screen	Scrinium communica
+	You're sharing your screen	Scrinium tuum communicas
+	Screen not shared	Scrinium non communicatum
+	Sharing ended	Communicatio finita est
+	Shared screen	Scrinium communicatum
 	End call	Vocationem fini
 	Call failed	Vocatio defecit
 	Someone can't be reached	Aliquis attingi non potest
