@@ -18,7 +18,7 @@ async fn page_to_root(client: &matrix_sdk::Client, scope: &RoomScope, account: A
     for _ in 0..16 {
         let (mut out, mut results) = crate::bounded(std::num::NonZeroUsize::new(4).unwrap());
         let mut views = ViewRequests::new();
-        let request = crate::history::HistoryRequest { tag: views.start(scope.clone()).unwrap(), before: next.clone(), open: next.is_none(), until: None };
+        let request = crate::history::HistoryRequest { tag: views.start(scope.clone()).unwrap(), before: next.clone(), open: next.is_none() };
         assert!(crate::room_sync::serve_history(client, &timelines, account, request, &mut out).await);
         // `serve_history` has answered when it returns: what it sent is in the channel, nothing is waited for by the clock.
         // The first emission is the cache one (never the network), the last has the root's count read to its end.
@@ -267,7 +267,7 @@ fn history_crosses_a_long_thread_body() {
             let (mut next, mut seen, mut found) = (None::<String>, Vec::new(), false);
             for _ in 0..16 {
                 let (mut out, mut results) = crate::bounded(std::num::NonZeroUsize::new(4).unwrap());
-                let request = crate::history::HistoryRequest { tag: views.start(scope.clone()).unwrap(), before: next.clone(), open: false, until: None };
+                let request = crate::history::HistoryRequest { tag: views.start(scope.clone()).unwrap(), before: next.clone(), open: false };
                 assert!(crate::room_sync::serve_history(&client, &timelines, account, request, &mut out).await);
                 let mut end = false;
                 while let Ok(r) = results.try_recv() {

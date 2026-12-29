@@ -943,7 +943,6 @@ fn disposable_timeline_worker_routes_history_beside_sync() {
                     tag,
                     before: None,
                     open: false,
-                    until: None,
                 })
                 .await
                 .is_ok()

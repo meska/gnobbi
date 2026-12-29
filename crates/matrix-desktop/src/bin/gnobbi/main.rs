@@ -4690,10 +4690,10 @@ mod tests {
         assert!(passes <= 2 * 20, "{passes} passes in 20 s without input: the app repaints while idle");
     }
 
-    /// A tap on a pin far back: one request goes to that event (however often it is tapped), the wait is on screen
-    /// while it runs, and a message that is not there ends in the one-line error.
+    /// A tap on a pin far back: the wait is on screen while its own view is opened, and a message that is not there
+    /// ends in the one-line error. (What is asked, and once, is tested with the session.)
     #[test]
-    fn a_jump_out_of_memory_asks_once_shows_the_wait_and_reports_a_miss() {
+    fn a_jump_out_of_memory_shows_the_wait_and_reports_a_miss() {
         use eframe::App as _;
         use matrix_domain::{AccountId, RoomId, RoomScope};
         use matrix_engine::{RoomInfo, RoomListDiff, RoomSummary};
@@ -4706,8 +4706,9 @@ mod tests {
         session.sidebar = matrix_desktop::Sidebar::connected(AccountId::new(1));
         let scope = RoomScope { account_id: AccountId::new(1), room_id: RoomId::new("!a:t.invalid") };
         session.sidebar.apply_diff(RoomListDiff::Upsert(Box::new(RoomSummary { scope: scope.clone(), name: "Recipes".into(), unread: 0, info: RoomInfo { joined_members: 2, ..Default::default() } })));
-        session.rest_in_with(&scope, 300, Some("$oldest-loaded".into()));
-        let (mut requests, mut results) = session.capture_history();
+        session.rest_in(&scope, 300);
+        session.draft_scope = Some(scope.clone());
+        let (_requests, _results) = session.capture_history();
         let mut app = App::new(None, dir.join("root"), None, None, false);
         app.session = Some(session);
         let ctx = crate::icons::test_context();
@@ -4734,23 +4735,11 @@ mod tests {
             v
         };
         texts(&mut app);
-        // The read of the room's tail at opening is answered, so older history can be asked for.
-        while let Ok(r) = requests.try_recv() {
-            let tag = r.tag;
-            results.try_send(matrix_engine::history::HistoryResult { tag: tag.clone(), page: Ok(matrix_engine::history::HistoryPage { tag, events: vec![], next: None, local: vec![] }) }).map_err(|_| ()).unwrap();
-        }
         texts(&mut app);
-        let tap = |app: &mut App| app.session.as_mut().unwrap().jump_to("$pinned-old");
-        tap(&mut app);
-        texts(&mut app);
-        tap(&mut app);
+        app.session.as_mut().unwrap().jump_to("$pinned-old");
         let shown = texts(&mut app);
-        let request = requests.try_recv().expect("a page is asked");
-        assert_eq!(request.until.as_ref().map(|e| e.as_str()), Some("$pinned-old"));
-        assert!(requests.try_recv().is_err(), "the second tap asks nothing more");
         assert!(shown.iter().any(|t| t == i18n::t("Loading messages…")), "no sign of the wait: {shown:?}");
-        let tag = request.tag;
-        results.try_send(matrix_engine::history::HistoryResult { tag, page: Err(matrix_engine::history::HistoryError::Unavailable) }).map_err(|_| ()).unwrap();
+        app.session.as_mut().unwrap().answer_event(Err(matrix_engine::date_jump::DateError::NoMessage));
         let shown = texts(&mut app);
         assert!(shown.iter().any(|t| t == i18n::t("Message not available")), "the miss is silent: {shown:?}");
     }

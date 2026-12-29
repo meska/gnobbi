@@ -253,3 +253,98 @@ fn disposable_date_jump_of_a_late_member_opens_what_they_can_read() {
         assert_eq!(view.expect("open").0, seen.0);
     });
 }
+
+impl DateFixture {
+    async fn open_event(&self, event: &str) -> Result<crate::date_jump::DateView, crate::date_jump::DateError> {
+        let command = crate::operations::OperationCommand::OpenEvent { scope: self.scope.clone(), event: matrix_domain::EventId::new(event), request: 0 };
+        match self.run(command).await {
+            crate::operations::OperationResult::DateView { result, .. } => result,
+            _ => panic!("wrong answer"),
+        }
+    }
+}
+
+/// «Go to message» far back (pin, quote, search hit, link, gallery): the chat around the event, nothing in between.
+#[test]
+#[ignore = "requires disposable homeserver; needs the external test harness (not in this repo)"]
+fn disposable_date_jump_to_a_message_far_back_skips_the_history_between() {
+    use crate::date_jump::DateError;
+    runtime().block_on(async {
+        let f = DateFixture::new(680, serde_json::json!([])).await;
+        let far: usize = std::env::var("QA_FAR").ok().and_then(|n| n.parse().ok()).unwrap_or(400);
+        let mut sent = Vec::new();
+        for i in 0..60 {
+            sent.push(f.text(&format!("old{i:02}")).await);
+        }
+        let target = sent[30].clone();
+        for i in 0..far {
+            f.put("m.room.message", serde_json::json!({"msgtype":"m.text","body":format!("new{i}")})).await;
+        }
+        f.client.sync_once(matrix_sdk::config::SyncSettings::default()).await.unwrap();
+        let asked = std::time::Instant::now();
+        let view = f.open_event(&target.0).await.expect("open");
+        println!("JUMP far={far} took={:?} rows={}", asked.elapsed(), view.events.len());
+        assert_eq!(view.target.as_str(), target.0);
+        let bodies = date_bodies(&view);
+        assert!(bodies.contains(&"old30".to_owned()) && bodies.contains(&"old29".to_owned()) && bodies.contains(&"old31".to_owned()), "{bodies:?}");
+        assert!(!view.at_end && bodies.len() < 150, "not the history in between: {}", bodies.len());
+        let newer = f.page(true).await;
+        assert!(date_bodies(&newer).len() > bodies.len(), "scrolls down");
+        let older = f.page(false).await;
+        assert!(date_bodies(&older).contains(&"old00".to_owned()), "scrolls up");
+
+        assert_eq!(f.open_event("$nothing:matrix-desktop.test").await.err(), Some(DateError::NoMessage));
+        room_request(&f.config, "alice", reqwest::Method::PUT, &format!("rooms/{}/redact/{}/redact-1", f.room, sent[10].0), serde_json::json!({})).await;
+        assert_eq!(f.open_event(&sent[10].0).await.err(), Some(DateError::NoMessage), "a deleted message");
+    });
+}
+
+/// A pinned reply of a thread: the thread around it, and not taken for the live end of the room.
+#[test]
+#[ignore = "requires disposable homeserver; needs the external test harness (not in this repo)"]
+fn disposable_date_jump_to_a_reply_in_a_thread() {
+    runtime().block_on(async {
+        let f = DateFixture::new(690, serde_json::json!([])).await;
+        let root = f.text("root").await;
+        let mut replies = Vec::new();
+        for i in 0..5 {
+            replies.push(f.put("m.room.message", serde_json::json!({"msgtype":"m.text","body":format!("reply {i}"),"m.relates_to":{"rel_type":"m.thread","event_id":root.0}})).await);
+        }
+        for i in 0..80 {
+            f.text(&format!("after{i}")).await;
+        }
+        f.client.sync_once(matrix_sdk::config::SyncSettings::default()).await.unwrap();
+        let view = f.open_event(&replies[2].0).await.expect("open");
+        let bodies = date_bodies(&view);
+        assert_eq!(view.target.as_str(), replies[2].0);
+        assert!(view.events.iter().any(|e| e.event_id.as_str() == replies[2].0), "the reply is a row: {bodies:?}");
+        assert!(!view.at_end, "the end of a thread is not the live end of the room");
+    });
+}
+
+/// An old encrypted message on a new device: its key comes from the backup.
+#[test]
+#[ignore = "requires disposable homeserver; needs the external test harness (not in this repo)"]
+fn disposable_date_jump_to_an_encrypted_message_with_the_key_from_the_backup() {
+    runtime().block_on(async {
+        let mut f = DateFixture::new(700, serde_json::json!([{"type":"m.room.encryption","state_key":"","content":{"algorithm":"m.megolm.v1.aes-sha2"}}])).await;
+        f.client.encryption().wait_for_e2ee_initialization_tasks().await;
+        f.client.sync_once(matrix_sdk::config::SyncSettings::default()).await.unwrap();
+        let key = f.client.encryption().recovery().enable().wait_for_backups_to_upload().await.unwrap();
+        let room = f.client.get_room(&matrix_sdk::ruma::RoomId::parse(&f.room).unwrap()).unwrap();
+        use matrix_sdk::ruma::events::room::message::RoomMessageEventContent as Msg;
+        let target = room.send(Msg::text_plain("old secret")).await.unwrap().response.event_id;
+        for i in 0..60 {
+            room.send(Msg::text_plain(format!("later {i}"))).await.unwrap();
+        }
+        f.client.encryption().backups().wait_for_steady_state().await.unwrap();
+        // Another device of the same account: it has the recovery secrets and none of the room keys.
+        f.client = login(&f.config, "alice", 701).await.client.unwrap();
+        f.client.encryption().wait_for_e2ee_initialization_tasks().await;
+        f.client.sync_once(matrix_sdk::config::SyncSettings::default()).await.unwrap();
+        f.client.encryption().recovery().recover(&key).await.unwrap();
+        f.scope.account_id = AccountId::new(700);
+        let view = f.open_event(target.as_str()).await.expect("open");
+        assert!(date_bodies(&view).contains(&"old secret".to_owned()), "{:?}", date_bodies(&view));
+    });
+}

@@ -572,10 +572,6 @@ pub struct Session {
     pub pins: matrix_domain::pinned::PinnedList,
     pub pins_may: bool,
     pub pins_open: bool,
-    /// Pages of history loaded since the current jump began (see `jump_gave_up`).
-    jump_pages: u8,
-    /// The jump `jump_pages` counts for: another one starts again from 0.
-    jump_counted: Option<EventId>,
     /// Messages of every room that match the room list's search field, and the term already sent for them.
     pub all_search: matrix_engine::operations::MessageSearchState,
     /// Since when `all_search` has been searching: the ghost rows of «Messaggi» fade in from it.
@@ -957,8 +953,6 @@ impl Session {
             pins: Default::default(),
             pins_may: false,
             pins_open: false,
-            jump_pages: 0,
-            jump_counted: None,
             all_search: matrix_engine::operations::MessageSearchState::Idle,
             search_wait: Default::default(),
             all_sent: String::new(),
@@ -1468,7 +1462,7 @@ impl Session {
         }
     }
 
-    /// Goes to a message of the open room, loading history until it is there (as a reply's quote does).
+    /// Goes to a message of the open room (as a reply's quote does): scrolled to when loaded, else opened on its own.
     pub fn jump_to(&mut self, event: &str) {
         self.search_jump = Some((EventId::new(event), false));
         self.jump_term = None;
@@ -2223,7 +2217,6 @@ impl Session {
             }
             if !live {
                 self.heights.restore_wait.0 = self.heights.restore_wait.0.saturating_add(1);
-                self.jump_pages = self.jump_pages.saturating_add(1);
                 // The next request waits for a frame drawn after this page: no chain from a stale position.
                 (self.first_visible, self.near_top) = (usize::MAX, false);
             }
@@ -2239,28 +2232,20 @@ impl Session {
         if self.pending.is_none() && !self.date_view() {
             self.pending = self.history.refresh();
         }
-        let jumping = self.search_jump.as_ref().map(|(id, _)| id.clone());
-        if jumping != self.jump_counted {
-            self.jump_pages = 0;
-            self.jump_counted = jumping;
-        }
         let link_waited = self.link_started.map(|t| t.elapsed());
         if self.tap_jump.as_ref().is_some_and(|(tapped, _)| self.search_jump.as_ref().is_none_or(|(id, _)| id != tapped)) {
             self.tap_jump = None;
         }
-        if let Some((id, _)) = &self.search_jump {
-            let found = self.messages.as_ref().is_some_and(|m| m.events().iter().any(|e| e.id.id == TimelineId::Server(id.clone())));
-            let link = self.link_jump.as_ref() == Some(id);
-            let unavailable = match &self.tap_jump {
-                Some((_, since)) => tap_unavailable(self.history.status(), found, since.elapsed()),
-                None => jump_unavailable(self.history.status(), self.jump_pages, found, link_waited.filter(|_| link)),
-            };
-            if unavailable {
-                self.search_jump = None;
-                self.jump_term = None;
-                self.notice = Some(i18n::t(match (link, link_waited.is_some_and(link_expired)) { (true, true) => "Link timed out", (true, false) => "Message not found or inaccessible", _ => "Message not available" }).to_owned());
-                if link { (self.link_jump, self.link_started) = (None, None); }
-                if self.tap_jump.is_some() { self.tap_failed(true, "Message not available"); }
+        if let Some((id, _)) = self.search_jump.clone() {
+            let found = self.messages.as_ref().is_some_and(|m| m.row(&id).is_some());
+            // A tapped notification is often newer than what has synced: the sync gets a moment to bring it.
+            let waits = self.tap_jump.as_ref().is_some_and(|(_, since)| since.elapsed() < TAP_SYNC_WAIT);
+            if self.tap_jump.as_ref().is_some_and(|(_, since)| tap_unavailable(self.history.status(), found, since.elapsed())) {
+                (self.search_jump, self.jump_term) = (None, None);
+                self.notice = Some(i18n::t("Message not available").to_owned());
+                self.tap_failed(true, "Message not available");
+            } else if !found && !waits && self.messages.is_some() && !self.date_view() && self.history.status() != matrix_desktop::HistoryStatus::Loading {
+                self.open_event(id);
             }
         }
         if self.link_check.is_some() && link_waited.is_some_and(link_expired) {
@@ -2282,7 +2267,7 @@ impl Session {
             let failed = older && self.history.older_failed() && !self.unread_pending() && self.search_jump.is_none();
             if !failed { self.viewer_failed_at = None; } // a stale pause would wake the UI at every frame
             let retry = failed && self.viewer_failed_at.get_or_insert_with(std::time::Instant::now).elapsed() >= viewer_retry_pause(self.viewer_retries);
-            self.pending = if self.unread_pending() { self.unread_history_step() } else if let Some((id, _)) = &self.search_jump { self.history.load_older_for_jump(id) } else if retry { self.history.load_older() } else { self.history.load_older_near_top(self.near_top || older, if older { 0 } else { self.first_visible }) };
+            self.pending = if self.unread_pending() { self.unread_history_step() } else if retry { self.history.load_older() } else { self.history.load_older_near_top(self.near_top || older, if older { 0 } else { self.first_visible }) };
             if retry { (self.viewer_failed_at, self.viewer_retries) = (None, self.viewer_retries.saturating_add(1)); } // counted even when nothing is sent
             if older && self.pending.is_some() { self.viewer_asked_at = Some(std::time::Instant::now()); }
         }
@@ -2314,6 +2299,14 @@ impl Session {
         let tag = self.history.select(Some(scope.clone())).expect("request").tag;
         self.history.apply(HistoryResult { tag: tag.clone(), page: Ok(HistoryPage { tag, events: vec![], next, local: vec![] }) });
         self.messages = Some(DemoHistory::new(scope.clone(), rows));
+    }
+
+    /// The engine's answer to the message being opened.
+    #[cfg(test)]
+    pub fn answer_event(&mut self, result: Result<matrix_engine::date_jump::DateView, matrix_engine::date_jump::DateError>) {
+        let scope = self.draft_scope.clone().expect("room");
+        let request = self.date.request();
+        assert!(self.handle_result(OperationResult::DateView { scope, request, result }));
     }
 
     /// The open room's history requests go to the returned end instead of the engine.
@@ -3883,7 +3876,7 @@ impl Session {
         found
     }
 
-    /// A link to an event: one SDK fetch of it first (an event that is not there costs no page); when it exists the search's loop pages back (SDK) to it, within `LINK_LIMIT`.
+    /// A link to an event: one SDK fetch of it first (an event that is not there opens nothing), then the jump.
     pub fn open_link_event(&mut self, scope: matrix_domain::RoomScope, event: &str) {
         self.jump_term = None;
         self.link_jump = Some(EventId::new(event));
@@ -5944,11 +5937,11 @@ mod viewer_paging_tests;
 #[cfg(test)]
 mod viewer_anim_tests;
 
-/// A jump to a message that is not in memory pages the history in (same path for search, quotes and «Last read»); it ends at the start of the history, on a failed page, or after this many pages.
 /// How long a tapped hit waits for its room to show in the list of the account that just came forward.
 const HIT_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
-const JUMP_MAX_PAGES: u8 = 40;
-/// A link's jump (its event is known to exist) is bounded by time, not pages: end of history, a failed page or this long since the open.
+/// How long a tapped notification waits for the sync before its message is opened on its own.
+const TAP_SYNC_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+/// A tapped notification and the check of a link's event give up after this.
 const LINK_LIMIT: std::time::Duration = std::time::Duration::from_secs(45);
 impl Session {
     /// Time left until the link's jump hits `LINK_LIMIT` (the repaint that lets the error line out on an idle UI).
@@ -5967,23 +5960,9 @@ fn click_wait_over(since: &mut std::time::Instant, now: std::time::Instant, list
     }
     now.duration_since(*since) >= LINK_LIMIT
 }
-fn jump_gave_up(status: matrix_desktop::HistoryStatus, pages: u8) -> bool {
-    matches!(status, matrix_desktop::HistoryStatus::Start | matrix_desktop::HistoryStatus::Failed) || pages >= JUMP_MAX_PAGES
-}
-
 /// A tapped notification is often newer than what has synced: only a failed page or the time limit gives up.
 fn tap_unavailable(status: matrix_desktop::HistoryStatus, found: bool, waited: std::time::Duration) -> bool {
     !found && (matches!(status, matrix_desktop::HistoryStatus::Failed) || link_expired(waited))
-}
-
-/// The one-line error: the paging is over and the target still is not in memory (a target already in memory never errors).
-/// `link_waited`: time since the open of a link's jump (no page cap then, only `LINK_LIMIT`).
-fn jump_unavailable(status: matrix_desktop::HistoryStatus, pages: u8, found: bool, link_waited: Option<std::time::Duration>) -> bool {
-    use matrix_desktop::HistoryStatus::{Failed, Start};
-    !found && match link_waited {
-        Some(w) => matches!(status, Start | Failed) || link_expired(w),
-        None => jump_gave_up(status, pages),
-    }
 }
 
 /// A saved position whose row is not loaded: wait for the saved page and the full one (both can come after the first), page back up to a cap, give up when history ends or fails.
@@ -6118,42 +6097,6 @@ mod members_block_tests {
 mod stale_tests {
     use super::*;
 
-    #[test]
-    fn a_jump_to_a_message_out_of_memory_pages_then_lands_or_says_not_available() {
-        use matrix_desktop::HistoryStatus::*;
-        // «Last read» on a receipt not in memory: keep paging, no notice yet
-        assert!(!jump_unavailable(More, 0, false, None) && !jump_unavailable(Loading, 3, false, None));
-        // a page brought it in: the jump lands, no notice even if the paging is over
-        assert!(!jump_unavailable(More, 1, true, None) && !jump_unavailable(Start, 9, true, None));
-        // history ended, failed or hit the page cap without it: «Message not available»
-        assert!(jump_unavailable(Start, 9, false, None) && jump_unavailable(Failed, 1, false, None) && jump_unavailable(More, JUMP_MAX_PAGES, false, None));
-        // receipt already in memory: unchanged, never an error
-        assert!(!jump_unavailable(More, 0, true, None));
-    }
-
-    #[test]
-    fn a_link_jump_is_bounded_by_time_not_by_pages() {
-        use matrix_desktop::HistoryStatus::*;
-        let s = std::time::Duration::from_secs;
-        // an event that exists but is deeper than the search's page cap: keep paging
-        assert!(!jump_unavailable(More, JUMP_MAX_PAGES + 50, false, Some(s(5))));
-        // a page that never answers: the one-line error when the time is up
-        assert!(!jump_unavailable(Loading, 1, false, Some(s(44))));
-        assert!(jump_unavailable(Loading, 1, false, Some(s(45))));
-        assert!(LINK_LIMIT < s(60), "the error comes inside the minute");
-        // the end of history or a failed page still end it at once
-        assert!(jump_unavailable(Start, 1, false, Some(s(1))) && jump_unavailable(Failed, 1, false, Some(s(1))));
-        assert!(!jump_unavailable(Loading, 1, true, Some(s(99))), "found: never an error");
-    }
-
-    #[test]
-    fn a_jump_pages_until_the_start_a_failure_or_the_page_limit() {
-        use matrix_desktop::HistoryStatus::*;
-        assert!(!jump_gave_up(More, 0), "event not in memory: keep paging");
-        assert!(!jump_gave_up(Loading, JUMP_MAX_PAGES - 1));
-        assert!(jump_gave_up(More, JUMP_MAX_PAGES), "limit reached: the one-line error");
-        assert!(jump_gave_up(Start, 1) && jump_gave_up(Failed, 1));
-    }
     use matrix_engine::operations::SearchState as S;
 
     #[test]

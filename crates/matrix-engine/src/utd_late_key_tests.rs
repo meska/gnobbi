@@ -164,7 +164,7 @@ fn utd_late_key(via_backup: bool) {
         let mut views = ViewRequests::new();
         let mut read = async |open: bool| -> Option<HistoryEvent> {
             let tag = views.start(scope.clone()).unwrap();
-            commands.send(HistoryRequest { tag, before: None, open, until: None }).await.ok()?;
+            commands.send(HistoryRequest { tag, before: None, open }).await.ok()?;
             let result = tokio::time::timeout(Duration::from_secs(15), history.recv()).await.ok()??;
             let page = result.page.ok()?;
             page.events.into_iter().find(|e| e.event_id.as_str() == m1.as_str())

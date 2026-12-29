@@ -1,4 +1,4 @@
-//! «Go to date»: the calendar of the room search and the chat it opens on the chosen day. The day's chat takes the place of the
+//! «Go to date» (the calendar of the room search) and «Go to message»: the chat they open takes the place of the
 //! live one in `Session::messages`; the live history waits, and leaving reads the room again.
 use super::Session;
 use crate::{avatar::Avatar, calendar};
@@ -23,6 +23,8 @@ pub struct GoDate {
     pub calendar: Option<calendar::Calendar>,
     /// A chosen day whose chat is on its way.
     pub opening: Option<RoomScope>,
+    /// The message `opening` is for («Go to message»); `None` for a day.
+    focus: Option<EventId>,
     /// The latest day or page asked: only its answer is taken. It outlives the room (see `Session`'s reset).
     request: u64,
     /// The chat shows a day's view.
@@ -32,6 +34,11 @@ pub struct GoDate {
 }
 
 impl GoDate {
+    #[cfg(test)]
+    pub(super) fn request(&self) -> u64 {
+        self.request
+    }
+
     /// Another room: all forgotten but the count of what was asked.
     pub(super) fn reset(&mut self) {
         *self = Self { request: self.request, ..Default::default() };
@@ -125,13 +132,24 @@ impl Session {
         if one_column {
             (self.search_open, self.thread) = (false, None);
         }
-        self.date.opening = Some(scope.clone());
+        (self.date.opening, self.date.focus) = (Some(scope.clone()), None);
         self.date.request += 1;
         // A page of the day being left is no longer waited for.
         if let Some(view) = &mut self.date.view {
             view.paging = None;
         }
         self.op_queue.push(OperationCommand::OpenDate { scope, since_ms: days::day_start_ms(&chrono::Local, date), request: self.date.request });
+    }
+
+    /// A jump to a message that is not loaded: its own view, with nothing read between it and the live chat.
+    pub(super) fn open_event(&mut self, event: EventId) {
+        let Some(scope) = self.draft_scope.clone() else { return };
+        if self.date.opening.is_some() && self.date.focus.as_ref() == Some(&event) {
+            return;
+        }
+        (self.date.opening, self.date.focus) = (Some(scope.clone()), Some(event.clone()));
+        self.date.request += 1;
+        self.op_queue.push(OperationCommand::OpenEvent { scope, event, request: self.date.request });
     }
 
     /// The reader scrolled a day's view: the next page at the end they reached, one at a time.
@@ -229,6 +247,11 @@ impl Session {
         if !opening && self.date.view.is_none_or(|v| v.paging.is_none()) {
             return;
         }
+        let focus = self.date.focus.take().filter(|_| opening);
+        // The message showed up meanwhile, or the reader asked for another one.
+        if focus.is_some() && self.search_jump.as_ref().map(|(id, _)| id) != focus.as_ref() {
+            return;
+        }
         let view = match result {
             Ok(view) => view,
             Err(error) => {
@@ -238,7 +261,18 @@ impl Session {
                 if error == DateError::Unsupported {
                     self.date.range = Some((scope, Some(Err(error))));
                 }
-                self.notice = Some(i18n::t(if error == DateError::NoMessage { "Message not available" } else { "Couldn't load messages" }).to_owned());
+                let link = focus.is_some() && self.link_jump == focus;
+                self.notice = Some(i18n::t(match error {
+                    DateError::NoMessage if link => "Message not found or inaccessible",
+                    DateError::NoMessage => "Message not available",
+                    _ => "Couldn't load messages",
+                }).to_owned());
+                if focus.is_some() {
+                    (self.search_jump, self.jump_term, self.link_jump, self.link_started) = (None, None, None, None);
+                    if self.tap_jump.take().is_some() {
+                        self.tap_failed(true, "Message not available");
+                    }
+                }
                 return;
             }
         };
@@ -248,7 +282,10 @@ impl Session {
             self.heights = Default::default();
             self.first_visible = usize::MAX;
             self.near_top = false;
-            if messages.events().iter().any(|e| matches!(&e.id.id, TimelineId::Server(id) if *id == view.target)) {
+            // A jump keeps its own mark (a search hit in a thread also opens the thread).
+            if self.search_jump.as_ref().is_none_or(|(id, _)| *id != view.target)
+                && messages.events().iter().any(|e| matches!(&e.id.id, TimelineId::Server(id) if *id == view.target))
+            {
                 self.search_jump = Some((EventId::new(view.target.as_str()), false));
             }
         }
@@ -480,5 +517,115 @@ mod tests {
         let answer = view(&s, &["$a1"], "$a1", false);
         s.handle_result(answer);
         assert!(!s.date_view() && s.date.opening.is_none());
+    }
+
+    fn event_opens(s: &Session) -> Vec<String> {
+        s.op_queue.iter().filter_map(|c| match c { OperationCommand::OpenEvent { event, .. } => Some(event.as_str().to_owned()), _ => None }).collect()
+    }
+
+    fn event_answer(s: &Session, result: Result<(&[&str], &str), DateError>) -> OperationResult {
+        match result {
+            Ok((ids, target)) => view(s, ids, target, false),
+            Err(e) => OperationResult::DateView { scope: scope(), request: s.date.request, result: Err(e) },
+        }
+    }
+
+    #[test]
+    fn a_message_not_loaded_opens_around_it_from_every_go_to_message() {
+        type Ask = fn(&mut Session);
+        let asks: [(&str, Ask); 3] = [
+            ("pin, quote, gallery", |s| s.jump_to("$old")),
+            ("search hit", |s| s.search_jump = Some((EventId::new("$old"), false))),
+            ("link", |s| {
+                s.link_jump = Some(EventId::new("$old"));
+                s.search_jump = Some((EventId::new("$old"), false));
+            }),
+        ];
+        for (name, ask) in asks {
+            let (mut s, mut requests, _results) = open();
+            ask(&mut s);
+            s.drive_history();
+            s.drive_history();
+            assert_eq!(event_opens(&s), ["$old"], "{name}: asked once");
+            assert!(std::iter::from_fn(|| requests.try_recv().ok()).all(|r| r.before.is_none()), "{name}: no history is paged");
+            let answer = event_answer(&s, Ok((&["$a", "$old", "$b"], "$old")));
+            s.handle_result(answer);
+            assert!(s.date_view(), "{name}");
+            assert_eq!(ids(&s), ["$a", "$old", "$b"]);
+            assert_eq!(s.search_jump, Some((EventId::new("$old"), false)));
+        }
+    }
+
+    #[test]
+    fn a_loaded_message_is_only_scrolled_to() {
+        let (mut s, ..) = open();
+        s.messages.as_mut().unwrap().prepend_server(vec![row("$here")]);
+        s.jump_to("$here");
+        s.drive_history();
+        assert!(event_opens(&s).is_empty() && s.date.opening.is_none());
+    }
+
+    #[test]
+    fn a_thread_root_far_back_still_opens_its_thread() {
+        let (mut s, ..) = open();
+        s.search_jump = Some((EventId::new("$root"), true));
+        s.drive_history();
+        let answer = event_answer(&s, Ok((&["$root"], "$root")));
+        s.handle_result(answer);
+        assert_eq!(s.search_jump, Some((EventId::new("$root"), true)));
+    }
+
+    #[test]
+    fn an_event_that_cannot_be_shown_is_one_line() {
+        for (link, line) in [(false, "Message not available"), (true, "Message not found or inaccessible")] {
+            let (mut s, ..) = open();
+            if link {
+                s.link_jump = Some(EventId::new("$gone"));
+            }
+            s.jump_to("$gone");
+            s.drive_history();
+            let answer = event_answer(&s, Err(DateError::NoMessage));
+            s.handle_result(answer);
+            s.drive_history();
+            assert_eq!(s.notice.as_deref(), Some(i18n::t(line)));
+            assert!(s.search_jump.is_none() && !s.date_view() && s.date.opening.is_none());
+            assert_eq!(event_opens(&s).len(), 1, "not asked again");
+        }
+    }
+
+    #[test]
+    fn a_later_jump_or_a_landed_one_drops_the_answer_on_its_way() {
+        let (mut s, ..) = open();
+        s.jump_to("$old");
+        s.drive_history();
+        let stale = event_answer(&s, Ok((&["$old"], "$old")));
+        // It showed up in the live chat meanwhile and the chat scrolled there.
+        s.search_jump = None;
+        s.handle_result(stale);
+        assert!(!s.date_view() && s.date.opening.is_none());
+
+        // Asked again later, then another one before the answer: each is asked, and the first answer is not taken.
+        for event in ["$old", "$other"] {
+            s.op_queue.clear();
+            s.jump_to(event);
+            s.drive_history();
+            assert_eq!(event_opens(&s), [event]);
+        }
+        let old = OperationResult::DateView { scope: scope(), request: s.date.request - 1, result: Ok(DateView { target: EventId::new("$old"), events: vec![row("$old")], reactions: Vec::new(), at_start: false, at_end: false }) };
+        s.handle_result(old);
+        assert!(!s.date_view() && s.date.opening.is_some());
+    }
+
+    #[test]
+    fn a_tapped_notification_gives_the_sync_a_moment_first() {
+        let (mut s, ..) = open();
+        let now = std::time::Instant::now();
+        s.tap_jump = Some((EventId::new("$new"), now));
+        s.search_jump = Some((EventId::new("$new"), false));
+        s.drive_history();
+        assert!(event_opens(&s).is_empty());
+        s.tap_jump = Some((EventId::new("$new"), now - std::time::Duration::from_secs(4)));
+        s.drive_history();
+        assert_eq!(event_opens(&s), ["$new"]);
     }
 }

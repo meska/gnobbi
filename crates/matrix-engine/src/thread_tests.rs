@@ -357,7 +357,7 @@ fn disposable_main_reply_echo_shows_while_the_server_is_slow_then_once() {
         let mut views = ViewRequests::new();
         let mut read = async || {
             let tag = views.start(scope.clone()).unwrap();
-            assert!(hist.send(HistoryRequest { tag, before: None, open: false, until: None }).await.is_ok());
+            assert!(hist.send(HistoryRequest { tag, before: None, open: false }).await.is_ok());
             tokio::time::timeout(std::time::Duration::from_secs(10), pages.recv()).await.ok().flatten().and_then(|r| r.page.ok())
         };
         let mut seen = false;
@@ -413,7 +413,7 @@ fn reply_echo_reaches_the_window(typing: bool) {
         let mut views = ViewRequests::new();
         let mut read = async || {
             let tag = views.start(scope.clone()).unwrap();
-            assert!(hist.send(HistoryRequest { tag, before: None, open: false, until: None }).await.is_ok());
+            assert!(hist.send(HistoryRequest { tag, before: None, open: false }).await.is_ok());
             tokio::time::timeout(std::time::Duration::from_secs(10), pages.recv()).await.ok().flatten().and_then(|r| r.page.ok())
         };
         let mut seen = false;

@@ -311,7 +311,7 @@ fn disposable_send_shows_a_local_echo_before_the_slow_server_answers() {
         // The room is opened and its start reached while the server is still quick.
         let mut read = async || {
             let tag = views.start(scope.clone()).unwrap();
-            assert!(commands.send(HistoryRequest { tag, before: None, open: false, until: None }).await.is_ok());
+            assert!(commands.send(HistoryRequest { tag, before: None, open: false }).await.is_ok());
             tokio::time::timeout(Duration::from_secs(30), pages.recv()).await.expect("page in time").expect("history route open").page.expect("page")
         };
         read().await;
@@ -377,7 +377,7 @@ fn disposable_send_queue_sticker_echo_and_retry_without_duplicates() {
     runtime().block_on(async {
         let mut read = async || {
             let tag = views.start(scope.clone()).unwrap();
-            assert!(commands.send(HistoryRequest { tag, before: None, open: false, until: None }).await.is_ok());
+            assert!(commands.send(HistoryRequest { tag, before: None, open: false }).await.is_ok());
             tokio::time::timeout(Duration::from_secs(30), pages.recv()).await.expect("page in time").expect("history route open").page.expect("page")
         };
         read().await;

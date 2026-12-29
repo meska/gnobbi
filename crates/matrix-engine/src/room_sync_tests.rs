@@ -880,14 +880,6 @@ fn members_read_of_a_huge_room() {
         }
     });
 }
-
-#[test]
-fn a_jump_stops_at_the_row_cap_or_the_time_cap() {
-    assert!(jump_continues(Duration::ZERO, JUMP_MAX_ROWS - 1));
-    assert!(!jump_continues(Duration::ZERO, JUMP_MAX_ROWS));
-    assert!(!jump_continues(JUMP_FILL, 0));
-}
-
 /// A homeserver that answers only `/sync` (the batches given, in order) and `/messages` (the page given).
 fn scripted_server(syncs: Vec<serde_json::Value>, messages: serde_json::Value) -> String {
     use std::io::{BufRead, Read, Write};

@@ -1,4 +1,5 @@
-//! «Go to date»: the standard `timestamp_to_event` endpoint (Matrix 1.6) finds where a day starts, an SDK timeline focused on
+//! A view of the chat around one message, not joined to the live one: «Go to message» (pin, quote, search hit, link,
+//! gallery) and «Go to date», where the standard `timestamp_to_event` endpoint (Matrix 1.6) finds where a day starts, an SDK timeline focused on
 //! that message shows it. Which instant a local day starts at is the app's business (`matrix_desktop::calendar`).
 use crate::history::{HistoryEvent, ReactionCount};
 use crate::media_sdk::THUMB_SIZE;
@@ -63,6 +64,7 @@ pub(crate) struct Open {
     scope: RoomScope,
     timeline: Arc<Timeline>,
     target: EventId,
+    thread: bool,
     // Kept here: a focused SDK timeline shows no «start of room» item.
     at_start: bool,
     at_end: bool,
@@ -178,17 +180,52 @@ async fn focused(room: &Room, target: &EventId) -> Result<Arc<Timeline>, DateErr
     Ok(Arc::new(timeline))
 }
 
-async fn open(room: &Room, scope: RoomScope, since_ms: u64) -> Result<Open, DateError> {
-    let target = EventId::new(first_message(room, since_ms).await?.as_str());
+/// Whether `target` can be opened; `true` when it is a reply in a thread. A deleted or unreadable one is `NoMessage`.
+async fn check(room: &Room, target: &EventId) -> Result<bool, DateError> {
+    let id = OwnedEventId::try_from(target.as_str()).map_err(|_| DateError::NoMessage)?;
+    let event = room.event(&id, None).await.map_err(|e| match &e {
+        matrix_sdk::Error::Http(http) => match http.client_api_error_kind() {
+            Some(ErrorKind::NotFound | ErrorKind::Forbidden) => DateError::NoMessage,
+            _ => DateError::Unavailable,
+        },
+        _ => DateError::Unavailable,
+    })?;
+    let event = value(&event);
+    if !event["unsigned"]["redacted_because"].is_null() {
+        return Err(DateError::NoMessage);
+    }
+    Ok(event["content"]["m.relates_to"]["rel_type"] == "m.thread")
+}
+
+/// The view around `target`; `thread`: the SDK shows its thread, whose end is not the live end of the room.
+async fn open(room: &Room, scope: RoomScope, target: EventId, thread: bool) -> Result<Open, DateError> {
     let first = focused(room, &target).await?;
     // A first page forwards: the day is read downwards, and it tells whether the live end is already here.
     let at_end = first.paginate_forwards(PAGE).await.map_err(|_| DateError::Unavailable)?;
     let timeline = focused(room, &target).await?;
-    Ok(Open { scope, timeline, target, at_start: false, at_end })
+    Ok(Open { scope, timeline, target, thread, at_start: false, at_end: at_end && !thread })
+}
+
+/// The rows, giving an unreadable target the time of its key to come from the backup (the SDK asks for it by itself,
+/// then redecrypts what the focused cache holds).
+async fn readable(room: &Room, open: &Open) -> crate::room_sync::Loaded {
+    let mut now = crate::room_sync::loaded(room, &open.timeline).await;
+    let unread = |now: &crate::room_sync::Loaded| now.rows.iter().any(|e| e.utd && e.event_id == open.target);
+    if unread(&now) && room.client().encryption().backups().are_enabled().await {
+        for _ in 0..20 {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            let Ok(timeline) = focused(room, &open.target).await else { break };
+            now = crate::room_sync::loaded(room, &timeline).await;
+            if !unread(&now) {
+                break;
+            }
+        }
+    }
+    now
 }
 
 async fn view(timelines: &Timelines, room: &Room, open: &Open) -> DateView {
-    let mut now = crate::room_sync::loaded(room, &open.timeline).await;
+    let mut now = readable(room, open).await;
     crate::threads::annotate_unread(timelines, room, &mut now.rows, true).await;
     DateView {
         target: open.target.clone(),
@@ -265,7 +302,49 @@ fn room_of(client: &Client, account: AccountId, scope: &RoomScope) -> Option<Roo
     client.get_room(&id).filter(|r| scope.account_id == account && r.state() == RoomState::Joined)
 }
 
-/// The four calendar commands of the operation worker.
+/// What a view is opened on.
+enum At {
+    Day(u64),
+    Event(EventId),
+}
+
+async fn show(client: Client, timelines: Timelines, slot: Slot, account: AccountId, scope: RoomScope, at: At, request: u64) -> OperationResult {
+    // Held for the whole open: two quick picks finish in the order they were made.
+    let mut held = slot.lock().await;
+    *held = None;
+    let result = match room_of(&client, account, &scope) {
+        Some(room) => {
+            let opening = async {
+                let (target, thread) = match at {
+                    At::Day(since_ms) => (EventId::new(first_message(&room, since_ms).await?.as_str()), false),
+                    At::Event(target) => {
+                        let thread = check(&room, &target).await?;
+                        (target, thread)
+                    }
+                };
+                open(&room, scope.clone(), target, thread).await
+            };
+            match tokio::time::timeout(DEADLINE, opening).await {
+                Ok(Ok(opened)) => {
+                    let view = view(&timelines, &room, &opened).await;
+                    // A reaction, an edit: nothing to scroll to.
+                    if view.events.iter().any(|e| e.event_id == view.target) {
+                        *held = Some(opened);
+                        Ok(view)
+                    } else {
+                        Err(DateError::NoMessage)
+                    }
+                }
+                Ok(Err(e)) => Err(e),
+                Err(_) => Err(DateError::Unavailable),
+            }
+        }
+        None => Err(DateError::Unavailable),
+    };
+    OperationResult::DateView { scope, request, result }
+}
+
+/// The calendar and «go to message» commands of the operation worker.
 pub(crate) async fn run(client: Client, timelines: Timelines, slot: Slot, account: AccountId, command: OperationCommand) -> OperationResult {
     match command {
         OperationCommand::DateRange { scope } => {
@@ -283,24 +362,8 @@ pub(crate) async fn run(client: Client, timelines: Timelines, slot: Slot, accoun
             };
             OperationResult::DayThumbs { scope, bounds, thumbs }
         }
-        OperationCommand::OpenDate { scope, since_ms, request } => {
-            // Held for the whole open: two quick picks finish in the order they were made.
-            let mut held = slot.lock().await;
-            *held = None;
-            let result = match room_of(&client, account, &scope) {
-                Some(room) => match tokio::time::timeout(DEADLINE, open(&room, scope.clone(), since_ms)).await {
-                    Ok(Ok(opened)) => {
-                        let view = view(&timelines, &room, &opened).await;
-                        *held = Some(opened);
-                        Ok(view)
-                    }
-                    Ok(Err(e)) => Err(e),
-                    Err(_) => Err(DateError::Unavailable),
-                },
-                None => Err(DateError::Unavailable),
-            };
-            OperationResult::DateView { scope, request, result }
-        }
+        OperationCommand::OpenDate { scope, since_ms, request } => show(client, timelines, slot, account, scope, At::Day(since_ms), request).await,
+        OperationCommand::OpenEvent { scope, event, request } => show(client, timelines, slot, account, scope, At::Event(event), request).await,
         OperationCommand::DatePage { scope, newer, request } => {
             let mut held = slot.lock().await;
             let result = match (room_of(&client, account, &scope), held.as_mut().filter(|o| o.scope == scope)) {
@@ -315,7 +378,7 @@ pub(crate) async fn run(client: Client, timelines: Timelines, slot: Slot, accoun
                     .await;
                     match paged {
                         Ok(Ok(reached)) => {
-                            open.at_end |= newer && reached;
+                            open.at_end |= newer && reached && !open.thread;
                             open.at_start |= !newer && reached;
                             Ok(view(&timelines, &room, open).await)
                         }

@@ -343,7 +343,13 @@ pub enum OperationCommand {
         /// Comes back with the answer: the app drops the ones it no longer waits for.
         request: u64,
     },
-    /// Older or newer messages of the view `OpenDate` opened; the answer holds the whole view again.
+    /// The chat around one event, without reading what lies between it and the live end; answered with `OperationResult::DateView`.
+    OpenEvent {
+        scope: RoomScope,
+        event: EventId,
+        request: u64,
+    },
+    /// Older or newer messages of the view `OpenDate` or `OpenEvent` opened; the answer holds the whole view again.
     DatePage {
         scope: RoomScope,
         newer: bool,
@@ -2524,7 +2530,7 @@ pub(crate) async fn load_member_rights(
         let (mut rights, redact) = member_rights(&pl, me, &target, joined);
         if joined && me != target {
             let timeline = timelines.get(&room).await.map_err(|_| OperationError::Unavailable)?;
-            // A jump onto an event the history has not loaded pages it in; but a receipt on a non-message row (the user's join event is their only
+            // A jump onto an event the history has not loaded opens its own view; but a receipt on a non-message row (the user's join event is their only
             // receipt when sliding sync sent none for an older message) draws nothing to land on: then ask the server for the real one.
             let sdk = match timeline.latest_user_read_receipt(&target).await {
                 Some((id, _)) => Some(match timeline.item_by_event_id(&id).await {
