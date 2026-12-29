@@ -80,16 +80,23 @@ fn entries(events: &[matrix_sdk::deserialized_responses::TimelineEvent], ids: &[
         .filter_map(|e| {
             let id = e.event_id()?;
             let mut entry = PinnedEntry { event_id: id.to_string(), ts: e.timestamp().map_or(0, |t| t.get().into()), ..Default::default() };
-            // An encrypted event pins without text.
-            if let Ok(T::MessageLike(M::RoomMessage(m))) = e.raw().deserialize() {
-                entry.sender = m.sender().to_string();
-                match m.as_original() {
-                    Some(m) => match edits.get(&(id.to_owned(), m.sender.clone())) {
-                        Some((_, k)) => say(&mut entry, k),
-                        None => say(&mut entry, &m.content.msgtype),
-                    },
-                    None => entry.kind = PinKind::Deleted,
+            // An encrypted event pins without text; a redacted one keeps its type and is «deleted» all the same.
+            match e.raw().deserialize() {
+                Ok(T::MessageLike(M::RoomMessage(m))) => {
+                    entry.sender = m.sender().to_string();
+                    match m.as_original() {
+                        Some(m) => match edits.get(&(id.to_owned(), m.sender.clone())) {
+                            Some((_, k)) => say(&mut entry, k),
+                            None => say(&mut entry, &m.content.msgtype),
+                        },
+                        None => entry.kind = PinKind::Deleted,
+                    }
                 }
+                Ok(T::MessageLike(M::RoomEncrypted(m))) if m.as_original().is_none() => {
+                    entry.sender = m.sender().to_string();
+                    entry.kind = PinKind::Deleted;
+                }
+                _ => {}
             }
             Some(entry)
         })
@@ -276,12 +283,15 @@ mod tests {
         let got = entries(&events, &ids);
         assert_eq!(got.iter().map(|e| (e.event_id.as_str(), e.sender.as_str(), e.text.as_str())).collect::<Vec<_>>(), [("$p", "@a:x", "due")]);
         assert!(entries(&events, &[]).is_empty());
-        let gone = matrix_sdk::deserialized_responses::TimelineEvent::from_plaintext(matrix_sdk::ruma::serde::Raw::new(&serde_json::json!({
-            "event_id": "$d", "origin_server_ts": 1, "sender": "@a:x", "type": "m.room.message", "content": {},
-            "unsigned": {"redacted_because": {"type": "m.room.redaction", "event_id": "$z", "sender": "@a:x", "origin_server_ts": 2, "content": {}}},
-        })).unwrap().cast_unchecked());
-        let ids = [EventId::parse("$d").unwrap()];
-        assert_eq!(entries(&[gone], &ids).iter().map(|e| (e.sender.as_str(), e.kind)).collect::<Vec<_>>(), [("@a:x", matrix_domain::pinned::PinKind::Deleted)]);
+        // A redacted event of an encrypted room stays `m.room.encrypted`: same answer as in a clear one.
+        for kind in ["m.room.message", "m.room.encrypted"] {
+            let gone = matrix_sdk::deserialized_responses::TimelineEvent::from_plaintext(matrix_sdk::ruma::serde::Raw::new(&serde_json::json!({
+                "event_id": "$d", "origin_server_ts": 1, "sender": "@a:x", "type": kind, "content": {},
+                "unsigned": {"redacted_because": {"type": "m.room.redaction", "event_id": "$z", "sender": "@a:x", "origin_server_ts": 2, "content": {}}},
+            })).unwrap().cast_unchecked());
+            let ids = [EventId::parse("$d").unwrap()];
+            assert_eq!(entries(&[gone], &ids).iter().map(|e| (e.sender.as_str(), e.kind)).collect::<Vec<_>>(), [("@a:x", matrix_domain::pinned::PinKind::Deleted)], "{kind}");
+        }
     }
 
     #[tokio::test]
