@@ -15,6 +15,9 @@ GGML_F16C = { value = "ON", force = true }
 # whisper.cpp declares an old CMake minimum and would keep the dynamic MSVC runtime despite crt-static.
 CMAKE_POLICY_DEFAULT_CMP0091 = "NEW"
 CMAKE_MSVC_RUNTIME_LIBRARY = "MultiThreaded"
+# Windows x64: /O2 back for C and C++ (cmake-rs drops it). MSVC only, GCC and Clang are untouched.
+# A target built before keeps the unoptimized libraries: `cargo clean` it.
+CMAKE_TOOLCHAIN_FILE_x86_64_pc_windows_msvc = { value = "packaging/windows/cmake-msvc.cmake", relative = true }
 # Intel half of the universal macOS build, cross-compiled on Apple Silicon.
 CMAKE_TOOLCHAIN_FILE_x86_64_apple_darwin = { value = "packaging/macos/cmake-x86_64.cmake", relative = true }
 # Use the NDK toolchain for CMake crates when cross-compiling Android arm64.
