@@ -28,6 +28,9 @@ fn apply_audio_session(muted: bool) {
 /// Seconds the list stays still before the videos go on.
 const SETTLE: f64 = 0.2;
 
+/// The line of a player that plays the sound of a video it cannot show.
+pub const BLIND: &str = "Video not supported";
+
 pub struct VideoUi {
     logic: Players,
     backend: Backend,
@@ -212,7 +215,7 @@ impl VideoUi {
             Surface::Inline => seen.contains(key),
             Surface::Fullscreen => full.as_deref() == Some(key),
         });
-        if polled.blind { Some("Video not supported") } else { polled.silent.then_some("Sound not supported") }
+        if polled.blind { Some(BLIND) } else { polled.silent.then_some("Sound not supported") }
     }
 
     /// The picture of a bubble's video once it plays; until then the thumbnail stays.

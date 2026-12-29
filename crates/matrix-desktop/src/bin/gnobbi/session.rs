@@ -4972,7 +4972,7 @@ impl Session {
         let seen = std::mem::take(&mut self.video_seen);
         if let Some(line) = self.video.frame(ctx, if crate::suspend::is_suspended() || covered { &[] } else { &seen }) {
             // The line above passes; a viewer with no poster keeps saying it.
-            if line == "Video not supported" && let Some(viewer) = &mut self.viewer { viewer.blind = true; }
+            if line == crate::video_ui::BLIND && let Some(viewer) = &mut self.viewer { viewer.blind = true; }
             self.notice = Some(i18n::t(line).to_owned());
         }
         // The player cannot play this clip: the error line with its button, never another app opening by itself.
@@ -6867,6 +6867,29 @@ mod leave_tests {
             let viewer = s.viewer.as_ref().expect("the viewer stays");
             assert_eq!((viewer.failed, s.file_request()), (true, None), "played_first={played_first}");
         }
+    }
+
+    /// The passing line is not enough: a viewer with no poster has to keep saying it has no pictures.
+    #[test]
+    fn a_viewer_whose_player_shows_no_pictures_keeps_saying_so() {
+        use matrix_desktop::video_backend::{Frame, Playback};
+        struct Blind;
+        impl Playback for Blind {
+            fn play(&self) {} fn pause(&self) {} fn mute(&self, _: bool) {} fn set_looping(&self, _: bool) {}
+            fn seek(&self, _: f64) {} fn position(&self) -> f64 { 0. } fn duration(&self) -> f64 { 5. }
+            fn playing(&self) -> bool { true } fn failed(&self) -> bool { false } fn ended(&self) -> bool { false }
+            fn frame(&self) -> Option<Frame> { None }
+            fn blind(&self) -> bool { true }
+        }
+        let mut s = session();
+        s.draft_scope = Some(scope("a"));
+        s.video = crate::video_ui::VideoUi::with(true, |bytes| Box::new(move |key| bytes.borrow().contains_key(key).then(|| Box::new(Blind) as Box<dyn Playback>)));
+        let event = EventId::new("$clip");
+        s.video.put(event.as_str(), vec![1u8].into());
+        s.open_viewer(event, true, "clip.mkv".into());
+        let ctx = crate::icons::test_context();
+        for _ in 0..3 { s.drive_video(&ctx); }
+        assert!(s.viewer.as_ref().expect("the viewer stays").blind);
     }
 
     /// The viewer on the first of the Videos tab's `ids`, with a player that ends when told to.

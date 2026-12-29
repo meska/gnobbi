@@ -407,7 +407,9 @@ fn h264(track: &TrackEntry, width: u16, height: u16) -> Result<Codec, &'static s
 /// needs the parameter sets (VPS 32, SPS 33, PPS 34) there; without them the sound plays alone.
 fn h265(track: &TrackEntry, width: u16, height: u16) -> Result<Codec, &'static str> {
     const BAD: &str = "video format not supported";
-    let mut private = track.codec_private().ok_or(BAD)?;
+    // A real hvcC is a few hundred bytes, a few KiB with SEI. A hostile one of empty NALs, 2 bytes each here and 24 in
+    // memory, costs hundreds of MB on the main thread: 64 KiB bounds that under 1 MB.
+    let mut private = track.codec_private().filter(|p| p.len() <= 64 << 10).ok_or(BAD)?;
     let hvcc = Hvcc::decode_body(&mut private).map_err(|_| BAD)?;
     let has = |kind| hvcc.arrays.iter().any(|a| a.nal_unit_type == kind && a.nalus.iter().any(|n| !n.is_empty()));
     if hvcc.configuration_version != 1 || ![32, 33, 34].into_iter().all(has) {
@@ -1200,6 +1202,22 @@ mod tests {
             let result = crate::vorbis_limits_tests::cheap(what, || to_mp4(&bytes, |_| true));
             assert!(result.is_err(), "{what}");
         }
+    }
+
+    /// An empty NAL is 2 bytes in the file and 24 in memory, on the main thread.
+    #[test]
+    fn an_oversized_hvcc_leaves_the_sound_without_taking_memory() {
+        let tracks = tracks_of(H265_AAC).unwrap();
+        let mut private = tracks.video.codec_private().unwrap().to_vec();
+        private[22] += 100;
+        for _ in 0..100 {
+            private.extend([39, 0xff, 0xff]);
+            private.resize(private.len() + 2 * 65535, 0);
+        }
+        let sound = laced_block(1, &[&tracks.sounds[0].data, &tracks.sounds[1].data]);
+        let bytes = mkv_of(H265_AAC, Some(&private), None, &[], &sound, &[]);
+        let (mp4, left) = crate::vorbis_limits_tests::cheap("empty NALs in the hvcC", || to_mp4_until(&bytes, |_| true, &std::sync::atomic::AtomicBool::new(false), true)).unwrap();
+        assert_eq!((left, moov(&mp4).trak.len()), (Some(Left::Picture), 1));
     }
 
     #[test]
