@@ -8,7 +8,8 @@ arch=$(uname -m)
 mkdir -p "$t/target/dist" "$t/tools"
 printf '#!/bin/sh\necho "${LD_LIBRARY_PATH:-}"\n' > "$t/target/dist/gnobbi"
 printf '#!/bin/sh\nexit 0\n' > "$t/tools/appimagetool-$arch"
-chmod 755 "$t/target/dist/gnobbi" "$t/tools/appimagetool-$arch"
+cp "$t/tools/appimagetool-$arch" "$t/target/dist/gnobbi-video-gst"
+chmod 755 "$t/target/dist/gnobbi" "$t/target/dist/gnobbi-video-gst" "$t/tools/appimagetool-$arch"
 CARGO_TARGET_DIR="$t/target" APPIMAGETOOL_DIR="$t/tools" "$root/packaging/linux/build-appimage.sh" "$t/out" >/dev/null 2>&1 || true
 d="$t/out/AppDir"; lib="$d/usr/lib/fallback"
 for f in libxkbcommon-x11.so.0 libxcb-xkb.so.1; do

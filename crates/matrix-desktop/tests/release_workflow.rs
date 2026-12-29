@@ -36,6 +36,18 @@ fn linux_is_built_once_per_architecture_on_the_oldest_supported_ubuntu() {
     assert!(!workflow.contains(concat!("glibc", "235")));
 }
 
+// Without the helper pinned in at build time the in-app video player of a Linux package is never available.
+#[test]
+fn linux_packages_pin_the_video_helper_and_are_checked() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../.github/workflows/release.yml");
+    let linux = job(&fs::read_to_string(path).unwrap(), "linux");
+    let helper = linux.find("-p gnobbi-video-gst").expect("the helper is not built");
+    let pin = linux.find("export GNOBBI_VIDEO_HELPER_LEN GNOBBI_VIDEO_HELPER_SHA256").expect("no pin");
+    let app = linux.find("-p matrix-desktop").unwrap();
+    assert!(helper < pin && pin < app);
+    assert!(linux.contains("check-package.sh dist/*.AppImage dist/*.tar.gz"));
+}
+
 #[test]
 fn msix_is_a_workflow_artifact_but_not_a_release_asset() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../.github/workflows/release.yml");

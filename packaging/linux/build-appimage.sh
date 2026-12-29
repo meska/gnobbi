@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds Gnobbi-<architecture>.AppImage from the dist binary (cargo build --profile dist -p matrix-desktop --features linux-vault,stt-whisper).
+# Builds Gnobbi-<architecture>.AppImage from the dist binaries: gnobbi and the video helper it was pinned to (README, "Linux video helper").
 # The binary's direct libraries are base-system ones and GPU/Wayland/Vulkan libs are dlopen'd from the host. Only
 # libxkbcommon-x11 (dlopen'd for X11 windows, absent on minimal hosts) is bundled, as a fallback for hosts without it.
 # Usage: packaging/linux/build-appimage.sh [output-dir]   (needs mksquashfs; appimagetool is fetched once into $APPIMAGETOOL_DIR)
@@ -13,6 +13,8 @@ NAME=Gnobbi-$arch.AppImage
 out=${1:-$root/artifacts/appimage}
 bin="${CARGO_TARGET_DIR:-$root/target}/dist/gnobbi"
 [ -x "$bin" ] || { echo "build first: cargo build --locked -p matrix-desktop --features linux-vault,stt-whisper --profile dist" >&2; exit 1; }
+helper="${bin%/*}/gnobbi-video-gst"
+[ -x "$helper" ] || { echo "build first: cargo build --locked -p gnobbi-video-gst --profile dist" >&2; exit 1; }
 command -v mksquashfs >/dev/null || { echo "mksquashfs (squashfs-tools) is required" >&2; exit 1; }
 tooldir=${APPIMAGETOOL_DIR:-$HOME/.local/share/appimagetool}; tool="$tooldir/appimagetool-$arch"
 if [ ! -x "$tool" ]; then
@@ -25,6 +27,7 @@ mkdir -p "$d/usr/bin" "$d/usr/share/metainfo" "$d/usr/share/applications"
 for s in 16 32 64 128 256 512; do mkdir -p "$d/usr/share/icons/hicolor/${s}x${s}/apps"; cp "$src/icon-$s.png" "$d/usr/share/icons/hicolor/${s}x${s}/apps/$APP_ID.png"; done
 cp "$src/icon-512.png" "$d/$APP_ID.png"
 cp "$bin" "$d/usr/bin/gnobbi"
+cp "$helper" "$d/usr/bin/gnobbi-video-gst" # byte for byte: gnobbi pins its length and SHA-256
 cp "$src/$APP_ID.desktop" "$d/$APP_ID.desktop"; cp "$src/$APP_ID.desktop" "$d/usr/share/applications/"
 cp "$src/$APP_ID.metainfo.xml" "$d/usr/share/metainfo/"
 # Own licences and the third-party dependency notices ship with the package.

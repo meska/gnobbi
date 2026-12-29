@@ -1064,9 +1064,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## AppImage package
+## Linux packages (AppImage and tar.gz)
 
-The Linux AppImage bundles only the application binary (which embeds the font above), its desktop entry, metadata and icons (own assets). No system libraries are bundled; GPU, Wayland and Vulkan libraries come from the host. The AppImage file embeds the upstream type 2 runtime from the AppImage project (MIT; it statically links squashfuse, BSD-2-Clause, and libfuse, LGPL-2.1-or-later): https://github.com/AppImage/type2-runtime
+Both contain the application binary (which embeds the font above) and Gnobbi's own video helper `gnobbi-video-gst` (MIT OR Apache-2.0); the AppImage adds the desktop entry, metadata and icons (own assets) and, for hosts that lack them, `libxkbcommon-x11` and `libxcb-xkb` from Ubuntu (MIT-style licences, copyright files in `usr/share/doc/gnobbi/`). The helper links dynamically to the GStreamer installed on the system (LGPL-2.1-or-later): neither package contains a GStreamer library, plugin or codec. GPU, Wayland and Vulkan libraries come from the host. The AppImage file embeds the upstream type 2 runtime from the AppImage project (MIT; it statically links squashfuse, BSD-2-Clause, and libfuse, LGPL-2.1-or-later): https://github.com/AppImage/type2-runtime
 
 ## App icons
 
