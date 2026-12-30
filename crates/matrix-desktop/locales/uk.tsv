@@ -929,6 +929,8 @@ emoji	Pin	Кнопка
 	Test	Перевірити
 	Testing…	Триває перевірка…
 	Call server	Сервер дзвінків
+	Front camera	Фронтальна камера
+	Rear camera	Основна камера
 	Call test	Перевірка виклику
 	Test tone sent and received through LiveKit	Тестовий сигнал надіслано й отримано через LiveKit
 	The homeserver did not answer	Homeserver не відповів

@@ -1242,6 +1242,8 @@ emoji	Pin	Булавка
 	Test	Проверить
 	Testing…	Идёт проверка…
 	Call server	Сервер звонков
+	Front camera	Фронтальная камера
+	Rear camera	Основная камера
 	Call test	Проверка звонка
 	Test tone sent and received through LiveKit	Тестовый сигнал отправлен и получен через LiveKit
 	The homeserver did not answer	Homeserver не ответил

@@ -1087,6 +1087,8 @@ tab	Join	Vien drento
 	Test	Próa
 	Testing…	Drio proar…
 	Call server	Server de le ciamade
+	Front camera	Fotocamera davanti
+	Rear camera	Fotocamera de drio
 	Call test	Próa ciamada
 	Test tone sent and received through LiveKit	Ton de próa mandà e ricevùo co LiveKit
 	The homeserver did not answer	L'homeserver no 'l ga rispòsto

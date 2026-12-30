@@ -778,6 +778,8 @@ tab	Join	참여
 	Test	테스트
 	Testing…	테스트 중…
 	Call server	통화 서버
+	Front camera	전면 카메라
+	Rear camera	후면 카메라
 	Call test	통화 테스트
 	Test tone sent and received through LiveKit	LiveKit을 통해 테스트 음을 보내고 받았습니다
 	The homeserver did not answer	홈서버가 응답하지 않았습니다

@@ -1,6 +1,6 @@
 //! The camera on Linux, through GStreamer.
 //! shortcut: `gst-launch-1.0` as a process, so nothing links GStreamer and a failing driver takes
-//! only itself down; fixed 640x480. A linked pipeline when a device list or a resolution is wanted.
+//! only itself down; fixed 640x480. A linked pipeline when a resolution is wanted.
 
 use std::io::Read;
 use std::process::{Child, Command, Stdio};
@@ -12,6 +12,27 @@ use super::{Feed, HEIGHT, WIDTH};
 
 /// The process runs while this lives.
 pub(super) struct Device(Child);
+
+/// The V4L2 capture devices; the other nodes of a device (metadata) have an `index` above 0.
+/// shortcut: a camera only PipeWire knows is not listed, it still works as the default.
+pub(super) fn cameras() -> Vec<(String, String)> {
+    let Ok(nodes) = std::fs::read_dir("/sys/class/video4linux") else {
+        return Vec::new();
+    };
+    let mut found: Vec<(u32, String)> = nodes
+        .flatten()
+        .filter_map(|node| {
+            let n = node.file_name().to_str()?.strip_prefix("video")?.parse().ok()?;
+            let read = |file| std::fs::read_to_string(node.path().join(file)).ok();
+            (read("index")?.trim() == "0").then_some((n, read("name")?.trim().to_owned()))
+        })
+        .collect();
+    found.sort();
+    found
+        .into_iter()
+        .map(|(n, name)| (format!("v4l2src device=/dev/video{n}"), name))
+        .collect()
+}
 
 pub(super) fn start(source: &str, _back: bool, feed: Arc<Feed>) -> std::io::Result<Device> {
     let caps = format!(

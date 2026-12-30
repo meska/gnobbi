@@ -929,6 +929,8 @@ emoji	Pin	Кабърче
 	Test	Проба
 	Testing…	Проверка…
 	Call server	Сървър за обаждания
+	Front camera	Предна камера
+	Rear camera	Задна камера
 	Call test	Проба на обаждане
 	Test tone sent and received through LiveKit	Пробният тон е изпратен и получен през LiveKit
 	The homeserver did not answer	Homeserver сървърът не отговори

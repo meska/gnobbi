@@ -1087,6 +1087,8 @@ tab	Join	Intra
 	Test	Proba
 	Testing…	Probatur…
 	Call server	Servitor vocationum
+	Front camera	Camera anterior
+	Rear camera	Camera posterior
 	Call test	Proba vocationis
 	Test tone sent and received through LiveKit	Sonus probationis per LiveKit missus et receptus est
 	The homeserver did not answer	Servitor domesticus non respondit

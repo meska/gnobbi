@@ -1085,6 +1085,8 @@ tab	Join	yI'el
 	Test	yIwaH
 	Testing…	waHlu'taH…
 	Call server	QumwI' jan'a'
+	Front camera	tlhopDaq cha'wI'
+	Rear camera	'emDaq cha'wI'
 	Call test	ghogh HablI' waH
 	Test tone sent and received through LiveKit	waH wab ngeHlu' 'ej Hevlu', LiveKit lo'
 	The homeserver did not answer	jangbe' homeserver

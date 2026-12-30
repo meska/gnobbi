@@ -844,6 +844,8 @@ emoji	Pin	Rajszeg
 	Test	Teszt
 	Testing…	Tesztelés…
 	Call server	Hívásszerver
+	Front camera	Előlapi kamera
+	Rear camera	Hátlapi kamera
 	Call test	Hívásteszt
 	Test tone sent and received through LiveKit	A próbahang elküldve és fogadva a LiveKiten át
 	The homeserver did not answer	A homeserver nem válaszolt

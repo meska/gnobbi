@@ -65,6 +65,11 @@ fn java(method: &str, signature: &str, args: &[JValue], context: bool) -> std::i
     result.map(drop).map_err(std::io::Error::other)
 }
 
+/// Front or back only.
+pub(super) fn cameras() -> Vec<(String, String)> {
+    Vec::new()
+}
+
 pub(super) fn start(_source: &str, back: bool, new: Arc<Feed>) -> std::io::Result<Device> {
     let id = {
         let mut current = FEED.lock().unwrap_or_else(|e| e.into_inner());

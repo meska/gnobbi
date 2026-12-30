@@ -778,6 +778,8 @@ tab	Join	Katıl
 	Test	Sına
 	Testing…	Sınanıyor…
 	Call server	Arama sunucusu
+	Front camera	Ön kamera
+	Rear camera	Arka kamera
 	Call test	Arama testi
 	Test tone sent and received through LiveKit	Deneme sesi LiveKit üzerinden gönderildi ve alındı
 	The homeserver did not answer	Ana sunucu yanıt vermedi

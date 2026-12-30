@@ -36,6 +36,7 @@ use livekit::{
     webrtc::video_source::{RtcVideoSource, VideoResolution, native::NativeVideoSource},
 };
 
+pub use camera::{Preview, cameras};
 pub use video::{Picture, Screen};
 
 /// A plain frame that slipped in before the decryptor was on the track is decoded by then.
@@ -611,7 +612,7 @@ impl Sending {
         let device = camera::Camera::start(
             &screen.camera,
             self.back,
-            source.clone(),
+            Some(source.clone()),
             screen.own.clone(),
             failed.clone(),
         );

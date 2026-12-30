@@ -843,6 +843,8 @@ emoji	Pin	Špendlík
 	Test	Vyzkoušet
 	Testing…	Zkouší se…
 	Call server	Server pro hovory
+	Front camera	Přední kamera
+	Rear camera	Zadní kamera
 	Call test	Test hovoru
 	Test tone sent and received through LiveKit	Testovací tón byl odeslán a přijat přes LiveKit
 	The homeserver did not answer	Homeserver neodpověděl

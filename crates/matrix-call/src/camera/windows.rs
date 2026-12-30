@@ -1,12 +1,13 @@
 //! The camera on Windows, through Media Foundation's source reader, which also converts to NV12.
-//! shortcut: the first camera of the list; a choice in Settings when somebody has two.
+//! shortcut: a call takes the first camera of the list; a choice in Settings when somebody has two.
 
 use std::sync::Arc;
 
 use livekit::webrtc::native::yuv_helper::nv12_to_i420;
 use livekit::webrtc::video_frame::{I420Buffer, VideoRotation};
 use windows::Win32::Media::MediaFoundation::{
-    IMFActivate, IMFAttributes, IMFMediaSource, IMFSample, MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE,
+    IMFActivate, IMFAttributes, IMFMediaSource, IMFSample, MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME,
+    MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE, MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK,
     MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID, MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE,
     MF_MT_SUBTYPE, MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, MF_SOURCE_READER_FIRST_VIDEO_STREAM,
     MF_SOURCE_READERF_ENDOFSTREAM, MF_SOURCE_READERF_ERROR, MF_VERSION, MFCreateAttributes,
@@ -16,7 +17,7 @@ use windows::Win32::Media::MediaFoundation::{
 use windows::Win32::System::Com::{
     COINIT_MULTITHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize,
 };
-use windows::core::Result;
+use windows::core::{GUID, PWSTR, Result};
 
 use super::{Feed, WIDTH};
 
@@ -32,7 +33,7 @@ fn attributes() -> Result<IMFAttributes> {
     attributes.ok_or_else(windows::core::Error::empty)
 }
 
-fn first_camera() -> Result<Option<IMFMediaSource>> {
+fn activators() -> Result<Vec<IMFActivate>> {
     let wanted = attributes()?;
     // SAFETY: the list Media Foundation allocates is read within its count, every entry is taken
     // over (and so released) and the list itself freed.
@@ -44,15 +45,71 @@ fn first_camera() -> Result<Option<IMFMediaSource>> {
         let mut list: *mut Option<IMFActivate> = std::ptr::null_mut();
         let mut count = 0;
         MFEnumDeviceSources(&wanted, &mut list, &mut count)?;
-        let cameras: Vec<_> = (0..count as usize)
+        let cameras = (0..count as usize)
             .filter_map(|i| std::ptr::read(list.add(i)))
             .collect();
         CoTaskMemFree(Some(list.cast()));
-        cameras
-            .first()
-            .map(|camera| camera.ActivateObject::<IMFMediaSource>())
-            .transpose()
+        Ok(cameras)
     }
+}
+
+fn text(camera: &IMFActivate, key: &GUID) -> Option<String> {
+    let mut value = PWSTR::null();
+    let mut len = 0;
+    // SAFETY: the string Media Foundation allocates is copied, then freed.
+    unsafe {
+        camera.GetAllocatedString(key, &mut value, &mut len).ok()?;
+        let text = value.to_string().ok();
+        CoTaskMemFree(Some(value.0.cast()));
+        text
+    }
+}
+
+/// The camera whose link is `id`, else the first one.
+fn camera(id: &str) -> Result<Option<IMFMediaSource>> {
+    let cameras = activators()?;
+    let link = &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK;
+    let chosen = cameras
+        .iter()
+        .find(|camera| text(camera, link).as_deref() == Some(id));
+    chosen
+        .or(cameras.first())
+        // SAFETY: a plain COM call.
+        .map(|camera| unsafe { camera.ActivateObject::<IMFMediaSource>() })
+        .transpose()
+}
+
+/// `work` with COM and Media Foundation up, on the calling thread.
+fn with_media_foundation<T>(work: impl FnOnce(Result<()>) -> T) -> T {
+    // SAFETY: paired with the shutdown and uninitialize below on the same thread.
+    let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+    let done = work(unsafe { MFStartup(MF_VERSION, MFSTARTUP_LITE) });
+    unsafe {
+        let _ = MFShutdown();
+        if com.is_ok() {
+            CoUninitialize();
+        }
+    }
+    done
+}
+
+/// On a thread of its own: the window's one has its COM mode already.
+pub(super) fn cameras() -> Vec<(String, String)> {
+    let listed = std::thread::spawn(|| {
+        with_media_foundation(|started| {
+            let found = started.and_then(|()| activators()).unwrap_or_default();
+            found
+                .iter()
+                .filter_map(|camera| {
+                    Some((
+                        text(camera, &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK)?,
+                        text(camera, &MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME)?,
+                    ))
+                })
+                .collect()
+        })
+    });
+    listed.join().unwrap_or_default()
 }
 
 /// One NV12 sample of `width`×`height` as I420, no wider than we send.
@@ -96,8 +153,8 @@ fn i420(sample: &IMFSample, width: u32, height: u32) -> Result<Option<I420Buffer
     }
 }
 
-fn read(feed: &Feed) -> Result<()> {
-    let Some(source) = first_camera()? else {
+fn read(id: &str, feed: &Feed) -> Result<()> {
+    let Some(source) = camera(id)? else {
         feed.fail("no camera");
         return Ok(());
     };
@@ -133,22 +190,16 @@ fn read(feed: &Feed) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn start(_source: &str, _back: bool, feed: Arc<Feed>) -> std::io::Result<Device> {
+pub(super) fn start(source: &str, _back: bool, feed: Arc<Feed>) -> std::io::Result<Device> {
+    let id = source.to_owned();
     std::thread::Builder::new()
         .name("call-camera".into())
         .spawn(move || {
-            // SAFETY: paired with the shutdown and uninitialize below on the same thread.
-            let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-            let started = unsafe { MFStartup(MF_VERSION, MFSTARTUP_LITE) };
-            if let Err(error) = started.and_then(|()| read(&feed)) {
-                feed.fail(&error.message());
-            }
-            unsafe {
-                let _ = MFShutdown();
-                if com.is_ok() {
-                    CoUninitialize();
+            with_media_foundation(|started| {
+                if let Err(error) = started.and_then(|()| read(&id, &feed)) {
+                    feed.fail(&error.message());
                 }
-            }
+            });
         })?;
     Ok(Device)
 }

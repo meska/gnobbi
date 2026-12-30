@@ -146,7 +146,7 @@ fn allowed(feed: &Feed) -> bool {
 }
 
 #[cfg(target_os = "ios")]
-fn device(back: bool) -> Option<Retained<AVCaptureDevice>> {
+fn device(_id: &str, back: bool) -> Option<Retained<AVCaptureDevice>> {
     use objc2_av_foundation::{AVCaptureDevicePosition, AVCaptureDeviceTypeBuiltInWideAngleCamera};
     let position = if back {
         AVCaptureDevicePosition::Back
@@ -163,11 +163,38 @@ fn device(back: bool) -> Option<Retained<AVCaptureDevice>> {
     }
 }
 
-/// The camera chosen in the system.
+/// The camera `id`, else the one chosen in the system.
 #[cfg(target_os = "macos")]
-fn device(_back: bool) -> Option<Retained<AVCaptureDevice>> {
+fn device(id: &str, _back: bool) -> Option<Retained<AVCaptureDevice>> {
     // SAFETY: AVFoundation's own constant.
-    unsafe { AVCaptureDevice::defaultDeviceWithMediaType(AVMediaTypeVideo?) }
+    unsafe {
+        AVCaptureDevice::deviceWithUniqueID(&NSString::from_str(id))
+            .or_else(|| AVCaptureDevice::defaultDeviceWithMediaType(AVMediaTypeVideo?))
+    }
+}
+
+/// Listing asks no permission.
+#[cfg(target_os = "macos")]
+pub(super) fn cameras() -> Vec<(String, String)> {
+    objc2::rc::autoreleasepool(|_| {
+        // SAFETY: AVFoundation's own constant and plain getters.
+        #[allow(deprecated)] // the discovery session wants a list of device types
+        unsafe {
+            let Some(video) = AVMediaTypeVideo else {
+                return Vec::new();
+            };
+            AVCaptureDevice::devicesWithMediaType(video)
+                .iter()
+                .map(|d| (d.uniqueID().to_string(), d.localizedName().to_string()))
+                .collect()
+        }
+    })
+}
+
+/// Front or back only.
+#[cfg(target_os = "ios")]
+pub(super) fn cameras() -> Vec<(String, String)> {
+    Vec::new()
 }
 
 /// The sensor of a phone is landscape: how far its pictures are from upright follows the way the
@@ -203,11 +230,11 @@ fn follow_orientation(turn: &Arc<AtomicU32>, back: bool) {
 fn follow_orientation(_turn: &Arc<AtomicU32>, _back: bool) {}
 
 /// `Err`: why there is no picture.
-fn run(back: bool, feed: &Arc<Feed>) -> Result<(), &'static str> {
+fn run(id: &str, back: bool, feed: &Arc<Feed>) -> Result<(), &'static str> {
     if !allowed(feed) {
         return Err("no permission");
     }
-    let device = device(back).ok_or("no camera")?;
+    let device = device(id, back).ok_or("no camera")?;
     let turn = Arc::new(AtomicU32::new(if cfg!(target_os = "ios") { 90 } else { 0 }));
     follow_orientation(&turn, back);
     let last = Arc::new(AtomicU64::new(0));
@@ -263,12 +290,13 @@ fn run(back: bool, feed: &Arc<Feed>) -> Result<(), &'static str> {
     Ok(())
 }
 
-pub(super) fn start(_source: &str, back: bool, feed: Arc<Feed>) -> std::io::Result<Device> {
+pub(super) fn start(source: &str, back: bool, feed: Arc<Feed>) -> std::io::Result<Device> {
+    let id = source.to_owned();
     std::thread::Builder::new()
         .name("call-camera".into())
         .spawn(move || {
             objc2::rc::autoreleasepool(|_| {
-                if let Err(why) = run(back, &feed) {
+                if let Err(why) = run(&id, back, &feed) {
                     feed.fail(why);
                 }
             });

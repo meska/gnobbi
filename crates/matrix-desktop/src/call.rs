@@ -3,7 +3,7 @@
 
 pub use matrix_call::share::available as share_available;
 pub use matrix_call::{
-    Audio, AudioSettings, CallError, CallEvent, PCM_FRAME, PCM_RATE, Picture, Screen, devices,
+    Audio, AudioSettings, CallError, CallEvent, PCM_FRAME, PCM_RATE, Picture, Preview, Screen, cameras, devices,
     install_crypto_provider,
 };
 use std::collections::HashMap;

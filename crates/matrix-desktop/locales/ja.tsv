@@ -843,6 +843,8 @@ emoji	Pin	ピン
 	Test	テスト
 	Testing…	テスト中…
 	Call server	通話サーバー
+	Front camera	前面カメラ
+	Rear camera	背面カメラ
 	Call test	通話テスト
 	Test tone sent and received through LiveKit	テスト音をLiveKit経由で送受信しました
 	The homeserver did not answer	ホームサーバーが応答しません

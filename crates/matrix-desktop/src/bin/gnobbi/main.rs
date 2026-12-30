@@ -944,7 +944,10 @@ impl eframe::App for App {
         self.keep_awake();
         // Here, not in `ui`: the microphone test gives the microphone back on time also out of sight.
         #[cfg(feature = "calls")]
-        self.rail.call_test.tick(ctx, self.rail.call_test_open && !suspend::is_suspended());
+        {
+            let seen = self.window_visible && !suspend::away() && ctx.input(|i| i.viewport().minimized != Some(true));
+            self.rail.call_test.tick(ctx, self.rail.call_test_open && !suspend::is_suspended(), seen);
+        }
         // Back from the background: the workers were ended (store and locks released); start them again.
         if suspend::take_resumed() {
             // The window focus does not follow the app lifecycle on iOS: do not wait for it to rewrite the badge.
