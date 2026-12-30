@@ -23,6 +23,8 @@ pub mod accounts;
 #[cfg(feature = "sdk")]
 pub mod auth;
 pub mod avatar;
+#[cfg(feature = "sdk")]
+mod avatar_offer;
 pub mod native_fullscreen;
 #[cfg(feature = "sdk")]
 pub mod avatar_cache;

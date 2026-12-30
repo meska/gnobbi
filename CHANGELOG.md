@@ -1,6 +1,7 @@
 # Changelog
 
 ## Non ancora rilasciato
+- Chi non ha un avatar riceve, una sola volta per account, la proposta di uno gnomo sotto l’elenco delle chat: un altro, usa o chiudi.
 - «Test chiamata»: c'è anche «Fotocamera», con anteprima dal vivo solo sul dispositivo (niente viene inviato o salvato) e scelta della fotocamera (elenco su computer, anteriore/posteriore su telefono); si spegne con «Interrompi» o uscendo dalla pagina.
 - iPhone e iPad: rientrando dopo un po' in secondo piano l'app non riparte più dallo sblocco, anche con la rete lenta o assente; restano chat, posizione e bozza.
 - Chiamate: se il collegamento non riesce entro 30 secondi la chiamata si chiude con «Chiamata non riuscita» invece di restare su «Connessione…»; riagganciare durante il collegamento ha effetto subito e libera il microfono.

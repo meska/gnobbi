@@ -468,6 +468,7 @@ pub struct Session {
     /// A profile save is on its way; then its answer (the error is one line for the card).
     pub profile_busy: bool,
     pub profile_saved: Option<Result<(), &'static str>>,
+    pub gnome_offer: crate::gnome_offer::State,
     /// The file the running save writes; on iOS it goes to the share sheet when the save is done.
     share_after: std::path::PathBuf,
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
@@ -910,6 +911,7 @@ impl Session {
             profile_caps: None,
             profile_busy: false,
             profile_saved: None,
+            gnome_offer: Default::default(),
             share_after: std::path::PathBuf::new(),
             #[cfg(not(any(target_os = "ios", target_os = "android")))]
             pending_save: None,

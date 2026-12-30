@@ -437,6 +437,10 @@ pub enum VerificationEvent {
         name: bool,
         avatar: bool,
     },
+    /// Propose a gnome avatar now: sent at most once per account, after the first `Profile` (see `avatar_offer`).
+    AvatarOffer {
+        account_id: AccountId,
+    },
     /// Answer to `SaveProfile` (the new `Profile` event came first on success).
     ProfileSaved {
         account_id: AccountId,
