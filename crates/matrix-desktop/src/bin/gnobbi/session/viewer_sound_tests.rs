@@ -1,5 +1,4 @@
-//! The sound of the videos: the viewer opened from the media grid remembers the user's choice, the bubbles always start muted
-//! and never change it, and the viewer opened from the chat keeps each platform's default.
+//! The sound of the videos: every viewer starts muted and remembers the user's choice; the bubbles always stay muted.
 use super::*;
 use crate::shared::Tab;
 use matrix_desktop::video_backend::{Frame, Playback};
@@ -90,61 +89,63 @@ impl App {
     }
 }
 
-fn on_each_platform(test: impl Fn(bool)) {
+fn on_each_platform(test: impl Fn()) {
     for touch in [false, true] {
         crate::mobile::FORCE_TOUCH.set(touch);
-        // The default of today: muted on phones, with sound on desktop.
-        test(touch);
+        test();
         crate::mobile::FORCE_TOUCH.set(false);
     }
 }
 
 #[test]
-fn the_grid_viewer_keeps_the_sound_chosen_across_videos_and_openings() {
-    on_each_platform(|default| {
-        let mut app = App::new(None);
-        app.from_grid();
-        assert_eq!((app.muted(), app.preference), (default, None), "nothing chosen yet, nothing saved");
-        app.toggle();
-        assert_eq!((app.muted(), app.preference), (!default, Some(!default)));
-        app.step(1);
-        assert_eq!(app.muted(), !default, "the next video");
-        app.step(-1);
-        assert_eq!(app.muted(), !default, "the previous one");
-        app.s.close_viewer();
-        app.from_grid();
-        assert_eq!(app.muted(), !default, "opened again, with the bytes already there");
-        app.toggle();
-        assert_eq!(app.preference, Some(default), "and the choice can be taken back");
+fn every_viewer_starts_muted_and_keeps_the_sound_chosen_across_videos_and_openings() {
+    let ways: [fn(&mut App); 2] = [App::from_grid, App::from_chat];
+    on_each_platform(|| {
+        for (first, again) in [(ways[0], ways[1]), (ways[1], ways[0])] {
+            let mut app = App::new(None);
+            first(&mut app);
+            assert_eq!((app.muted(), app.preference), (true, None), "nothing chosen yet, nothing saved");
+            app.toggle();
+            assert_eq!((app.muted(), app.preference), (false, Some(false)));
+            app.step(1);
+            assert!(!app.muted(), "the next video");
+            app.step(-1);
+            assert!(!app.muted(), "the previous one");
+            for open in [first, again] {
+                app.s.close_viewer();
+                open(&mut app);
+                assert!(!app.muted(), "opened again, with the bytes already there");
+            }
+            app.toggle();
+            assert_eq!(app.preference, Some(true), "and the choice can be taken back");
+        }
     });
 }
 
 #[test]
 fn a_saved_choice_applies_after_a_restart() {
-    on_each_platform(|default| {
-        let mut app = App::new(Some(!default));
-        app.from_grid();
-        assert_eq!(app.muted(), !default);
+    on_each_platform(|| {
+        for saved in [false, true] {
+            let mut app = App::new(Some(saved));
+            app.from_grid();
+            assert_eq!(app.muted(), saved);
+            app.s.close_viewer();
+            app.from_chat();
+            assert_eq!(app.muted(), saved);
+        }
     });
 }
 
 #[test]
-fn a_bubble_starts_muted_and_the_chat_viewer_keeps_the_default_without_touching_the_choice() {
-    on_each_platform(|default| {
+fn a_bubble_starts_muted_whatever_is_saved() {
+    on_each_platform(|| {
         for saved in [None, Some(false), Some(true)] {
             let mut app = App::new(saved);
             app.stock();
             app.s.video_seen.push("$a".into());
             app.frame();
-            assert_eq!(app.muted.get(), Some(true), "the bubble, whatever is saved");
+            assert_eq!(app.muted.get(), Some(true));
             assert_eq!(app.preference, saved);
-            app.from_chat();
-            assert_eq!(app.muted(), default);
-            app.toggle();
-            assert_eq!(app.preference, saved);
-            app.s.close_viewer();
-            app.from_chat();
-            assert_eq!(app.muted(), default);
         }
     });
 }
@@ -153,23 +154,23 @@ fn a_bubble_starts_muted_and_the_chat_viewer_keeps_the_default_without_touching_
 #[test]
 fn the_sound_changed_by_the_system_controller_is_kept_too() {
     let mut app = App::new(None);
-    app.from_grid();
+    app.from_chat();
     let before = app.s.viewer_muted_now();
-    app.muted.set(Some(true));
+    app.muted.set(Some(false));
     app.s.video.sync_muted();
     app.s.keep_sound_choice(before);
     app.frame();
-    assert_eq!(app.preference, Some(true));
+    assert_eq!(app.preference, Some(false));
 }
 
 #[test]
-fn the_mute_button_of_the_grid_viewer_saves_the_choice() {
+fn the_sound_button_of_the_viewer_saves_the_choice() {
     let mut app = App::new(None);
     app.from_grid();
     let s = &mut app.s;
-    crate::media_cards::probe::press(eframe::egui::vec2(1280., 800.), Some(i18n::t("Mute")), |ui| s.show_viewer(ui.ctx()));
+    crate::media_cards::probe::press(eframe::egui::vec2(1280., 800.), Some(i18n::t("Unmute")), |ui| s.show_viewer(ui.ctx()));
     app.frame();
-    assert_eq!((app.muted(), app.preference), (true, Some(true)));
+    assert_eq!((app.muted(), app.preference), (false, Some(false)));
 }
 
 #[test]
@@ -186,7 +187,7 @@ fn a_video_that_is_gone_is_not_a_choice() {
 /// Fit/fill is one choice for every video, from the chat or from the grid, saved like the sound.
 #[test]
 fn the_fill_button_saves_the_choice_and_every_video_starts_from_it() {
-    on_each_platform(|_| {
+    on_each_platform(|| {
         let mut app = App::new(None);
         let mut saved = false;
         app.from_chat();
@@ -254,7 +255,7 @@ impl Accounts {
 fn the_choice_of_the_shown_account_is_written_to_the_settings() {
     let mut a = Accounts::new("saved");
     a.choose(false);
-    assert_eq!(a.saved(), Some(true));
+    assert_eq!(a.saved(), Some(false));
 }
 
 #[test]
@@ -274,19 +275,19 @@ fn the_window_of_a_parked_account_applies_the_saved_choice() {
     let mut a = Accounts::new("parked-applies");
     a.choose(false);
     a.open(true);
-    assert!(a.app.parked[0].session.video.fullscreen().expect("a video plays").1.muted);
+    assert!(!a.app.parked[0].session.video.fullscreen().expect("a video plays").1.muted);
 }
 
 #[test]
 fn a_choice_made_for_a_parked_account_is_saved_at_once_and_never_written_again() {
     let mut a = Accounts::new("parked-saves");
     a.choose(true);
-    assert_eq!(a.saved(), Some(true), "at once");
+    assert_eq!(a.saved(), Some(false), "at once");
     a.choose(false);
-    assert_eq!(a.saved(), Some(false), "the shown account starts from it");
+    assert_eq!(a.saved(), Some(true), "the shown account starts from it");
     a.app.switch_to(0);
     a.frame();
-    assert_eq!(a.saved(), Some(false), "nothing old comes back with the account");
+    assert_eq!(a.saved(), Some(true), "nothing old comes back with the account");
 }
 
 #[test]

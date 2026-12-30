@@ -4714,7 +4714,7 @@ impl Session {
         if let Some(viewer) = &mut self.viewer { viewer.window = Some(scope); }
     }
 
-    /// A video of the viewer plays in the app where the system can (from memory; muted on phones); until its bytes are here the viewer waits.
+    /// A video of the viewer plays in the app where the system can (from memory); until its bytes are here the viewer waits.
     fn viewer_video_start(&mut self, id: &EventId) {
         #[cfg(target_os = "ios")]
         self.native_close();
@@ -4756,12 +4756,12 @@ impl Session {
     }
 
     fn viewer_video_play(&mut self, id: &EventId) {
-        // Autoplay carries the sound on; else the grid viewer's remembered choice.
-        self.video.open_fullscreen(id.as_str(), self.autoplayed.or(self.viewer_muted.filter(|_| self.viewer_shared)));
+        // Autoplay carries the sound on; else the remembered choice.
+        self.video.open_fullscreen(id.as_str(), self.autoplayed.or(self.viewer_muted));
         if let Some(viewer) = self.viewer.as_mut().filter(|v| v.id == *id) { viewer.opening = false; }
     }
 
-    /// The saved sound choice of the grid viewer, both ways, once per frame; true when the user just changed it (to be saved).
+    /// The saved sound choice of the viewer, both ways, once per frame; true when the user just changed it (to be saved).
     pub fn sync_viewer_muted(&mut self, preference: &mut Option<bool>) -> bool {
         let chosen = std::mem::take(&mut self.viewer_muted_unsaved);
         if chosen { *preference = self.viewer_muted; } else { self.viewer_muted = *preference; }
@@ -4774,10 +4774,10 @@ impl Session {
         self.keep_sound_choice(before);
     }
 
-    /// The sound differs from `before`: the user changed it. Only the viewer of the media grid remembers that.
+    /// The sound differs from `before`: the user changed it, and that is remembered.
     fn keep_sound_choice(&mut self, before: Option<bool>) {
         let now = self.viewer_muted_now();
-        if self.viewer_shared && now.is_some() && now != before {
+        if now.is_some() && now != before {
             (self.viewer_muted, self.viewer_muted_unsaved) = (now, true);
         }
     }
@@ -6770,7 +6770,7 @@ mod leave_tests {
     }
 
     #[test]
-    fn viewer_starts_video_with_sound_for_cached_and_later_downloaded_bytes() {
+    fn viewer_starts_video_muted_for_cached_and_later_downloaded_bytes() {
         use matrix_desktop::video_backend::{Frame, Playback};
         use std::{cell::RefCell, rc::Rc};
         struct Player(Rc<RefCell<Vec<String>>>);
@@ -6809,7 +6809,7 @@ mod leave_tests {
                 assert!(s.media.apply(matrix_engine::media::MediaEvent::VideoBytes { tag, event: asked, result: Ok(vec![1u8].into()) }));
             }
             s.drive_video(&ctx);
-            assert_eq!(&*log.borrow(), &["mute false", "play"], "cached={cached}");
+            assert_eq!(&*log.borrow(), &["mute true", "play"], "cached={cached}");
             assert!(!s.viewer.as_ref().unwrap().opening);
         }
     }
@@ -7009,7 +7009,7 @@ mod leave_tests {
     fn autoplay_starts_the_next_video_at_the_end_and_keeps_the_sound_chosen() {
         for mute in [false, true] {
             let mut a = Autoplay::new(true, &["$a", "$b", "$c"]);
-            if mute { a.s.video.toggle_mute(); }
+            if !mute { a.s.video.toggle_mute(); }
             a.end();
             assert_eq!(a.at(), "$b");
             a.muted.set(!mute);
@@ -7497,11 +7497,11 @@ mod leave_tests {
         a.s.video.toggle_mute();
         a.serve(&[]);
         a.end();
-        assert!(a.s.video.fullscreen().unwrap().1.muted);
+        assert!(!a.s.video.fullscreen().unwrap().1.muted);
         a.s.open_shared_viewer(EventId::new("$c"), true, "c.mp4".into());
         a.serve(&[]);
         let (key, view) = a.s.video.fullscreen().unwrap();
-        assert_eq!((key, view.muted), ("$c", false));
+        assert_eq!((key, view.muted), ("$c", true));
     }
 
     #[test]

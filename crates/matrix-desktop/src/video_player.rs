@@ -116,7 +116,7 @@ impl Players {
         self.reduce_motion = on;
     }
 
-    /// Whether the next large viewer opens muted: the platform's default, or the choice the caller remembers.
+    /// Whether the next large viewer opens muted: the caller's default, or the choice it remembers.
     pub fn set_start_muted(&mut self, on: bool) {
         self.start_muted = on;
     }

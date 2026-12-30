@@ -493,7 +493,7 @@ pub struct Preferences {
     pub message_preview: bool,
     /// «Anteprime dei link»: on by default, also when the saved value is missing or not a boolean. Encrypted rooms stay off (engine rule).
     pub link_previews: bool,
-    /// The sound chosen in the viewer opened from the media grid (`true` = muted); `None` until the user picks one.
+    /// The sound chosen in the video viewer (`true` = muted); `None` until the user picks one.
     pub video_viewer_muted: Option<bool>,
     /// The viewer's videos cover the screen (cropped) instead of fitting inside it.
     pub video_viewer_fill: bool,
