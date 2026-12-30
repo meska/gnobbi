@@ -281,10 +281,13 @@ pub fn window(ctx: &egui::Context, session: &mut crate::session::Session, t: &De
                 None => drop(ui.vertical_centered(|ui| ui.spinner())),
                 Some(members) => {
                     let admin = session.admin.as_ref().filter(|a| a.scope == view.scope);
-                    // The list takes the fixed 360 pt minus what sits under it: «Bloccati» (scrolls on its own) or the failure line.
+                    // The list takes the page of a phone (down to the keyboard) or the card's 360 pt, minus what sits under it:
+                    // «Bloccati» (scrolls on its own) or the failure line.
                     let tail = if view.promote { if session.moderation_failed { 24. } else { 0. } } else if crate::members::has_banned(admin) { 120. } else { 0. };
-                    let out = ui.allocate_ui(egui::vec2(ui.available_width(), 360. - tail), |ui| {
-                        ui.set_height(360. - tail);
+                    let room = if crate::layout::compact(ui.ctx()) { ui.available_height() - ui.spacing().item_spacing.y } else { 360. };
+                    let height = (room - tail).max(crate::rows::ROW);
+                    let out = ui.allocate_ui(egui::vec2(ui.available_width(), height), |ui| {
+                        ui.set_height(height);
                         crate::members::page(ui, members, &mut view.query, view.promote.then_some(&mut promote), admin, &session.user, &session.avatars, t)
                     }).inner;
                     (member, back) = (out.act, out.back);

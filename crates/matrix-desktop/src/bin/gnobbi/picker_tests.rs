@@ -193,3 +193,47 @@ fn search_results_that_arrive_late_fill_the_room_above_the_keyboard() {
         }
     }
 }
+
+/// Phone 436×900: «Members» of a space takes the page down to the keyboard (or the bottom), also with «Banned» or the failure
+/// line under it; the desktop card keeps its 360 pt.
+#[test]
+fn space_members_fill_the_room_above_the_keyboard() {
+    use matrix_engine::operations::{BannedMember, Member, MemberPermissions};
+    let _one = crate::mobile::KEYBOARD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    let open = |size: Vec2, touch: bool, keys: f32, banned: bool, failed: bool| {
+        let mut s = session(false, 0);
+        let space = scope("!space:x");
+        s.sidebar.apply_diff(RoomListDiff::Upsert(Box::new(RoomSummary { scope: space.clone(), name: "Spazio".into(), unread: 0, info: RoomInfo { is_space: true, ..Default::default() } })));
+        s.sidebar.set_space(Some(space.clone()));
+        s.open_space(space.clone(), true);
+        let rows = (0..24).map(|i| Member { user_id: format!("@{i}:x"), name: name(i), avatar: None, role: matrix_domain::role::MemberRole::Member }).collect();
+        let view = s.space_view.as_mut().expect("space window");
+        view.members = Some(crate::members::MemberList::new(space.clone(), rows, "@me:x", &Default::default(), Default::default()));
+        view.promote = failed;
+        s.moderation_failed = failed;
+        if banned {
+            let out = vec![BannedMember { user_id: "@z:x".into(), name: "Zeta".into(), avatar: None, reason: None }];
+            s.admin = Some(crate::members::Admin { scope: space, perms: MemberPermissions { can_invite: false, can_kick: true, can_ban: true }, banned: Ok(out), dialog: None, inviting: false, busy: false, failed: false });
+        }
+        let insets = egui::SafeAreaInsets(egui::epaint::MarginF32 { top: 59., bottom: keys, ..Default::default() });
+        crate::mobile::set_keyboard(keys);
+        let screen = run_with(size, touch, touch.then_some(insets), |ctx| crate::space::window(ctx, &mut s, &DARK));
+        crate::mobile::set_keyboard(0.);
+        screen
+    };
+    let last = |screen: &Screen| screen.shown.iter().fold(0f32, |m, r| m.max(r.bottom()));
+    for keys in [336., 0.] {
+        let bottom = PHONE.y - keys;
+        let plain = open(PHONE, true, keys, false, false);
+        assert!(last(&plain) <= bottom && last(&plain) >= bottom - 80., "keys {keys}: the list stops at {}, the room ends at {bottom}", last(&plain));
+        let banned = open(PHONE, true, keys, true, false);
+        let title = banned.node("Banned");
+        assert!(last(&banned) <= title.top() && last(&banned) >= title.top() - 96., "keys {keys}: the list stops at {}, «Banned» is at {title:?}", last(&banned));
+        assert!(banned.node("Unban").bottom() <= bottom && title.top() >= bottom - 140., "keys {keys}: «Banned» sits at the end of the page: {title:?}");
+        let failed = open(PHONE, true, keys, false, true).node("Failed");
+        assert!(failed.bottom() <= bottom && failed.bottom() >= bottom - 40., "keys {keys}: the failure line sits at the end of the page: {failed:?}");
+    }
+    let card = open(Vec2::new(1280., 800.), false, 0., false, false);
+    let span = last(&card) - card.shown.iter().fold(f32::MAX, |m, r| m.min(r.top()));
+    assert!(span > 200. && span <= 360., "the card keeps its 360 pt of rows: {span}");
+}
