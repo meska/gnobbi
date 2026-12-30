@@ -1252,7 +1252,12 @@ impl eframe::App for App {
                     }
                 }
                 // The viewer and the popup menus are on top and close themselves: the panel behind them stays.
-                if ctx.input(|i| i.key_pressed(egui::Key::Escape))
+                // A call in full screen takes Esc for itself (in `calls::Video`): what is under it stays.
+                #[cfg(feature = "calls")]
+                let call_has_window = session.call_video.is_full_screen();
+                #[cfg(not(feature = "calls"))]
+                let call_has_window = false;
+                if !call_has_window && ctx.input(|i| i.key_pressed(egui::Key::Escape))
                     && (session.viewer.is_none() || session.viewer_in_window()) && !egui::Popup::is_any_open(&ctx)
                     && !session.new_open && session.explore.is_none() && !session.poll_open && session.poll_votes.is_none() && !session.main_edit()
                     && !(self.rail.devices && session.verification.as_ref().is_some_and(devices::modal_open)) && self.pending_web.is_none() && self.sign_out.is_none() && !self.account_form.editing()
@@ -2105,6 +2110,12 @@ impl App {
             Some(RoomSyncStatus::SyncFailed) => i18n::t("Sync interrupted"),
             _ => i18n::t("Connecting…"),
         };
+        // A call in full screen is alone on the window: its bar and its pictures.
+        #[cfg(feature = "calls")]
+        if self.call_full_screen() {
+            self.call_bar(ui, t, false);
+            return;
+        }
         // One layout switch: Compact = one column (list, or chat, or a side panel); the old «narrow» middle tier is gone.
         let single = layout::compact(ui.ctx());
         if !single {
@@ -2376,6 +2387,14 @@ impl App {
         }
         let account = self.rail_account.as_ref().filter(|(root, _)| *root == self.root).map_or(0, |(_, id)| *id);
         (active_id, active_label, account)
+    }
+
+    /// Whether the running call has the window; one that is over gives it back here, whichever screen follows.
+    #[cfg(feature = "calls")]
+    fn call_full_screen(&mut self) -> bool {
+        let now = std::time::Instant::now();
+        let sessions = self.session.iter_mut().chain(self.parked.iter_mut().map(|p| &mut p.session));
+        sessions.fold(false, |any, s| s.call_video.keeps_full_screen(s.calls.model.phase(now)) || any)
     }
 
     /// The bar of the running call, of whichever account has it: it follows the user into every room.
@@ -4924,6 +4943,58 @@ mod tests {
             pass(&mut app, events);
         }
         assert!(app.session.as_ref().unwrap().calls.model.call.as_ref().is_some_and(|c| c.room == "!g:t.invalid"));
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(feature = "calls")]
+    #[test]
+    fn a_call_in_full_screen_is_alone_on_the_window_and_leaves_the_app_as_it_was() {
+        use eframe::App as _;
+        use matrix_desktop::call_state::Press;
+        let _only = crate::suspend::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (session, dir) = group_session("call-full");
+        let mut app = App::new(None, dir.join("root"), None, None, false);
+        app.session = Some(session);
+        let ctx = crate::icons::test_context();
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut pass = |app: &mut App, events| {
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280., 800.));
+            let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| { app.logic(ui.ctx(), &mut frame); app.ui(ui, &mut frame); });
+            out.textures_delta.clear();
+        };
+        let key = |key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
+        pass(&mut app, vec![]);
+        app.session.as_mut().unwrap().call(Some("!g:t.invalid"));
+        app.session.as_mut().unwrap().call_video.test_picture(&ctx);
+        for _ in 0..3 {
+            pass(&mut app, vec![]);
+        }
+        app.session.as_mut().unwrap().info_open = true;
+        let click = |pass: &mut dyn FnMut(&mut App, Vec<egui::Event>), app: &mut App| {
+            for _ in 0..2 {
+                pass(app, vec![]);
+            }
+            let at = ctx.read_response(egui::Id::new("call-video-full")).expect("the full screen button").rect.center();
+            let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            for events in [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)], vec![], vec![]] {
+                pass(app, events);
+            }
+        };
+        click(&mut pass, &mut app);
+        assert!(app.session.as_ref().unwrap().call_video.is_full_screen());
+        let video = ctx.read_response(egui::Id::new("call-video-remote")).unwrap().rect;
+        assert!(video.height() > 650. && video.width() > 900., "no list beside it, no chat under it: {video:?}");
+        pass(&mut app, vec![key(egui::Key::Escape)]);
+        let s = app.session.as_ref().unwrap();
+        assert!(!s.call_video.is_full_screen() && s.info_open && s.calls.model.call.is_some(), "Esc only left the full screen");
+        click(&mut pass, &mut app);
+        assert!(app.session.as_ref().unwrap().call_video.is_full_screen());
+        app.session.as_mut().unwrap().calls.press(Press::End);
+        pass(&mut app, vec![]);
+        let s = app.session.as_ref().unwrap();
+        assert!(s.calls.model.call.is_none() && !s.call_video.is_full_screen() && s.info_open);
         drop(app);
         let _ = std::fs::remove_dir_all(dir);
     }

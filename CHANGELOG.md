@@ -5,6 +5,7 @@
 - Personalizza: «Dimensione anteprime» regola la grandezza di foto, video, GIF e album in chat (Piccolo, Normale, Grande, Molto grande).
 - «Esplora stanze pubbliche» su computer: la finestra si apre grande in proporzione a quella dell’app, si ridimensiona dall’angolo e l’elenco la riempie; prima restava alta una sola stanza. Anche la ricerca rapida cresce con i risultati.
 - Link a utenti e stanze nei messaggi (matrix.to e `matrix:`): si toccano anche se l'utente non è nella stanza, come il contatto creato dal bot di un bridge. Aprono la chat diretta se c'è, altrimenti la scheda utente; il testo è il nome noto o l'identificativo, non quello scelto da chi scrive.
+- Videochiamate: un tasto sul video mette la chiamata a schermo intero (anche con schermo condiviso e nei gruppi); si esce con lo stesso tasto, con Esc o con Indietro, e a chiamata finita torna tutto come prima.
 - Foto e video a tutta finestra: sono centrati rispetto a tutta la finestra, senza la fascia in alto; i tasti stanno sopra il contenuto e spariscono con gli altri controlli.
 - Video a schermo grande: parte muto anche su computer; chi attiva l'audio lo ritrova attivo in ogni apertura, dalla chat o dalla galleria, anche dopo il riavvio.
 - Trascrizione su Linux e Windows: il modello predefinito è Small (190 MB) al posto di Base. Chi ha già scaricato Base e non ha scelto un modello continua con Base; per passare a Small lo si sceglie in «Modello» e si preme «Scarica». Nessun download automatico.
