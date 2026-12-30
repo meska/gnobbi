@@ -50,14 +50,18 @@ impl Screen {
     }
 }
 
-fn run(size: Vec2, touch: bool, mut draw: impl FnMut(&egui::Context)) -> Screen {
+fn run(size: Vec2, touch: bool, draw: impl FnMut(&egui::Context)) -> Screen {
+    run_with(size, touch, None, draw)
+}
+
+fn run_with(size: Vec2, touch: bool, safe: Option<egui::SafeAreaInsets>, mut draw: impl FnMut(&egui::Context)) -> Screen {
     crate::mobile::FORCE_TOUCH.set(touch);
     let ctx = crate::icons::test_context();
     ctx.enable_accesskit();
     crate::metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
     let mut out = egui::FullOutput::default();
     for frame in 0..8 {
-        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, size)), time: Some(f64::from(frame)), ..Default::default() };
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, size)), time: Some(f64::from(frame)), safe_area_insets: safe, ..Default::default() };
         out = ctx.run_ui(input, |ui| draw(ui.ctx()));
         out.textures_delta.clear();
     }
@@ -155,4 +159,81 @@ fn people_to_invite_fill_a_phone() {
         });
     });
     assert_eq!(screen.shown.len(), 14, "the list is not cut at 260 pt, each row with its initials");
+}
+
+/// Phone 436×900 with the keyboard up: «New chat» → «Direct» opens on an empty search, then the results arrive. The keyboard is
+/// already out of the safe area, so the list takes everything down to the keys and no row is cut with room to spare.
+#[test]
+fn search_results_that_arrive_late_fill_the_room_above_the_keyboard() {
+    const KEYS: f32 = 336.;
+    let _one = crate::mobile::KEYBOARD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    for (size, touch, count) in [(PHONE, true, 1), (PHONE, true, 14), (Vec2::new(1280., 800.), false, 14)] {
+        let keys = if touch { KEYS } else { 0. };
+        let bottom = size.y - keys;
+        let mut s = session(false, 0);
+        let mut form = crate::newchat::Form::default();
+        let insets = egui::SafeAreaInsets(egui::epaint::MarginF32 { top: 59., bottom: keys, ..Default::default() });
+        crate::mobile::set_keyboard(keys);
+        let screen = run_with(size, touch, touch.then_some(insets), |ctx| {
+            if ctx.cumulative_frame_nr() == 4 {
+                let hits = (0..count).map(|i| UserHit { user_id: format!("@{i}:x"), display_name: Some(name(i)), avatar_url: None }).collect();
+                s.users = SearchState::Results { hits, direct: None };
+            }
+            crate::newchat::show(ctx, &mut s, &mut form, &DARK);
+        });
+        crate::mobile::set_keyboard(0.);
+        let shown: Vec<_> = screen.shown.iter().filter(|r| r.bottom() <= bottom).collect();
+        let last = shown.iter().fold(0f32, |m, r| m.max(r.bottom()));
+        if count == 1 {
+            assert_eq!(shown.len(), 1, "{size:?}: the one result is whole: {:?}", screen.rows());
+        } else if touch {
+            assert!(last >= bottom - 80., "{size:?}: {} rows, the list stops at {last}, the keys start at {bottom}", shown.len());
+        } else {
+            assert!(shown.len() >= 7, "{size:?}: a late list makes a tall card, {} rows", shown.len());
+        }
+    }
+}
+
+/// Phone 436×900: «Members» of a space takes the page down to the keyboard (or the bottom), also with «Banned» or the failure
+/// line under it; the desktop card keeps its 360 pt.
+#[test]
+fn space_members_fill_the_room_above_the_keyboard() {
+    use matrix_engine::operations::{BannedMember, Member, MemberPermissions};
+    let _one = crate::mobile::KEYBOARD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    let open = |size: Vec2, touch: bool, keys: f32, banned: bool, failed: bool| {
+        let mut s = session(false, 0);
+        let space = scope("!space:x");
+        s.sidebar.apply_diff(RoomListDiff::Upsert(Box::new(RoomSummary { scope: space.clone(), name: "Spazio".into(), unread: 0, info: RoomInfo { is_space: true, ..Default::default() } })));
+        s.sidebar.set_space(Some(space.clone()));
+        s.open_space(space.clone(), true);
+        let rows = (0..24).map(|i| Member { user_id: format!("@{i}:x"), name: name(i), avatar: None, role: matrix_domain::role::MemberRole::Member }).collect();
+        let view = s.space_view.as_mut().expect("space window");
+        view.members = Some(crate::members::MemberList::new(space.clone(), rows, "@me:x", &Default::default(), Default::default()));
+        view.promote = failed;
+        s.moderation_failed = failed;
+        if banned {
+            let out = vec![BannedMember { user_id: "@z:x".into(), name: "Zeta".into(), avatar: None, reason: None }];
+            s.admin = Some(crate::members::Admin { scope: space, perms: MemberPermissions { can_invite: false, can_kick: true, can_ban: true }, banned: Ok(out), dialog: None, inviting: false, busy: false, failed: false });
+        }
+        let insets = egui::SafeAreaInsets(egui::epaint::MarginF32 { top: 59., bottom: keys, ..Default::default() });
+        crate::mobile::set_keyboard(keys);
+        let screen = run_with(size, touch, touch.then_some(insets), |ctx| crate::space::window(ctx, &mut s, &DARK));
+        crate::mobile::set_keyboard(0.);
+        screen
+    };
+    let last = |screen: &Screen| screen.shown.iter().fold(0f32, |m, r| m.max(r.bottom()));
+    for keys in [336., 0.] {
+        let bottom = PHONE.y - keys;
+        let plain = open(PHONE, true, keys, false, false);
+        assert!(last(&plain) <= bottom && last(&plain) >= bottom - 80., "keys {keys}: the list stops at {}, the room ends at {bottom}", last(&plain));
+        let banned = open(PHONE, true, keys, true, false);
+        let title = banned.node("Banned");
+        assert!(last(&banned) <= title.top() && last(&banned) >= title.top() - 96., "keys {keys}: the list stops at {}, «Banned» is at {title:?}", last(&banned));
+        assert!(banned.node("Unban").bottom() <= bottom && title.top() >= bottom - 140., "keys {keys}: «Banned» sits at the end of the page: {title:?}");
+        let failed = open(PHONE, true, keys, false, true).node("Failed");
+        assert!(failed.bottom() <= bottom && failed.bottom() >= bottom - 40., "keys {keys}: the failure line sits at the end of the page: {failed:?}");
+    }
+    let card = open(Vec2::new(1280., 800.), false, 0., false, false);
+    let span = last(&card) - card.shown.iter().fold(f32::MAX, |m, r| m.min(r.top()));
+    assert!(span > 200. && span <= 360., "the card keeps its 360 pt of rows: {span}");
 }
