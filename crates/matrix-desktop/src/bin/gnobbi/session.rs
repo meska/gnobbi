@@ -7881,6 +7881,7 @@ mod leave_tests {
     #[cfg(feature = "calls")]
     #[test]
     fn a_call_after_the_return_from_the_background_reaches_the_call_service() {
+        let _only = crate::suspend::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner()); // `stop_all` ends every worker
         let (mut s, dir) = session_in_dir();
         let dirs = AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") };
         let old = s._worker.control();
