@@ -1,0 +1,206 @@
+#![cfg(target_os = "linux")]
+//! The sound of the video helper, started as the app starts it: nothing in its environment but XDG_RUNTIME_DIR.
+#[path = "../../matrix-desktop/src/linux_video_protocol.rs"]
+#[allow(dead_code)]
+mod protocol;
+use protocol::{Request, Response, read_response, write_request};
+use std::{io::Read, path::{Path, PathBuf}, process::{Child, ChildStdin, Command, Stdio}, sync::mpsc, time::{Duration, Instant}};
+
+/// One second of tone.
+const TONE: &[u8] = include_bytes!("../../matrix-engine/tests/fixtures/vp9_vorbis_tone.webm");
+/// Twenty seconds of tone, to listen to.
+const LONG_TONE: &[u8] = include_bytes!("fixtures/long_tone.webm");
+
+struct Dir(PathBuf);
+impl Dir {
+    fn new(name: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("gnobbi-sound-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+}
+impl Drop for Dir {
+    fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+}
+
+struct Helper { child: Child, input: ChildStdin, output: mpsc::Receiver<Response> }
+impl Drop for Helper {
+    fn drop(&mut self) { let _ = self.child.kill(); let _ = self.child.wait(); }
+}
+impl Helper {
+    fn open(runtime: &Path, video: &[u8], env: &[(&str, &str)]) -> Self {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_gnobbi-video-gst"))
+            .env_clear().env("XDG_RUNTIME_DIR", runtime).envs(env.iter().copied())
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let mut input = child.stdin.take().unwrap();
+        let mut stdout = child.stdout.take().unwrap();
+        let (tx, output) = mpsc::channel();
+        std::thread::spawn(move || while let Ok(response) = read_response(&mut stdout) { if tx.send(response).is_err() { break; } });
+        write_request(&mut input, Request::Hello).unwrap();
+        write_request(&mut input, Request::Open(video)).unwrap();
+        let helper = Self { child, input, output };
+        assert_eq!(helper.next(), Response::Available);
+        helper
+    }
+    fn send(&mut self, request: Request<'_>) { write_request(&mut self.input, request).unwrap(); }
+    fn next(&self) -> Response { self.output.recv_timeout(Duration::from_secs(20)).expect("the helper answers") }
+    /// What it says about the sound before `Ready`.
+    fn sound(&self) -> Option<bool> {
+        match self.next() {
+            Response::Ready(_) => None,
+            Response::Sound(on) => { assert!(matches!(self.next(), Response::Ready(_))); Some(on) }
+            other => panic!("{other:?}"),
+        }
+    }
+    fn plays_to_the_end(&mut self) {
+        self.send(Request::Play);
+        let mut frames = 0;
+        loop {
+            match self.next() {
+                Response::Frame { .. } => frames += 1,
+                Response::Ended => break,
+                other => panic!("{other:?}"),
+            }
+        }
+        assert!(frames > 0);
+    }
+}
+
+#[test]
+fn a_video_without_a_sound_track_says_nothing_about_sound() {
+    let dir = Dir::new("silent-file");
+    let mut helper = Helper::open(&dir.0, include_bytes!("../../matrix-engine/tests/fixtures/red.mp4"), &[]);
+    assert_eq!(helper.sound(), None);
+    helper.plays_to_the_end();
+}
+
+#[test]
+fn without_a_sound_server_the_pictures_play_and_the_sound_is_reported_missing() {
+    let dir = Dir::new("no-server");
+    let mut helper = Helper::open(&dir.0, TONE, &[]);
+    assert_eq!(helper.sound(), Some(false));
+    helper.send(Request::Mute(false));
+    helper.plays_to_the_end();
+}
+
+struct Server { child: Child, dir: Dir }
+impl Drop for Server {
+    fn drop(&mut self) { let _ = self.child.kill(); let _ = self.child.wait(); }
+}
+impl Server {
+    /// A private PulseAudio with a silent output whose monitor records what would be heard.
+    fn start(name: &str) -> Self {
+        let dir = Dir::new(name);
+        let child = Command::new("pulseaudio").env_clear().env("XDG_RUNTIME_DIR", &dir.0).env("HOME", &dir.0)
+            .args(["-n", "--daemonize=no", "--exit-idle-time=-1", "-L", "module-native-protocol-unix", "-L", "module-null-sink sink_name=out"])
+            .stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        let socket = dir.0.join("pulse/native");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !socket.exists() { assert!(Instant::now() < deadline, "no server"); std::thread::sleep(Duration::from_millis(50)); }
+        std::thread::sleep(Duration::from_millis(500));
+        Self { child, dir }
+    }
+    /// Loudest sample of the next second on the output.
+    fn loudness(&self) -> u16 {
+        let mut record = Command::new("parec").env_clear().env("XDG_RUNTIME_DIR", &self.dir.0).env("HOME", &self.dir.0)
+            .args(["-d", "out.monitor", "--raw", "--format=s16le", "--rate=8000", "--channels=1", "--latency-msec=50"])
+            .stdout(Stdio::piped()).spawn().unwrap();
+        let mut second = vec![0; 16_000];
+        record.stdout.take().unwrap().read_exact(&mut second).unwrap();
+        let _ = record.kill();
+        let _ = record.wait();
+        second.chunks_exact(2).map(|s| i16::from_le_bytes([s[0], s[1]]).unsigned_abs()).max().unwrap()
+    }
+}
+
+#[test]
+#[ignore = "requires pulseaudio and parec"]
+fn the_tone_is_heard_only_while_unmuted() {
+    let server = Server::start("mute");
+    let mut helper = Helper::open(&server.dir.0, LONG_TONE, &[]);
+    assert_eq!(helper.sound(), Some(true));
+    helper.send(Request::Mute(false));
+    helper.send(Request::Play);
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(server.loudness() > 500, "unmuted");
+    helper.send(Request::Mute(true));
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(server.loudness(), 0, "muted");
+    helper.send(Request::Mute(false));
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(server.loudness() > 500, "unmuted again");
+}
+
+#[test]
+#[ignore = "requires pulseaudio"]
+fn a_server_that_goes_away_leaves_the_pictures_playing() {
+    let mut server = Server::start("lost");
+    let mut helper = Helper::open(&server.dir.0, LONG_TONE, &[]);
+    assert_eq!(helper.sound(), Some(true));
+    helper.send(Request::Mute(false));
+    helper.send(Request::Play);
+    assert!(matches!(helper.next(), Response::Frame { .. }));
+    server.child.kill().unwrap();
+    loop {
+        match helper.next() {
+            Response::Sound(false) => break,
+            Response::Frame { .. } => {}
+            other => panic!("{other:?}"),
+        }
+    }
+    for _ in 0..30 { assert!(matches!(helper.next(), Response::Frame { .. })); }
+}
+
+/// The bubbles' playback, muted and looping.
+#[test]
+#[ignore = "requires pulseaudio"]
+fn a_looping_video_with_sound_keeps_looping() {
+    let server = Server::start("loop");
+    for run in 0..3 {
+        let mut helper = Helper::open(&server.dir.0, TONE, &[]);
+        assert_eq!(helper.sound(), Some(true));
+        helper.send(Request::Loop(true));
+        helper.send(Request::Mute(run == 0));
+        helper.send(Request::Play);
+        // Ten pictures a second: eight loops.
+        for _ in 0..80 { assert!(matches!(helper.next(), Response::Frame { .. })); }
+    }
+}
+
+#[test]
+#[ignore = "requires pulseaudio"]
+fn replaying_and_seeking_with_sound_keeps_playing() {
+    let server = Server::start("replay");
+    let mut helper = Helper::open(&server.dir.0, TONE, &[]);
+    assert_eq!(helper.sound(), Some(true));
+    for run in 0..20 {
+        // Muted and not: muted sound never reaches the output.
+        helper.send(Request::Mute(run % 4 < 2));
+        helper.send(Request::Play);
+        if run % 2 == 1 { std::thread::sleep(Duration::from_millis(300)); helper.send(Request::Seek(100)); }
+        loop {
+            match helper.next() {
+                Response::Ended => break,
+                Response::Frame { .. } => {}
+                other => panic!("run {run}: {other:?}"),
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires pulseaudio"]
+fn a_codec_left_out_or_without_decoder_is_reported_and_another_track_still_plays() {
+    let server = Server::start("codec");
+    let mut ac3 = Helper::open(&server.dir.0, include_bytes!("../../matrix-engine/tests/fixtures/h264_ac3.mkv"), &[]);
+    assert_eq!(ac3.sound(), Some(false));
+    ac3.plays_to_the_end();
+    let mut missing = Helper::open(&server.dir.0, TONE, &[("GST_PLUGIN_FEATURE_RANK", "vorbisdec:NONE,avdec_vorbis:NONE"), ("GST_REGISTRY_FORK", "no")]);
+    assert_eq!(missing.sound(), Some(false));
+    missing.plays_to_the_end();
+    for video in [&include_bytes!("../../matrix-engine/tests/fixtures/h264_ac3_aac.mkv")[..], include_bytes!("../../matrix-engine/tests/fixtures/h264_aac.mkv")] {
+        let mut helper = Helper::open(&server.dir.0, video, &[]);
+        assert_eq!(helper.sound(), Some(true));
+        helper.plays_to_the_end();
+    }
+}

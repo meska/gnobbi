@@ -5136,6 +5136,7 @@ impl Session {
         viewer.set_fill(self.viewer_fill);
         viewer.set_debug((self.developer && viewer.is_event()).then(|| self.media.format(&viewer.id).cloned()));
         viewer.set_video(self.video.fullscreen().filter(|(key, _)| *key == viewer.id.as_str()).map(|(_, view)| (self.video.fullscreen_texture().cloned(), view)));
+        viewer.no_sound = !self.video.has_sound();
         let action = viewer.show(ctx, self.pictures.get(&viewer.id), &items, transfer);
         // A read asked during this frame leaves at the next flush: with no input nothing would draw that frame (a retry waited 12 s).
         if self.media.large_waiting() { ctx.request_repaint_after(std::time::Duration::from_millis(50)); }

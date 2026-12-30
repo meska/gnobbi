@@ -15,6 +15,8 @@ pub trait Playback {
     fn muted(&self) -> Option<bool> { None }
     /// The file's sound was left out (see `VideoPlayer::silent`).
     fn silent(&self) -> bool { false }
+    /// Whether there is sound to mute; `false` hides the speaker button.
+    fn has_sound(&self) -> bool { true }
     /// The file's pictures were left out (see `VideoPlayer::blind`).
     fn blind(&self) -> bool { false }
     /// Longest side of the pictures a bubble wants (see `VideoPlayer::limit`).
@@ -90,6 +92,8 @@ fn held(logic: &Players, surface: Surface, key: &str) -> bool {
 struct Entry {
     player: Box<dyn Playback>,
     loaded: bool,
+    /// «No sound» was already reported.
+    said_silent: bool,
     /// Polls left to wait for a picture although nothing plays.
     wait: u8,
 }
@@ -121,7 +125,7 @@ impl Backend {
                         if id.0 == Surface::Inline && self.inline_side > 0 { player.limit(self.inline_side); }
                         player.mute(muted);
                         player.set_looping(looping);
-                        self.live.insert(id, Entry { player, loaded: false, wait: WAIT });
+                        self.live.insert(id, Entry { player, loaded: false, said_silent: false, wait: WAIT });
                     }
                     None => todo.extend(logic.failed(id.0, &id.1)),
                 },
@@ -155,6 +159,11 @@ impl Backend {
         self.live.get(&(Surface::Fullscreen, key.to_owned()))?.player.muted()
     }
 
+    /// Whether the fullscreen player of `key` has sound to mute.
+    pub fn has_sound(&self, key: &str) -> bool {
+        self.live.get(&(Surface::Fullscreen, key.to_owned())).is_none_or(|e| e.player.has_sound())
+    }
+
     /// Whether the fullscreen player of `key` runs right now.
     pub fn playing(&self, key: &str) -> bool {
         self.live.get(&(Surface::Fullscreen, key.to_owned())).is_some_and(|e| e.player.playing())
@@ -183,9 +192,13 @@ impl Backend {
             }
             if !e.loaded && e.player.ready() {
                 e.loaded = true;
-                out.silent |= *surface == Surface::Fullscreen && e.player.silent();
                 out.blind |= *surface == Surface::Fullscreen && e.player.blind();
                 cmds.extend(logic.loaded(*surface, key));
+            }
+            // Not only at load: a sound server can go away while the video plays.
+            if e.loaded && !e.said_silent && *surface == Surface::Fullscreen && e.player.silent() {
+                e.said_silent = true;
+                out.silent = true;
             }
             // A bubble held still by a scroll is asked nothing: AVPlayer answers only once the pause is done (100 ms stall).
             if held(logic, *surface, key) { continue; }

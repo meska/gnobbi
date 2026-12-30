@@ -261,6 +261,11 @@ impl VideoUi {
         self.logic.fullscreen_ended().filter(|_| self.logic.fullscreen_key() == Some(key))
     }
 
+    /// Whether the viewer's video has sound to mute.
+    pub fn has_sound(&self) -> bool {
+        self.logic.fullscreen_key().is_none_or(|key| self.backend.has_sound(key))
+    }
+
     pub fn fullscreen_texture(&self) -> Option<&egui::TextureHandle> {
         self.textures.get(&(Surface::Fullscreen, self.logic.fullscreen_key()?.to_owned()))
     }
@@ -328,6 +333,7 @@ mod tests {
         log: Vec<String>,
         dropped: bool,
         silent: bool,
+        no_sound: bool,
         blind: bool,
         limit: Option<u32>,
         opened: usize,
@@ -343,6 +349,7 @@ mod tests {
         fn mute(&self, m: bool) { let mut s = self.0.borrow_mut(); s.muted = Some(m); s.log.push(format!("mute {m}")) }
         fn muted(&self) -> Option<bool> { self.0.borrow().muted }
         fn silent(&self) -> bool { self.0.borrow().silent }
+        fn has_sound(&self) -> bool { !self.0.borrow().no_sound }
         fn blind(&self) -> bool { self.0.borrow().blind }
         fn limit(&self, side: u32) { self.0.borrow_mut().limit = Some(side) }
         fn set_looping(&self, on: bool) { self.0.borrow_mut().log.push(format!("loop {on}")) }
@@ -527,6 +534,20 @@ mod tests {
         let said: Vec<_> = (0..4).filter_map(|_| ui.frame(&ctx, &[])).collect();
         assert_eq!(said, ["Sound not supported"]);
         assert!(ui.fullscreen().is_some(), "the video still plays");
+    }
+
+    #[test]
+    fn a_viewer_video_that_loses_its_sound_says_so_and_has_nothing_to_mute() {
+        let ctx = crate::icons::test_context();
+        let (mut ui, state) = rig();
+        ui.put("a", vec![1u8].into());
+        ui.open_fullscreen("a", None);
+        assert!((0..3).all(|_| ui.frame(&ctx, &[]).is_none()) && ui.has_sound());
+        state.borrow_mut().silent = true;
+        state.borrow_mut().no_sound = true;
+        let said: Vec<_> = (0..4).filter_map(|_| ui.frame(&ctx, &[])).collect();
+        assert_eq!(said, ["Sound not supported"]);
+        assert!(!ui.has_sound());
     }
 
     #[test]

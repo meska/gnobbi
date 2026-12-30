@@ -71,7 +71,7 @@ On Linux the build needs `pkg-config` and system headers; the reference environm
 
 ### Linux video helper
 
-In-app video needs the `gnobbi-video-gst` helper next to `gnobbi` (GStreamer comes from the system). Build the helper first and pin its length and SHA-256 into the app:
+In-app video needs the `gnobbi-video-gst` helper next to `gnobbi` (GStreamer comes from the system; sound needs its `pulsesink` plugin, a PulseAudio or PipeWire server and, for AAC, gst-libav). Build the helper first and pin its length and SHA-256 into the app:
 
 ```sh
 cargo build --locked -p gnobbi-video-gst --profile dist

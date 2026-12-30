@@ -284,6 +284,8 @@ pub struct Viewer {
     player: Option<std::sync::mpsc::Receiver<bool>>,
     /// The video playing inside the viewer (Apple, from memory); `None` elsewhere.
     playing: Option<Playing>,
+    /// The playing video has no sound: no speaker button.
+    pub no_sound: bool,
     /// The video's pictures cannot be shown here, its sound plays. Set by the session.
     pub blind: bool,
     controls: Vec<Control>,
@@ -326,7 +328,7 @@ pub struct Viewer {
 
 impl Viewer {
     pub fn new(id: EventId, video: bool, name: String) -> Self {
-        Self { id, video, window: None, avatar: false, name, original: None, anim: None, failed: false, tries: 0, retry_at: None, opening: false, player: None, playing: None, blind: false, debug: None, controls: Vec::new(), autoplay: None, autoplay_newer: false, side: SideScroll::default(), fill: false, fullscreen: false, #[cfg(test)] apple_controls: cfg!(any(target_os = "ios", target_os = "macos")), #[cfg(test)] mac_titlebar: cfg!(target_os = "macos"), #[cfg(target_os = "macos")] fullscreen_restore: None, share: false, zoom: 1., pan: egui::Vec2::ZERO, drag: egui::Vec2::ZERO, pinched: false, bare: false, fade: None, active_at: None, held: false, stopped: false }
+        Self { id, video, window: None, avatar: false, name, original: None, anim: None, failed: false, tries: 0, retry_at: None, opening: false, player: None, playing: None, no_sound: false, blind: false, debug: None, controls: Vec::new(), autoplay: None, autoplay_newer: false, side: SideScroll::default(), fill: false, fullscreen: false, #[cfg(test)] apple_controls: cfg!(any(target_os = "ios", target_os = "macos")), #[cfg(test)] mac_titlebar: cfg!(target_os = "macos"), #[cfg(target_os = "macos")] fullscreen_restore: None, share: false, zoom: 1., pan: egui::Vec2::ZERO, drag: egui::Vec2::ZERO, pinched: false, bare: false, fade: None, active_at: None, held: false, stopped: false }
     }
 
     /// A profile picture, shown at once from the texture the card already has.
@@ -497,7 +499,8 @@ impl Viewer {
         let expand = egui::Rect::from_min_size(egui::pos2(right - side, button.top()), egui::Vec2::splat(side));
         let mute_right = if self.apple_controls() { expand.left() - OVERLAY_INSET } else { right };
         let mute = egui::Rect::from_min_size(egui::pos2((mute_right - side).max(button.right() + 56. + side + OVERLAY_INSET), button.top()), egui::Vec2::splat(side));
-        let fill = mute.translate(egui::vec2(-side - OVERLAY_INSET, 0.));
+        // Without sound there is no speaker: the fit button takes its place.
+        let fill = if self.no_sound { mute } else { mute.translate(egui::vec2(-side - OVERLAY_INSET, 0.)) };
         let bar = egui::Rect::from_min_max(egui::pos2(button.right() + OVERLAY_INSET, button.center().y - side / 2.), egui::pos2((fill.left() - OVERLAY_INSET).max(button.right() + 48.), button.center().y + side / 2.));
         mark(ui, bar);
         let bar_resp = ui.interact(bar, ui.id().with("video-bar"), egui::Sense::click_and_drag());
@@ -517,7 +520,7 @@ impl Viewer {
         if fill_button(ui, fill, self.fill) {
             self.controls.push(Control::Fill(!self.fill));
         }
-        if mute_button(ui, mute, view.muted) {
+        if !self.no_sound && mute_button(ui, mute, view.muted) {
             self.controls.push(Control::ToggleMute);
         }
         if self.apple_controls() && fullscreen_button(ui, expand, self.fullscreen) {

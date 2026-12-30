@@ -1,7 +1,7 @@
 // Deterministic synthetic helper for the private-pipe session tests.
 use std::io::{Read, Write};
 fn main() -> std::io::Result<()> {
-    assert_eq!(std::env::vars_os().count(), 0);
+    assert!(std::env::vars_os().all(|(name, _)| name == "XDG_RUNTIME_DIR"));
     let mut input = std::io::stdin().lock();
     let mut output = std::io::stdout().lock();
     let mut hello = [0; 7];
@@ -29,6 +29,21 @@ fn main() -> std::io::Result<()> {
             return Ok(());
         },
         _ => {},
+    }
+    if data == b"sound" {
+        // Sound plays; an unmute reaching the helper is answered with its loss, so the test can see it arrive.
+        output.write_all(&[6, 1, 0, 0, 0, 1])?;
+        output.write_all(&[2, 8, 0, 0, 0])?;
+        output.write_all(&1000u64.to_le_bytes())?;
+        output.flush()?;
+        loop {
+            input.read_exact(&mut head)?;
+            let n = u32::from_le_bytes(head[1..].try_into().unwrap()) as usize;
+            let mut payload = vec![0; n];
+            input.read_exact(&mut payload)?;
+            if head[0] == 9 && payload == [0] { output.write_all(&[6, 1, 0, 0, 0, 0])?; output.flush()?; }
+            if head[0] == 8 { return Ok(()); }
+        }
     }
     if data == b"finish" || data == b"codec-error" {
         output.write_all(&[2, 8, 0, 0, 0])?;

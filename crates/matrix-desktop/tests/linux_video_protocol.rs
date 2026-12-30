@@ -15,6 +15,20 @@ fn typed_response_roundtrips_and_rejects_bad_frame() {
 
 
 #[test]
+fn sound_messages_roundtrip() {
+    use matrix_desktop::linux_video_protocol::{read_request, OwnedRequest};
+    for on in [true, false] {
+        let mut wire = Vec::new();
+        write_response(&mut wire, &Response::Sound(on)).unwrap();
+        assert_eq!(read_response(&mut &wire[..]), Ok(Response::Sound(on)));
+        wire.clear();
+        write_request(&mut wire, Request::Mute(on)).unwrap();
+        assert_eq!(read_request(&mut &wire[..]), Ok(OwnedRequest::Mute(on)));
+    }
+    assert_eq!(read_response(&mut &[6, 1, 0, 0, 0, 2][..]), Err(VideoError::BackendFault));
+}
+
+#[test]
 fn typed_requests_use_protocol_tags_and_enforce_video_limit() {
     let mut bytes = Vec::new();
     write_request(&mut bytes, Request::Seek(42)).unwrap();
@@ -492,6 +506,21 @@ fn degenerate_frame_geometry_is_a_fault_never_a_panic() {
 fn wait_until(mut condition: impl FnMut() -> bool) {
     let deadline = std::time::Instant::now() + Duration::from_secs(3);
     while !condition() { assert!(std::time::Instant::now() < deadline, "condition not reached"); std::thread::yield_now(); }
+}
+
+#[test]
+fn the_player_passes_the_mute_on_and_follows_what_the_helper_says_about_the_sound() {
+    use matrix_desktop::linux_video_playback::LinuxPlayback;
+    use matrix_desktop::video_backend::Playback;
+    let (_tmp, path) = fake_helper();
+    let backend = Backend::detect(path.clone(), pin_file(&path), Duration::from_secs(3));
+    let player = LinuxPlayback::open(backend, std::sync::Arc::from(&b"sound"[..]));
+    assert!(!player.has_sound(), "nothing to mute before the helper says so");
+    wait_until(|| player.ready());
+    assert!(player.has_sound() && !player.silent());
+    player.mute(false);
+    wait_until(|| player.silent());
+    assert!(!player.has_sound() && !player.failed());
 }
 
 #[test]

@@ -3,8 +3,8 @@ use crate::{linux_video_helper::{Backend, SessionState}, linux_video_protocol::{
 use std::{cell::Cell, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}, mpsc::{self, Receiver, SyncSender, TrySendError}}, time::Duration};
 
 #[derive(Default, Clone, Copy)]
-struct State { ready: bool, duration: f64, position: f64, playing: bool, ended: bool, error: Option<VideoError> }
-enum Command { Play, Pause, Seek(f64), Loop(bool) }
+struct State { ready: bool, duration: f64, position: f64, playing: bool, ended: bool, sound: Option<bool>, error: Option<VideoError> }
+enum Command { Play, Pause, Seek(f64), Loop(bool), Mute(bool) }
 
 pub struct LinuxPlayback {
     commands: SyncSender<Command>,
@@ -34,6 +34,7 @@ impl LinuxPlayback {
                 drop(bytes);
                 session.start_playback_reader()?;
                 let mut looping = false;
+                let mut muted = true;
                 loop {
                     if worker_stop.load(Ordering::Acquire) { break; }
                     while let Ok(command) = rx.try_recv() {
@@ -41,6 +42,10 @@ impl LinuxPlayback {
                             Command::Loop(on) => {
                                 looping = on;
                                 if matches!(session.state(), SessionState::Paused | SessionState::Playing | SessionState::Ended) { session.send(Request::Loop(on))?; }
+                            }
+                            Command::Mute(on) => {
+                                muted = on;
+                                if matches!(session.state(), SessionState::Paused | SessionState::Playing | SessionState::Ended) { session.send(Request::Mute(on))?; }
                             }
                             Command::Play if matches!(session.state(), SessionState::Paused | SessionState::Ended) => {
                                 session.send(Request::Play)?;
@@ -69,6 +74,7 @@ impl LinuxPlayback {
                     match session.receive_for(Duration::from_millis(20))? {
                         Some(Response::Ready(ms)) => {
                             session.send(Request::Loop(looping))?;
+                            session.send(Request::Mute(muted))?;
                             let mut s = worker_state.lock().map_err(|_| VideoError::BackendFault)?; s.ready = true; s.duration = ms as f64 / 1000.;
                         }
                         Some(Response::Frame { pts_ms, width, height, rgba }) => {
@@ -80,6 +86,7 @@ impl LinuxPlayback {
                             }
                         }
                         Some(Response::Ended) => { let mut s = worker_state.lock().map_err(|_| VideoError::BackendFault)?; s.playing = false; s.ended = true; }
+                        Some(Response::Sound(on)) => worker_state.lock().map_err(|_| VideoError::BackendFault)?.sound = Some(on),
                         Some(_) => return Err(VideoError::BackendFault),
                         None => {}
                     }
@@ -136,7 +143,9 @@ impl Drop for LinuxPlayback { fn drop(&mut self) { self.stop(); } }
 impl Playback for LinuxPlayback {
     fn play(&self) { self.command(Command::Play); }
     fn pause(&self) { self.command(Command::Pause); }
-    fn mute(&self, _: bool) {}
+    fn mute(&self, muted: bool) { self.command(Command::Mute(muted)); }
+    fn has_sound(&self) -> bool { self.snapshot().sound == Some(true) }
+    fn silent(&self) -> bool { self.snapshot().sound == Some(false) }
     fn set_looping(&self, on: bool) { self.command(Command::Loop(on)); }
     fn seek(&self, seconds: f64) { self.command(Command::Seek(seconds)); }
     fn position(&self) -> f64 { self.snapshot().position }

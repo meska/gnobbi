@@ -243,6 +243,21 @@ fn a_playing_video_has_pause_and_mute_that_ask_the_player() {
 }
 
 #[test]
+fn a_video_without_sound_has_no_speaker_button() {
+    for size in [(1280., 800.), (436., 900.)] {
+        for muted in [false, true] {
+            let mut v = viewer_playing(PlayerState::Paused, muted);
+            v.no_sound = true;
+            crate::mobile::FORCE_TOUCH.set(size.0 < 600.);
+            let found = crate::media_cards::probe::bounds(vec2(size.0, size.1), |ui| { v.show(ui.ctx(), None, &[], None); });
+            crate::mobile::FORCE_TOUCH.set(false);
+            let names: Vec<_> = found.iter().map(|b| b.1.as_str()).collect();
+            assert!(names.contains(&i18n::t("Play")) && !names.contains(&i18n::t("Mute")) && !names.contains(&i18n::t("Unmute")), "{names:?}");
+        }
+    }
+}
+
+#[test]
 fn a_paused_video_offers_play_and_a_muted_one_offers_sound() {
     let mut v = viewer_playing(PlayerState::Paused, true);
     let found = crate::media_cards::probe::bounds(vec2(1280., 800.), |ui| { v.show(ui.ctx(), None, &[], None); });

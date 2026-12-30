@@ -153,6 +153,9 @@ impl Session {
         use std::{os::{fd::AsRawFd, unix::process::CommandExt}, process::{Command, Stdio}};
         let helper = verify_helper(path, pin)?;
         let fd = helper.file.as_raw_fd();
+        // The one variable the child gets: where the user's sound server listens. Built before the fork.
+        let runtime = std::env::var_os("XDG_RUNTIME_DIR")
+            .and_then(|dir| std::ffi::CString::new([b"XDG_RUNTIME_DIR=".as_slice(), dir.as_encoded_bytes()].concat()).ok());
         let mut command = Command::new("/proc/self/exe");
         command.env_clear().stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
         // SAFETY: this closure performs only async-signal-safe syscalls after fork.
@@ -164,7 +167,8 @@ impl Session {
                 return Err(std::io::Error::last_os_error());
             }
             let argv = [c"gnobbi-video-gst".as_ptr() as *mut libc::c_char, std::ptr::null_mut()];
-            let env: [*mut libc::c_char; 1] = [std::ptr::null_mut()];
+            let runtime = runtime.as_ref().map_or(std::ptr::null_mut(), |v| v.as_ptr() as *mut libc::c_char);
+            let env = [runtime, std::ptr::null_mut()];
             libc::execveat(fd, c"".as_ptr(), argv.as_ptr(), env.as_ptr(), libc::AT_EMPTY_PATH);
             Err(std::io::Error::last_os_error())
         }); }
@@ -208,14 +212,14 @@ impl Session {
             (SessionState::Playing, Request::Pause) => SessionState::Paused,
             (SessionState::Ended, Request::Seek(_)) if self.seekable => SessionState::Paused,
             (SessionState::Paused | SessionState::Playing, Request::Seek(_)) if self.seekable => self.state,
-            (SessionState::Paused | SessionState::Playing | SessionState::Ended, Request::Loop(_)) => self.state,
+            (SessionState::Paused | SessionState::Playing | SessionState::Ended, Request::Loop(_) | Request::Mute(_)) => self.state,
             (state, Request::Close) if state != SessionState::Closed => SessionState::Closed,
             _ => return Err(VideoError::BackendFault),
         };
         let now = std::time::Instant::now();
         let starts_deadline = matches!(request, Request::Open(_) | Request::Poster(_) | Request::Play);
         let deadline = if starts_deadline { now + self.timeout } else { self.deadline.unwrap_or(now + self.timeout) };
-        let write_deadline = if matches!(request, Request::Play | Request::Pause | Request::Seek(_) | Request::Loop(_) | Request::Close) {
+        let write_deadline = if matches!(request, Request::Play | Request::Pause | Request::Seek(_) | Request::Loop(_) | Request::Mute(_) | Request::Close) {
             deadline.min(now + std::time::Duration::from_millis(100))
         } else { deadline };
         if let Err(err) = self.write(request, write_deadline) { self.close(); return Err(err); }
@@ -291,6 +295,7 @@ impl Session {
     fn accept_response(&mut self, response: crate::linux_video_protocol::Response) -> Result<Option<crate::linux_video_protocol::Response>, VideoError> {
         use crate::linux_video_protocol::Response;
         match (&self.state, &response) {
+            (SessionState::Opening | SessionState::Paused | SessionState::Playing, Response::Sound(_)) => {},
             (SessionState::Opening, Response::Ready(duration)) => { self.seekable = *duration != 0; self.state = SessionState::Paused; self.deadline = None; },
             (SessionState::Poster, Response::Frame { .. }) => self.close(),
             (SessionState::Paused, Response::Frame { .. }) => {},
@@ -340,15 +345,16 @@ mod thread_failure_tests {
     }
 
     // The AppImage (and cargo itself) set LD_LIBRARY_PATH and friends: the helper must get none of it,
-    // so it loads the system GStreamer.
+    // so it loads the system GStreamer. Only the sound server's address goes through.
     #[test]
-    fn helper_child_inherits_no_environment() {
+    fn helper_child_inherits_only_the_runtime_dir() {
         assert!(std::env::vars_os().next().is_some(), "the parent has an environment to leak");
         let path = Path::new("/usr/bin/cat");
         let bytes = std::fs::read(path).unwrap();
         let pin = Pin { len: bytes.len() as u64, sha256: Sha256::digest(&bytes).into() };
         let session = Session::start(path, &pin, std::time::Duration::from_secs(3)).unwrap();
-        assert_eq!(std::fs::read(format!("/proc/{}/environ", session.child.id())).unwrap(), Vec::<u8>::new());
+        let expected = std::env::var("XDG_RUNTIME_DIR").map(|v| format!("XDG_RUNTIME_DIR={v}\0")).unwrap_or_default();
+        assert_eq!(std::fs::read(format!("/proc/{}/environ", session.child.id())).unwrap(), expected.into_bytes());
     }
 
     #[test]

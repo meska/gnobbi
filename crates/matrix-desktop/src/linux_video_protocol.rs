@@ -13,11 +13,12 @@ pub enum Request<'a> {
     Seek(u64),
     Loop(bool),
     Close,
+    Mute(bool),
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum OwnedRequest {
-    Hello, Poster(Vec<u8>), Open(Vec<u8>), Play, Pause, Seek(u64), Loop(bool), Close,
+    Hello, Poster(Vec<u8>), Open(Vec<u8>), Play, Pause, Seek(u64), Loop(bool), Close, Mute(bool),
 }
 
 pub fn read_request(input: &mut impl Read) -> Result<OwnedRequest, VideoError> {
@@ -39,6 +40,7 @@ pub fn read_request(input: &mut impl Read) -> Result<OwnedRequest, VideoError> {
         (6, 8) => { let mut b = [0; 8]; input.read_exact(&mut b).map_err(|_| VideoError::BackendFault)?; Ok(OwnedRequest::Seek(u64::from_le_bytes(b))) },
         (7, 1) => { let mut b = [0]; input.read_exact(&mut b).map_err(|_| VideoError::BackendFault)?; match b[0] { 0 => Ok(OwnedRequest::Loop(false)), 1 => Ok(OwnedRequest::Loop(true)), _ => Err(VideoError::BackendFault) } },
         (8, 0) => Ok(OwnedRequest::Close),
+        (9, 1) => { let mut b = [0]; input.read_exact(&mut b).map_err(|_| VideoError::BackendFault)?; match b[0] { 0 => Ok(OwnedRequest::Mute(false)), 1 => Ok(OwnedRequest::Mute(true)), _ => Err(VideoError::BackendFault) } },
         (2 | 3, _) => Err(VideoError::InvalidMedia),
         _ => Err(VideoError::BackendFault),
     }
@@ -51,7 +53,7 @@ pub fn write_request(output: &mut impl Write, request: Request<'_>) -> Result<()
         Request::Poster(b) => (2, b.len()),
         Request::Open(b) => (3, b.len()),
         Request::Play => (4, 0), Request::Pause => (5, 0), Request::Seek(_) => (6, 8),
-        Request::Loop(_) => (7, 1), Request::Close => (8, 0),
+        Request::Loop(_) => (7, 1), Request::Close => (8, 0), Request::Mute(_) => (9, 1),
     };
     let mut header = [0; 5];
     header[0] = tag;
@@ -60,7 +62,7 @@ pub fn write_request(output: &mut impl Write, request: Request<'_>) -> Result<()
         Request::Hello => output.write_all(&1u16.to_le_bytes()),
         Request::Poster(bytes) | Request::Open(bytes) => output.write_all(bytes),
         Request::Seek(ms) => output.write_all(&ms.to_le_bytes()),
-        Request::Loop(on) => output.write_all(&[u8::from(on)]),
+        Request::Loop(on) | Request::Mute(on) => output.write_all(&[u8::from(on)]),
         _ => Ok(()),
     });
     result.map_err(|e| if e.kind() == std::io::ErrorKind::TimedOut { VideoError::Timeout } else { VideoError::BackendFault })
@@ -77,6 +79,8 @@ pub enum Response {
     Frame { pts_ms: u64, width: u32, height: u32, rgba: Vec<u8> },
     Ended,
     Error(VideoError),
+    /// The file has a sound track: whether it plays. Sent before `Ready`, and again if the sound is lost.
+    Sound(bool),
 }
 
 pub fn write_response(output: &mut impl Write, response: &Response) -> Result<(), VideoError> {
@@ -90,6 +94,7 @@ pub fn write_response(output: &mut impl Write, response: &Response) -> Result<()
         }
         Response::Ended => (4, 0),
         Response::Error(_) => (5, 1),
+        Response::Sound(_) => (6, 1),
     };
     let mut header = [0; 5];
     header[0] = tag;
@@ -104,6 +109,7 @@ pub fn write_response(output: &mut impl Write, response: &Response) -> Result<()
             output.write_all(rgba)
         }
         Response::Ended => Ok(()),
+        Response::Sound(on) => output.write_all(&[u8::from(*on)]),
         Response::Error(err) => output.write_all(&[match err {
             VideoError::Unavailable => 1, VideoError::UnsupportedCodec => 2,
             VideoError::InvalidMedia => 3, VideoError::Timeout => 4,
@@ -143,6 +149,7 @@ pub fn read_response(input: &mut impl Read) -> Result<Response, VideoError> {
             Ok(Response::Frame { pts_ms, width, height, rgba })
         }
         (4, 0) => Ok(Response::Ended),
+        (6, 1) => { let mut b = [0]; input.read_exact(&mut b).map_err(|_| VideoError::BackendFault)?; match b[0] { 0 => Ok(Response::Sound(false)), 1 => Ok(Response::Sound(true)), _ => Err(VideoError::BackendFault) } },
         (5, 1) => {
             let mut code = [0];
             input.read_exact(&mut code).map_err(|_| VideoError::BackendFault)?;

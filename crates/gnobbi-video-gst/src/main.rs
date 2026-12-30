@@ -26,9 +26,46 @@ mod linux {
             "video/x-h264" | "video/x-h265" | "video/x-vp8" | "video/x-vp9" | "video/x-av1" | "video/x-theora" | "video/x-raw"))
     }
 
-    struct Pipeline(gst::Pipeline);
+    /// Audio codecs the helper decodes; anything else plays without sound.
+    const AUDIO: [&str; 5] = ["audio/mpeg", "audio/x-opus", "audio/x-vorbis", "audio/x-flac", "audio/x-raw"];
+
+    #[derive(Default)]
+    struct Audio {
+        /// The file has an audio track, played or not.
+        found: AtomicBool,
+        /// The connected sound server output, until an audio track takes it.
+        spare: Mutex<Option<gst::Element>>,
+        /// The mute switch of the linked audio branch.
+        volume: Mutex<Option<gst::Element>>,
+    }
+
+    struct Pipeline(gst::Pipeline, Arc<Audio>);
     impl Drop for Pipeline {
-        fn drop(&mut self) { let _ = self.0.set_state(gst::State::Null); }
+        fn drop(&mut self) {
+            let _ = self.0.set_state(gst::State::Null);
+            if let Ok(mut spare) = self.1.spare.lock() { if let Some(sink) = spare.take() { let _ = sink.set_state(gst::State::Null); } }
+        }
+    }
+
+    // shortcut: a server that accepts the connection and never answers stalls the open until the app's timeout.
+    /// PulseAudio or PipeWire, or nothing. Not `autoaudiosink`: without a server it silently swallows the sound.
+    fn audio_output() -> Option<gst::Element> {
+        let sink = gst::ElementFactory::make("pulsesink").property("client-name", "Gnobbi").build().ok()?;
+        if sink.set_state(gst::State::Ready).is_err() { let _ = sink.set_state(gst::State::Null); return None; }
+        Some(sink)
+    }
+
+    fn attach_audio(pipeline: &gst::Pipeline, pad: &gst::Pad, sink: gst::Element) -> Option<gst::Element> {
+        let make = |name| gst::ElementFactory::make(name).build().ok();
+        let (Some(queue), Some(convert), Some(resample), Some(volume)) =
+            (make("queue"), make("audioconvert"), make("audioresample"), make("volume")) else { let _ = sink.set_state(gst::State::Null); return None };
+        volume.set_property("mute", true);
+        let chain = [&queue, &convert, &resample, &volume, &sink];
+        pipeline.add_many(chain).ok()?;
+        gst::Element::link_many(chain).ok()?;
+        for element in chain.iter().rev() { element.sync_state_with_parent().ok()?; }
+        pad.link(&queue.static_pad("sink")?).ok()?;
+        Some(volume)
     }
 
     fn compact(data: &[u8], offset: usize, stride: usize, width: usize, height: usize) -> Result<Vec<u8>, VideoError> {
@@ -42,7 +79,7 @@ mod linux {
         Ok(rgba)
     }
 
-    fn make_pipeline(bytes: Vec<u8>) -> Result<(Pipeline, gst_app::AppSink, Arc<AtomicBool>), VideoError> {
+    fn make_pipeline(bytes: Arc<Vec<u8>>, sound: bool) -> Result<(Pipeline, gst_app::AppSink, Arc<AtomicBool>), VideoError> {
         if bytes.is_empty() { return Err(VideoError::InvalidMedia); }
         let source = gst::ElementFactory::make("appsrc").build().map_err(|_| VideoError::Unavailable)?
             .downcast::<gst_app::AppSrc>().map_err(|_| VideoError::Unavailable)?;
@@ -54,27 +91,48 @@ mod linux {
         sink.set_caps(Some(&caps));
         sink.set_property("sync", false);
         sink.set_property("max-buffers", 1u32);
-        let pipeline = Pipeline(gst::Pipeline::new());
+        let audio = Arc::new(Audio::default());
+        let output = if sound { audio_output() } else { None };
+        let decode_audio = output.is_some();
+        if let Ok(mut spare) = audio.spare.lock() { *spare = output; }
+        let pipeline = Pipeline(gst::Pipeline::new(), audio.clone());
+        // Muted sound is dropped before the output, whose own clock then freezes the pictures after some seeks.
+        pipeline.0.use_clock(Some(&gst::SystemClock::obtain()));
         pipeline.0.add_many([source.upcast_ref(), &decoder, &convert, sink.upcast_ref()]).map_err(|_| VideoError::BackendFault)?;
         source.link(&decoder).map_err(|_| VideoError::BackendFault)?;
         convert.link(&sink).map_err(|_| VideoError::BackendFault)?;
         let rejected = Arc::new(AtomicBool::new(false));
         let rejected_caps = rejected.clone();
+        let heard = audio.clone();
         decoder.connect("autoplug-continue", false, move |values| {
             let caps = values.get(2).and_then(|v| v.get::<gst::Caps>().ok());
+            if let Some(name) = caps.as_ref().and_then(|c| c.structure(0)).map(|s| s.name()).filter(|n| n.starts_with("audio/")) {
+                heard.found.store(true, Ordering::Relaxed);
+                return Some((decode_audio && AUDIO.contains(&name.as_str())).to_value());
+            }
             let allowed = caps.as_ref().is_some_and(|caps| allowed_caps(caps));
             if !allowed && caps.as_ref().is_some_and(|caps| caps.iter().any(|s| s.name().starts_with("video/"))) {
                 rejected_caps.store(true, Ordering::Relaxed);
             }
             Some(allowed.to_value())
         });
+        let bin = pipeline.0.downgrade();
         decoder.connect_pad_added(move |_, pad| {
             let Some(caps) = pad.current_caps() else { return };
-            if !caps.structure(0).is_some_and(|s| s.name() == "video/x-raw") { return; }
+            let Some(name) = caps.structure(0).map(|s| s.name()) else { return };
+            if name.starts_with("audio/") {
+                audio.found.store(true, Ordering::Relaxed);
+                if name != "audio/x-raw" { return; }
+                // The first track only: the output is taken once.
+                let Some(sink) = audio.spare.lock().ok().and_then(|mut spare| spare.take()) else { return };
+                let Some(bin) = bin.upgrade() else { return };
+                if let Ok(mut volume) = audio.volume.lock() { *volume = attach_audio(&bin, pad, sink); }
+                return;
+            }
+            if name != "video/x-raw" { return; }
             if let Some(target) = convert.static_pad("sink") { if !target.is_linked() { let _ = pad.link(&target); } }
         });
         let size = i64::try_from(bytes.len()).map_err(|_| VideoError::InvalidMedia)?;
-        let bytes = Arc::new(bytes);
         let position = Arc::new(Mutex::new(0usize));
         source.set_size(size);
         // Random access (demuxers pull): a push-mode Ogg demuxer races its own duration seek against the data and loses the header.
@@ -102,7 +160,7 @@ mod linux {
 
     fn poster(bytes: Vec<u8>) -> Result<Response, VideoError> {
         let how = orientation(&bytes);
-        let (pipeline, sink, rejected) = make_pipeline(bytes)?;
+        let (pipeline, sink, rejected) = make_pipeline(Arc::new(bytes), false)?;
         pipeline.0.set_state(gst::State::Playing).map_err(|_| VideoError::InvalidMedia)?;
         let bus = pipeline.0.bus().ok_or(VideoError::BackendFault)?;
         let deadline = Instant::now() + Duration::from_secs(14);
@@ -153,18 +211,16 @@ mod linux {
         best.map(|(_, frame)| frame).ok_or(VideoError::InvalidMedia)
     }
 
-    fn playback(bytes: Vec<u8>, input: std::io::Stdin, output: &mut impl Write) -> Result<(), VideoError> {
-        playback_with(bytes, input, output, |work| std::thread::Builder::new().spawn(work))
-    }
+    struct Player { pipeline: Pipeline, sink: gst_app::AppSink, bus: gst::Bus, volume: Option<gst::Element>, found: bool }
 
-    fn playback_with(bytes: Vec<u8>, mut input: std::io::Stdin, output: &mut impl Write, spawn: impl FnOnce(Box<dyn FnOnce() + Send>) -> std::io::Result<std::thread::JoinHandle<()>>) -> Result<(), VideoError> {
-        let how = orientation(&bytes);
-        let (pipeline, sink, rejected) = make_pipeline(bytes)?;
+    /// A paused pipeline with its first picture ready.
+    fn preroll(bytes: Arc<Vec<u8>>, sound: bool, limit: Duration) -> Result<Player, VideoError> {
+        let (pipeline, sink, rejected) = make_pipeline(bytes, sound)?;
         sink.set_property("sync", true);
         sink.set_property("drop", true);
         pipeline.0.set_state(gst::State::Paused).map_err(|_| VideoError::InvalidMedia)?;
         let bus = pipeline.0.bus().ok_or(VideoError::BackendFault)?;
-        let deadline = Instant::now() + Duration::from_secs(14);
+        let deadline = Instant::now() + limit;
         loop {
             if rejected.load(Ordering::Relaxed) { return Err(VideoError::UnsupportedCodec); }
             if let Some(message) = bus.timed_pop(gst::ClockTime::from_mseconds(50)) {
@@ -181,7 +237,24 @@ mod linux {
             }
             if Instant::now() >= deadline { return Err(VideoError::Timeout); }
         }
+        let volume = pipeline.1.volume.lock().map_err(|_| VideoError::BackendFault)?.clone();
+        let found = pipeline.1.found.load(Ordering::Relaxed);
+        Ok(Player { pipeline, sink, bus, volume, found })
+    }
+
+    fn playback(bytes: Vec<u8>, input: std::io::Stdin, output: &mut impl Write) -> Result<(), VideoError> {
+        playback_with(bytes, input, output, |work| std::thread::Builder::new().spawn(work))
+    }
+
+    fn playback_with(bytes: Vec<u8>, mut input: std::io::Stdin, output: &mut impl Write, spawn: impl FnOnce(Box<dyn FnOnce() + Send>) -> std::io::Result<std::thread::JoinHandle<()>>) -> Result<(), VideoError> {
+        let how = orientation(&bytes);
+        let bytes = Arc::new(bytes);
+        // Sound that cannot start (server, decoder) must not take the pictures with it.
+        let player = preroll(bytes.clone(), true, Duration::from_secs(6))
+            .or_else(|_| preroll(bytes.clone(), false, Duration::from_secs(8)))?;
+        let Player { mut pipeline, mut sink, mut bus, mut volume, found } = player;
         let duration = pipeline.0.query_duration::<gst::ClockTime>().map(|t| t.mseconds()).unwrap_or(0);
+        if found { protocol::write_response(output, &Response::Sound(volume.is_some()))?; }
         protocol::write_response(output, &Response::Ready(duration))?;
         output.flush().map_err(|_| VideoError::BackendFault)?;
         let (tx, rx) = std::sync::mpsc::sync_channel(8);
@@ -197,6 +270,8 @@ mod linux {
         let mut seeking = false;
         let mut pause_after_seek = false;
         let mut progress = Instant::now();
+        let mut at = 0;
+        let mut broken = false;
         loop {
             while let Ok(request) = rx.try_recv() {
                 match request? {
@@ -217,16 +292,21 @@ mod linux {
                         }
                         if ended { pipeline.0.set_state(gst::State::Paused).map_err(|_| VideoError::BackendFault)?; }
                         while let Some(message) = bus.pop() {
-                            if matches!(message.view(), gst::MessageView::Error(_)) { return Err(VideoError::BackendFault); }
+                            if matches!(message.view(), gst::MessageView::Error(_)) {
+                                if volume.is_none() { return Err(VideoError::BackendFault); }
+                                broken = true;
+                            }
                         }
                         // An exact end seek has no preroll and can expose a stale frame.
                         let target = if ms == duration { ms.saturating_sub(1) } else { ms };
-                        pipeline.0.seek_simple(gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE, gst::ClockTime::from_mseconds(target)).map_err(|_| VideoError::BackendFault)?;
+                        at = target;
+                        if !broken { pipeline.0.seek_simple(gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE, gst::ClockTime::from_mseconds(target)).map_err(|_| VideoError::BackendFault)?; }
                         ended = false;
                         seek_preroll = !playing;
                         seeking = true;
                     }
                     OwnedRequest::Loop(on) => looping = on,
+                    OwnedRequest::Mute(on) => if let Some(volume) = &volume { volume.set_property("mute", on); },
                     OwnedRequest::Close => return Ok(()),
                     _ => return Err(VideoError::BackendFault),
                 }
@@ -242,6 +322,7 @@ mod linux {
                     let rgba = compact(map.as_slice(), info.offset()[0], usize::try_from(info.stride()[0]).map_err(|_| VideoError::InvalidMedia)?, info.width() as usize, info.height() as usize)?;
                     let (width, height, rgba) = orient(rgba, info.width() as usize, info.height() as usize, how);
                     let pts_ms = buffer.pts().and_then(|pts| sample.segment()?.downcast_ref::<gst::ClockTime>()?.to_stream_time(pts)).map(|t| t.mseconds()).unwrap_or(0);
+                    at = pts_ms;
                     protocol::write_response(output, &Response::Frame { pts_ms, width: width as u32, height: height as u32, rgba })?;
                     output.flush().map_err(|_| VideoError::BackendFault)?;
                     progress = Instant::now();
@@ -261,9 +342,28 @@ mod linux {
                         }
                     }
                     gst::MessageView::Eos(_) => { playing = false; ended = true; protocol::write_response(output, &Response::Ended)?; output.flush().map_err(|_| VideoError::BackendFault)?; }
+                    gst::MessageView::Error(_) if volume.is_some() => broken = true,
                     gst::MessageView::Error(_) => return Err(VideoError::BackendFault),
                     _ => (),
                 }
+            }
+            if broken {
+                // The sound server went away (or the audio decoder failed): go on from here without sound.
+                broken = false;
+                drop(pipeline);
+                Player { pipeline, sink, bus, volume, found: _ } = preroll(bytes.clone(), false, Duration::from_secs(8))?;
+                protocol::write_response(output, &Response::Sound(false))?;
+                output.flush().map_err(|_| VideoError::BackendFault)?;
+                if !ended {
+                    if duration != 0 {
+                        pipeline.0.seek_simple(gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE, gst::ClockTime::from_mseconds(at)).map_err(|_| VideoError::BackendFault)?;
+                        seeking = true;
+                    }
+                    pause_after_seek = false;
+                    seek_preroll = !playing;
+                    if playing { pipeline.0.set_state(gst::State::Playing).map_err(|_| VideoError::BackendFault)?; }
+                }
+                progress = Instant::now();
             }
         }
     }
