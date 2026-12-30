@@ -415,12 +415,12 @@ fn the_pointer_over_the_media_leaves_with_the_controls_on_the_desktop_only() {
     assert_eq!(r.cursor, CursorIcon::None);
     r.at(5.1, vec![Event::PointerMoved(at + vec2(5., 0.))]);
     assert_ne!(r.cursor, CursorIcon::None, "back with them");
-    // Over the top bar, which is not the media, it stays.
+    // Where the top row was: the media runs under it, so the pointer leaves there too.
     r.until(9.);
     r.at(9.1, vec![Event::PointerMoved(pos2(r.size.x / 2., 4.))]).until(13.);
     r.v.bare = true;
     r.at(13.1, vec![]).at(13.2, vec![]);
-    assert_ne!(r.cursor, CursorIcon::None, "off the media");
+    assert_eq!(r.cursor, CursorIcon::None, "the media is the whole window");
 
     let mut r = Rig::new(true, false);
     let at = r.centre();

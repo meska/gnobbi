@@ -1,6 +1,7 @@
 # Changelog
 
 ## Non ancora rilasciato
+- Foto e video a tutta finestra: sono centrati rispetto a tutta la finestra, senza la fascia in alto; i tasti stanno sopra il contenuto e spariscono con gli altri controlli.
 - Video a schermo grande: parte muto anche su computer; chi attiva l'audio lo ritrova attivo in ogni apertura, dalla chat o dalla galleria, anche dopo il riavvio.
 - Trascrizione su Linux e Windows: il modello predefinito è Small (190 MB) al posto di Base. Chi ha già scaricato Base e non ha scelto un modello continua con Base; per passare a Small lo si sceglie in «Modello» e si preme «Scarica». Nessun download automatico.
 - Chiamate: «Ricevi chiamate» vale anche su iPhone ad app chiusa (niente squillo, resta al più la notifica generica). La scelta «Chiamate da: Tutti / Solo contatti» non c'è più: chi aveva «Solo contatti» riceve le chiamate di tutti.

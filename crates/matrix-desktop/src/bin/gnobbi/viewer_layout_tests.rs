@@ -582,16 +582,16 @@ fn fit_keeps_the_whole_video_and_a_photo_is_never_cropped() {
 }
 
 #[test]
-fn a_filled_video_runs_under_the_buttons_and_the_macos_titlebar_still_moves_the_window() {
+fn the_media_runs_under_the_buttons_and_the_macos_titlebar_still_moves_the_window() {
     let window = Rect::from_min_size(pos2(0., 0.), vec2(1280., 800.));
-    for mac in [false, true] {
+    for (mac, fill) in [(false, true), (true, true), (false, false), (true, false)] {
         let mut p = Phone::new((1280., 800.), 1, [64, 36]).playing();
         crate::mobile::FORCE_TOUCH.set(false);
         p.v.mac_titlebar = mac;
-        p.v.set_fill(true);
+        p.v.set_fill(fill);
         p.frame(vec![]);
         let nodes = p.frame(vec![]).0;
-        assert!((p.picture().height() - window.height()).abs() < 0.5, "mac={mac}: {:?}", p.picture());
+        assert!((p.picture().center() - window.center()).length() < 0.5, "mac={mac}: {:?}", p.picture());
         let message = named(&nodes, i18n::t("Message")).expect("top row").2;
         let top = if mac { TITLEBAR } else { 0. };
         assert!(message.top() >= top + OVERLAY_INSET && message.bottom() < 100., "mac={mac}: {message:?}");
@@ -608,6 +608,41 @@ fn a_filled_video_runs_under_the_buttons_and_the_macos_titlebar_still_moves_the_
                 sent |= out.viewport_output.values().any(|v| v.commands.contains(&egui::ViewportCommand::StartDrag));
             }
             assert_eq!(sent, mac, "mac={mac} bare={bare}");
+        }
+    }
+}
+
+#[test]
+fn a_fitted_media_is_centred_on_the_whole_window() {
+    // Phones both ways up, a tablet (asymmetric safe area) and desktop windows.
+    for (touch, size) in [(true, (436., 900.)), (true, (900., 436.)), (true, (1024., 1366.)), (false, (1280., 800.))] {
+        let window = Rect::from_min_size(pos2(0., 0.), vec2(size.0, size.1));
+        // Items 0 (photo) and 1 (video), tall and wide.
+        for (at, media) in [(0, [900, 1600]), (0, [1600, 900]), (1, [900, 1600]), (1, [1600, 900])] {
+            for (mac, fullscreen) in [(false, false), (true, false), (true, true)] {
+                let mut p = Phone::new(size, at, media);
+                crate::mobile::FORCE_TOUCH.set(touch);
+                (p.v.mac_titlebar, p.v.fullscreen) = (mac, fullscreen);
+                p.frame(vec![]);
+                let got = p.picture();
+                let case = format!("touch={touch} {size:?} item {at} {media:?} mac={mac} fullscreen={fullscreen}: {got:?}");
+                assert!((got.center() - window.center()).length() < 0.5, "not centred: {case}");
+                assert!(window.expand(0.5).contains_rect(got), "cut: {case}");
+                // The backdrop is one colour up to the very top, under the macOS titlebar too.
+                let fill = p.ctx.global_style().visuals.panel_fill;
+                assert!(p.clipped().iter().any(|s| matches!(&s.shape, Shape::Rect(r) if r.fill == fill && r.rect.contains_rect(window) && s.clip_rect.contains_rect(window))), "backdrop short: {case}");
+            }
+        }
+    }
+}
+
+// No strip is kept for any bar: on a desktop window the fitted media reaches two opposite edges.
+#[test]
+fn a_fitted_media_on_the_desktop_reaches_two_edges_of_the_window() {
+    for video in [false, true] {
+        for shape in [(90, 160), (160, 90), (400, 90)] {
+            let (rect, _) = painted(false, (1280., 800.), shape, video, false);
+            assert!((rect.width() - 1280.).abs() < 0.5 || (rect.height() - 800.).abs() < 0.5, "video={video} {shape:?}: {rect:?}");
         }
     }
 }
