@@ -33,6 +33,7 @@ pub fn apply(ctx: &egui::Context, prefs: &Preferences, system: f32) {
         zoom = matrix_desktop::fit_zoom(zoom, ctx.content_rect().width() * ctx.zoom_factor()); // screen width in points, whatever the zoom now is
     }
     ctx.set_zoom_factor(zoom);
+    crate::media_cards::set_size(ctx, prefs.media_preview);
     // Viewport commands are in UI points (zoomed): the same 436 x 420 UI points are a bigger window as the zoom grows, so the layout minimum always fits.
     ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(egui::vec2(crate::MIN_WIDTH, crate::MIN_HEIGHT)));
     let m = get();

@@ -214,16 +214,35 @@ pub fn album(ui: &mut egui::Ui, items: &[DemoEvent], pictures: &Pictures, width:
     }
 }
 
-/// Size a single picture takes: its loaded thumbnail (never enlarged), else its declared shape in a 4:3 box, so the row does
-/// not change height when the picture arrives.
-pub fn single_size(dims: Option<(u32, u32)>, loaded: Option<Vec2>, avail: f32, side: f32) -> Vec2 {
+fn column_key() -> egui::Id { egui::Id::new("preview-column") }
+
+/// The chosen preview size, kept on the context so that rows need no extra argument.
+pub fn set_size(ctx: &egui::Context, size: matrix_desktop::PreviewSize) {
+    let width = crate::timeline::PIC_COLUMN * size.percent() as f32 / 100.;
+    ctx.data_mut(|d| d.insert_temp(column_key(), width));
+}
+
+/// Width of the column of pictures and videos (not stickers).
+pub fn column(ctx: &egui::Context) -> f32 {
+    ctx.data(|d| d.get_temp(column_key())).unwrap_or(crate::timeline::PIC_COLUMN)
+}
+
+/// The box a loaded preview fits in: the 4:3 of the thumbnails, square for a moving picture.
+pub fn fit_box(column: f32, animated: bool) -> Vec2 {
+    vec2(column, if animated { column } else { column * 0.75 })
+}
+
+/// Size a single picture takes: its loaded thumbnail (never enlarged) within `fit`, else its declared shape in a 4:3 box as
+/// wide as `fit`, so the row does not change height when the picture arrives.
+pub fn single_size(dims: Option<(u32, u32)>, loaded: Option<Vec2>, avail: f32, fit: Vec2) -> Vec2 {
+    let width = avail.min(fit.x);
     match (loaded, dims) {
-        (Some(tex), _) => tex * (avail.min(side) / tex.x).min(1.).min(side / tex.y),
+        (Some(tex), _) => tex * (width / tex.x).min(1.).min(fit.y / tex.y),
         (None, Some((w, h))) if w > 0 && h > 0 => {
             let shape = vec2(w as f32, h as f32);
-            shape * (avail.min(side) / shape.x).min(side * 0.75 / shape.y)
+            shape * (width / shape.x).min(fit.x * 0.75 / shape.y)
         }
-        _ => vec2(avail.min(side), side * 0.5),
+        _ => vec2(width, fit.x * 0.5),
     }
 }
 
@@ -855,13 +874,39 @@ mod tests {
     }
 
     #[test]
+    fn the_preview_size_scales_the_box_and_never_enlarges_the_picture() {
+        use matrix_desktop::PreviewSize::{self, ExtraLarge, Large, Normal, Small};
+        let ctx = egui::Context::default();
+        assert_eq!(column(&ctx), 320., "nothing chosen yet");
+        let at = |size: PreviewSize| { set_size(&ctx, size); column(&ctx) };
+        assert_eq!(PreviewSize::ALL.map(at), [240., 320., 416., 512.]);
+        let still = |size, tex: Vec2, avail| single_size(None, Some(tex), avail, fit_box(at(size), false)).round();
+        // Normal is the look there always was, also with the larger texture a bigger size left behind.
+        for (tex, want) in [(vec2(320., 240.), vec2(320., 240.)), (vec2(180., 240.), vec2(180., 240.)), (vec2(384., 512.), vec2(180., 240.))] {
+            assert_eq!(still(Normal, tex, 700.), want, "{tex:?}");
+        }
+        assert_eq!(still(Small, vec2(320., 240.), 700.), vec2(240., 180.));
+        assert_eq!(still(Small, vec2(180., 240.), 700.), vec2(135., 180.));
+        assert_eq!(still(Large, vec2(416., 312.), 700.), vec2(416., 312.));
+        assert_eq!(still(ExtraLarge, vec2(512., 384.), 700.), vec2(512., 384.));
+        assert_eq!(still(ExtraLarge, vec2(320., 240.), 700.), vec2(320., 240.), "never enlarged");
+        assert_eq!(still(ExtraLarge, vec2(512., 384.), 340.), vec2(340., 255.), "never wider than the chat");
+        // A moving picture keeps its square box.
+        assert_eq!(single_size(None, Some(vec2(512., 512.)), 700., fit_box(at(Normal), true)), vec2(320., 320.));
+        assert_eq!(single_size(None, Some(vec2(512., 512.)), 700., fit_box(at(Small), true)), vec2(240., 240.));
+        // The waiting tile has the shape and size of the picture to come.
+        assert_eq!(single_size(Some((4000, 3000)), None, 700., fit_box(at(ExtraLarge), false)).round(), vec2(512., 384.));
+        assert_eq!(single_size(Some((3000, 4000)), None, 700., fit_box(at(Normal), false)), vec2(180., 240.));
+    }
+
+    #[test]
     fn a_single_picture_keeps_its_shape_before_and_after_it_loads() {
         // Declared 3000x4000 (portrait): the tile has the shape the 180x240 thumbnail will have.
-        let before = single_size(Some((3000, 4000)), None, 320., 320.);
-        let after = single_size(Some((3000, 4000)), Some(vec2(180., 240.)), 320., 320.);
+        let before = single_size(Some((3000, 4000)), None, 320., Vec2::splat(320.));
+        let after = single_size(Some((3000, 4000)), Some(vec2(180., 240.)), 320., Vec2::splat(320.));
         assert!((before.x / before.y - after.x / after.y).abs() < 1e-3, "{before:?} {after:?}");
-        assert_eq!(single_size(None, Some(vec2(320., 240.)), 200., 320.), vec2(200., 150.));
-        assert_eq!(single_size(None, Some(vec2(100., 50.)), 320., 320.), vec2(100., 50.));
+        assert_eq!(single_size(None, Some(vec2(320., 240.)), 200., Vec2::splat(320.)), vec2(200., 150.));
+        assert_eq!(single_size(None, Some(vec2(100., 50.)), 320., Vec2::splat(320.)), vec2(100., 50.));
     }
 
     #[test]

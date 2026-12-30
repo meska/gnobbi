@@ -365,6 +365,7 @@ impl App {
         matrix_desktop::i18n::apply(prefs.language, None);
         // Before any account opens: its store must not be cleaned down to another size.
         matrix_engine::media_cache::set_limit(u64::from(prefs.media_cache_mb) << 20);
+        matrix_engine::media::set_preview_percent(prefs.media_preview.percent());
         #[cfg(any(target_os = "ios", target_os = "android"))]
         if let Some(dirs) = dirs {
             matrix_desktop::push::init(dirs);
@@ -3321,6 +3322,7 @@ impl App {
                 self.rail.one_account = false;
             }
             matrix_engine::media_cache::set_limit(u64::from(new.media_cache_mb) << 20);
+            matrix_engine::media::set_preview_percent(new.media_preview.percent());
             self.prefs = new;
             self.applied = None;
         }

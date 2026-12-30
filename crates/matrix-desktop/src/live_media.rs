@@ -180,6 +180,10 @@ impl LiveMedia {
     pub fn needs_refresh(&self, event: &EventId) -> bool {
         self.refresh.contains(event)
     }
+    /// The drawn picture of `event` is to be read again; it stays up until the new one arrives.
+    pub fn refresh_later(&mut self, event: &EventId) {
+        self.refresh.insert(event.clone());
+    }
     pub fn refreshed(&mut self, event: &EventId) {
         self.refresh.remove(event);
     }

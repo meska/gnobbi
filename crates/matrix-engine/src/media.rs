@@ -2,6 +2,32 @@
 use matrix_domain::{EventId, RoomScope};
 use std::collections::VecDeque;
 
+static PREVIEW_PERCENT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(100);
+
+/// The chosen preview size, percent of the default.
+pub fn set_preview_percent(percent: u32) {
+    PREVIEW_PERCENT.store(percent, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The box chat thumbnails are asked and decoded for: 320x240, more only for bigger previews (never less, so a smaller
+/// size reuses what is there). The receive caps do not change.
+pub fn preview_limit() -> (u32, u32) {
+    preview_box(PREVIEW_PERCENT.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+fn preview_box(percent: u32) -> (u32, u32) {
+    let percent = percent.max(100);
+    (320 * percent / 100, 240 * percent / 100)
+}
+
+#[cfg(test)]
+mod preview_box_tests {
+    #[test]
+    fn the_thumbnail_box_grows_with_bigger_previews_only() {
+        assert_eq!([75, 100, 130, 160].map(super::preview_box), [(320, 240), (320, 240), (416, 312), (512, 384)]);
+    }
+}
+
 pub enum MediaCommand {
     Send {
         scope: RoomScope,

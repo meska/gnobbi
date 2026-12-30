@@ -2,7 +2,7 @@
 use crate::settings::{choice, section};
 use eframe::egui::{self, Vec2};
 use matrix_desktop::i18n::{self, t as tr};
-use matrix_desktop::{Accent, AppDirs, AutoNight, Density, DesignTokens, IconChoice, Preferences, TextSize, Theme, Wallpaper};
+use matrix_desktop::{Accent, AppDirs, AutoNight, Density, DesignTokens, IconChoice, Preferences, PreviewSize, TextSize, Theme, Wallpaper};
 
 /// Draws the drawer; returns the new preferences when something changed (already saved). `system` is the OS text scale.
 pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferences, system: f32, dirs: Option<&AppDirs>, t: &DesignTokens) -> Option<Preferences> {
@@ -26,9 +26,14 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
                             changed |= ui.selectable_value(&mut p.density, d, d.label()).changed();
                         }
                     });
+                    choice(ui, tr("Media preview size"), p.media_preview.label(), |ui| {
+                        for s in PreviewSize::ALL {
+                            changed |= ui.selectable_value(&mut p.media_preview, s, s.label()).changed();
+                        }
+                    });
                     preview(ui, t);
-                    if ui.button(tr("Restore defaults")).clicked() && (p.text_size, p.density) != (TextSize::System, Density::System) {
-                        (p.text_size, p.density) = (TextSize::System, Density::System);
+                    if ui.button(tr("Restore defaults")).clicked() && (p.text_size, p.density, p.media_preview) != (TextSize::System, Density::System, PreviewSize::Normal) {
+                        (p.text_size, p.density, p.media_preview) = (TextSize::System, Density::System, PreviewSize::Normal);
                         changed = true;
                     }
                     section(ui, tr("Appearance"), t);

@@ -249,8 +249,8 @@ pub(crate) async fn download_video_thumbnail(
         let request = MediaRequestParameters {
             source,
             format: MediaFormat::Thumbnail(MediaThumbnailSettings::new(
-                320u32.into(),
-                240u32.into(),
+                crate::media::preview_limit().0.into(),
+                crate::media::preview_limit().1.into(),
             )),
         };
         let config = client
@@ -261,7 +261,7 @@ pub(crate) async fn download_video_thumbnail(
             .await
             .map_err(fetch_error)?;
         let mime = mime_of(&bytes).ok_or(MediaError::UnsupportedType)?;
-        let preview = decode_png(bytes.clone(), mime, tag).await?;
+        let preview = decode_preview(bytes.clone(), mime, tag).await?;
         Ok(Some(DownloadedPng {
             bytes,
             preview,
@@ -288,7 +288,7 @@ pub(crate) async fn video_poster(
         .ok()
         .flatten()
         .ok_or(MediaError::UnsupportedType)?;
-    let preview = decode_png(bytes.clone(), "image/png", tag).await?;
+    let preview = decode_preview(bytes.clone(), "image/png", tag).await?;
     Ok(DownloadedPng { bytes, preview, variant: MediaVariant::Thumbnail })
 }
 
@@ -401,7 +401,7 @@ pub(crate) async fn download_png(
             let request = matrix_sdk::media::MediaRequestParameters {
                 source: matrix_sdk::ruma::events::room::MediaSource::Plain(uri.clone()),
                 format: matrix_sdk::media::MediaFormat::Thumbnail(
-                    matrix_sdk::media::MediaThumbnailSettings::new(THUMB_SIZE.0.into(), THUMB_SIZE.1.into()),
+                    matrix_sdk::media::MediaThumbnailSettings::new(crate::media::preview_limit().0.into(), crate::media::preview_limit().1.into()),
                 ),
             };
             let config = client
@@ -412,7 +412,7 @@ pub(crate) async fn download_png(
             passing = got.as_ref().is_err_and(passing_fault);
             if let Ok(bytes) = got
                 && let Some(thumb_mime) = mime_of(&bytes)
-                && let Ok(preview) = decode_png(bytes.clone(), thumb_mime, tag).await
+                && let Ok(preview) = decode_preview(bytes.clone(), thumb_mime, tag).await
             {
                 return Ok(DownloadedPng {
                     bytes,
@@ -422,9 +422,11 @@ pub(crate) async fn download_png(
             }
         }
         // Encrypted room: the sender's own (encrypted) thumbnail first, in memory; any miss falls back to the original.
+        // Not for a bigger preview when the original may be read: a sender's thumbnail is usually 320x240 and would stay small.
         if !original
             && encrypted_file.is_some()
             && !animated
+            && !(original_allowed && crate::media::preview_limit() != THUMB_SIZE)
             && let Some(source) = image_thumbnail_source(event.raw())
         {
             let request = matrix_sdk::media::MediaRequestParameters {
@@ -439,7 +441,7 @@ pub(crate) async fn download_png(
             passing = got.as_ref().is_err_and(passing_fault);
             if let Ok(bytes) = got
                 && let Some(thumb_mime) = mime_of(&bytes)
-                && let Ok(preview) = decode_png(bytes.clone(), thumb_mime, tag).await
+                && let Ok(preview) = decode_preview(bytes.clone(), thumb_mime, tag).await
             {
                 return Ok(DownloadedPng { bytes, preview, variant: MediaVariant::Thumbnail });
             }
@@ -480,7 +482,7 @@ pub(crate) async fn download_png(
         let limit = if original {
             (LARGE_VIEW_SIDE, LARGE_VIEW_SIDE)
         } else {
-            (320, 240)
+            crate::media::preview_limit()
         };
         let preview = if mime == SVG_MIME {
             decode_svg(bytes.clone(), tag, limit, Some(&svg_started)).await?
@@ -676,6 +678,11 @@ pub async fn decode_png(
     tag: &RequestTag,
 ) -> Result<Preview, MediaError> {
     decode_inner(data, mime, tag, (320, 240), Frames::Instead).await
+}
+
+/// A chat thumbnail: decoded within the box of the chosen preview size.
+pub(crate) async fn decode_preview(data: Vec<u8>, mime: &str, tag: &RequestTag) -> Result<Preview, MediaError> {
+    decode_inner(data, mime, tag, crate::media::preview_limit(), Frames::Instead).await
 }
 
 /// Same decode, downscaled only when larger than `limit` (width, height).

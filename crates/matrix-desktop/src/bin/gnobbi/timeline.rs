@@ -1595,7 +1595,7 @@ fn sticker_picture<'a>(e: &DemoEvent, pictures: &'a Pictures, avatars: &'a Avata
 /// Sized by the declared size when there is one: the tab's picture is a thumbnail and must not look smaller than the message's.
 fn sticker_size(media: &matrix_engine::history::Media, tex: &egui::TextureHandle, avail: f32) -> Vec2 {
     let declared = media.sticker.as_ref().and_then(|s| Some(Vec2::new(s.width? as f32, s.height? as f32))).filter(|s| s.x > 0. && s.y > 0.);
-    crate::media_cards::single_size(None, declared.or_else(|| Some(tex.size_vec2())), avail, STICKER)
+    crate::media_cards::single_size(None, declared.or_else(|| Some(tex.size_vec2())), avail, Vec2::splat(STICKER))
 }
 
 fn read_circles(ui: &mut egui::Ui, readers: &[crate::touch_menu::Reader], avatars: &Avatars, t: &DesignTokens) {
@@ -1821,14 +1821,17 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
             let preview = (!e.redacted && e.poll.is_none()).then(|| matrix_engine::link_preview::first_url(&e.text)).flatten().and_then(|u| acts.previews.get(u).map(|p| (u, p.clone())));
             let wide = preview.is_some() || e.media.is_some() || e.poll.is_some() || e.location.is_some() || e.thread.is_some() || e.attachment_name.is_some();
             let pad = if pic_only { PAD_PIC } else { PAD_X };
+            // Pictures, videos and albums follow the chosen preview size; every other card keeps its column.
+            let pictorial = !sticker && (!album.is_empty() || e.media.as_ref().is_some_and(|m| matches!(m.kind, matrix_engine::history::MediaKind::Image | matrix_engine::history::MediaKind::Video)));
+            let column = if pictorial { crate::media_cards::column(ui.ctx()) } else { PIC_COLUMN };
             // A single still picture: the bubble is as wide as the picture (or the text beside it), never the 320 pt column.
             let pic_w = match (&e.media, &e.id.id) {
-                (Some(m), matrix_domain::TimelineId::Server(id)) if m.kind == matrix_engine::history::MediaKind::Image && !sticker && album.is_empty() => pictures.get(id).map(|tex| crate::media_cards::single_size(m.dims, Some(tex.size_vec2()), max, PIC_COLUMN).x),
+                (Some(m), matrix_domain::TimelineId::Server(id)) if m.kind == matrix_engine::history::MediaKind::Image && !sticker && album.is_empty() => pictures.get(id).map(|tex| crate::media_cards::single_size(m.dims, Some(tex.size_vec2()), max, crate::media_cards::fit_box(column, m.animated)).x),
                 _ => None,
             };
             // The limit is settled before any text is wrapped: narrowing the bubble afterwards left the text sticking out of it.
             let inner = max - 2. * pad;
-            let inner = if pic_w.is_some() { inner.min(PIC_COLUMN) } else { inner };
+            let inner = if pic_w.is_some() { inner.min(column) } else { inner };
             let measure = |text: &str, size: f32| ui.painter().layout(text.to_owned(), egui::FontId::proportional(size), Color32::WHITE, inner).size().x;
             let (time, mark) = e.stamp_parts();
             let foot_w = foot_width(ui, e, readers.len(), inner);
@@ -1890,7 +1893,7 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
             }
             let mut last = tail_w;
             let dev = acts.origin_labels;
-            ui.set_width(if let Some(p) = pic_w { p.max(w).min(inner) } else if wide { inner.min(PIC_COLUMN).max(w) } else { w.min(inner) + 1. });
+            ui.set_width(if let Some(p) = pic_w { p.max(w).min(inner) } else if wide { inner.min(column).max(w) } else { w.min(inner) + 1. });
             // The bubble sits on its side by the interface's direction; what is inside follows the message's own.
             let inner_rtl = crate::dir::content_rtl(&e.text);
             ui.with_layout(crate::dir::col_of(inner_rtl), |ui| {
@@ -1970,7 +1973,8 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                 if let (Some(media), matrix_domain::TimelineId::Server(id)) = (&e.media, &e.id.id) {
                     use matrix_engine::history::MediaKind;
                     let video = media.kind == MediaKind::Video;
-                    let side = if sticker { STICKER } else { PIC_COLUMN };
+                    let column = crate::media_cards::column(ui.ctx());
+                    let fit = if sticker { Vec2::splat(STICKER) } else { crate::media_cards::fit_box(column, media.animated) };
                     let can_save = e.attachment_name.is_some() && !e.redacted;
                     // Reaction pills straddle the media's bottom edge by half their height: the disc stays clear of them.
                     let lift = if over && !shown.is_empty() { pill_h / 2. } else { 0. };
@@ -2003,7 +2007,7 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                         // A confirmed sticker keeps the tab's picture until its own arrives: no blink after the echo.
                         let media_rect = match pictures.get(id).or_else(|| if sticker { sticker_picture(e, pictures, avatars) } else { None }) {
                             Some(tex) => {
-                                let size = if sticker { sticker_size(media, tex, media_width) } else { crate::media_cards::single_size(media.dims, Some(tex.size_vec2()), media_width, side) };
+                                let size = if sticker { sticker_size(media, tex, media_width) } else { crate::media_cards::single_size(media.dims, Some(tex.size_vec2()), media_width, fit) };
                                 let playing = acts.video_frames.get(id).cloned();
                                 let picture = ui.add(egui::Image::new(playing.as_ref().unwrap_or(tex)).fit_to_exact_size(size).corner_radius(CornerRadius::same(8)).sense(egui::Sense::click()));
                                 crate::animation::step(ui.ctx(), id.as_str(), tex, ui.is_rect_visible(picture.rect));
@@ -2021,7 +2025,7 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                             }
                             None if (media.dims.is_some() || video || crate::media_cards::is_failed(ui.ctx(), id.as_str()) || acts.auto.as_ref().is_some_and(|a| a.button(e).is_some())) && !sticker && matches!(media.kind, MediaKind::Image | MediaKind::Video) => {
                                 // A tile of the picture's shape with its label, until the thumbnail arrives (or when it cannot).
-                                let tile = crate::media_cards::tile(ui, crate::media_cards::single_size(media.dims, None, media_width, side), t);
+                                let tile = crate::media_cards::tile(ui, crate::media_cards::single_size(media.dims, None, media_width, fit), t);
                                 let rect = tile.rect;
                                 let failed = crate::media_cards::is_failed(ui.ctx(), id.as_str());
                                 if failed {
@@ -2420,7 +2424,7 @@ fn foot_width(ui: &egui::Ui, e: &DemoEvent, readers: usize, inner: f32) -> f32 {
 /// text line, else a row of their own that the time shares (it takes the place of the time's own row when that was not on the text's).
 fn inside_growth(ui: &egui::Ui, e: &DemoEvent, shown: &[matrix_engine::history::Reaction], max: f32, readers: usize) -> f32 {
     let picture = e.media.as_ref().is_some_and(|m| m.kind == matrix_engine::history::MediaKind::Image);
-    let max = if picture { max.min(PIC_COLUMN + 2. * PAD_X) } else { max };
+    let max = if picture { max.min(crate::media_cards::column(ui.ctx()) + 2. * PAD_X) } else { max };
     let inner = max - 2. * PAD_X;
     let mut job = egui::text::LayoutJob::simple(e.text.clone(), egui::FontId::proportional(BODY), Color32::WHITE, inner);
     job.sections[0].format.line_height = Some(LINE_H);
@@ -2472,7 +2476,7 @@ fn pill_height(ui: &egui::Ui, i: usize, e: &DemoEvent, rows: &mut [f32], stored:
     let ph = if pills_inside(e, &shown) {
         inside_growth(ui, e, &shown, bubble_max(ui.available_width(), members > 2 && !e.outgoing), readers)
     } else {
-        crate::reactions::height(ui, &shown, e.outgoing, members > 2, if pills_over_media(e) { (bubble_max(ui.available_width(), members > 2 && !e.outgoing) - 2. * PAD_X).min(PIC_COLUMN) } else { ui.available_width() }, pills_over_media(e))
+        crate::reactions::height(ui, &shown, e.outgoing, members > 2, if pills_over_media(e) { (bubble_max(ui.available_width(), members > 2 && !e.outgoing) - 2. * PAD_X).min(crate::media_cards::column(ui.ctx())) } else { ui.available_width() }, pills_over_media(e))
     };
     let shifted = pill_shift(stored, id, ph, rows[i]);
     let moved = (shifted - rows[i]).abs() > 0.5;

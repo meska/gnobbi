@@ -2510,14 +2510,16 @@ async fn cached_image(
         let bytes = crate::media::auto_get(tag.scope(), event)
             .or_else(|| cache.get(&key(Original)).map(|b| b.to_vec()));
         if let Some(bytes) = bytes && let Some(mime) = crate::media_sdk::mime_of(&bytes) {
-            match crate::media_sdk::decode_png(bytes.clone(), mime, tag).await {
+            match crate::media_sdk::decode_preview(bytes.clone(), mime, tag).await {
                 Ok(preview) if preview.anim.is_some() => return Ok(Some(crate::media::DownloadedPng { variant: Original, bytes, preview })),
                 Err(MediaError::Cancelled) => return Err(MediaError::Cancelled),
                 _ => {}
             }
         }
     }
-    let variants: &[_] = if original { &[Original] } else { &[Thumbnail, Original] };
+    // A bigger preview prefers the original already here: the stored thumbnail may be a small one.
+    let bigger = crate::media::preview_limit() != (320, 240);
+    let variants: &[_] = if original { &[Original] } else if bigger { &[Original, Thumbnail] } else { &[Thumbnail, Original] };
     let hit = variants.iter().copied()
         .find_map(|v| cache.get(&key(v)).map(|b| (v, b.to_vec())))
         .or_else(|| crate::media::auto_get(tag.scope(), event).map(|b| (Original, b)));
@@ -2526,7 +2528,7 @@ async fn cached_image(
     let preview = if original {
         crate::media_sdk::decode_original(bytes.clone(), mime, tag).await?
     } else {
-        crate::media_sdk::decode_within(bytes.clone(), mime, tag, (320, 240)).await?
+        crate::media_sdk::decode_within(bytes.clone(), mime, tag, crate::media::preview_limit()).await?
     };
     Ok(Some(crate::media::DownloadedPng { variant, bytes, preview }))
 }

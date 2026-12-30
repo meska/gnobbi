@@ -637,6 +637,8 @@ pub struct Session {
     pub pictures: std::collections::HashMap<EventId, egui::TextureHandle>,
     /// Decoded thumbnails of chats seen before, by MXC + size + method: coming back needs no network and no decoding. Emptied at logout.
     pub thumbs: matrix_desktop::thumb_cache::ThumbCache<egui::TextureHandle>,
+    /// The column the pictures in memory were read for.
+    preview_column: f32,
     #[cfg(feature = "stt-whisper")]
     pub transcripts: matrix_desktop::transcript_cache::TranscriptCache,
     #[cfg(feature = "stt-whisper")]
@@ -1010,6 +1012,7 @@ impl Session {
             media_route,
             pictures: Default::default(),
             thumbs: matrix_desktop::thumb_cache::ThumbCache::new(matrix_desktop::thumb_cache::cap_bytes(crate::mobile::touch())),
+            preview_column: f32::INFINITY,
             #[cfg(feature = "stt-whisper")]
             transcripts: matrix_desktop::transcript_cache::TranscriptCache::new(128, 2 * 1024 * 1024),
             #[cfg(feature = "stt-whisper")]
@@ -1937,6 +1940,12 @@ impl Session {
     fn drive_media(&mut self, ctx: &egui::Context) -> bool {
         self.drive_video(ctx);
         let mut changed = false;
+        // Bigger previews than before: what is drawn was read for a smaller box and is read again, only when on screen.
+        let column = crate::media_cards::column(ctx);
+        if column > std::mem::replace(&mut self.preview_column, column) {
+            self.thumbs.clear();
+            for id in self.pictures.keys() { self.media.refresh_later(id); }
+        }
         // The tiles on screen are the shown account's: parked ones (marked by `search_from`) neither take nor publish.
         let shown = self.search_from.is_none();
         for id in if shown { crate::media_cards::take_retries(ctx) } else { Vec::new() } {
@@ -8803,6 +8812,26 @@ mod leave_tests {
         assert_eq!(asked(&mut s), vec![b], "only the new item is read");
         s.viewer_retry(&ctx, later);
         assert!(asked(&mut s).is_empty(), "the retry of the item left is gone");
+    }
+
+    #[test]
+    fn a_bigger_preview_size_reads_the_drawn_picture_again() {
+        use matrix_desktop::PreviewSize::{Large, Normal, Small};
+        let (mut s, ctx) = (session(), crate::icons::test_context());
+        let id = EventId::new("$photo:t.invalid");
+        let tex = ctx.load_texture("old", egui::ColorImage::example(), Default::default());
+        s.pictures.insert(id.clone(), tex.clone());
+        s.thumbs.insert("mxc://t/thumb".into(), tex, 16);
+        for size in [Normal, Small] {
+            crate::media_cards::set_size(&ctx, size);
+            s.drive_media(&ctx);
+            assert!(!s.media.needs_refresh(&id), "{size:?}: nothing bigger to read");
+        }
+        assert!(s.thumbs.get("mxc://t/thumb").is_some());
+        crate::media_cards::set_size(&ctx, Large);
+        s.drive_media(&ctx);
+        assert!(s.media.needs_refresh(&id) && s.pictures.contains_key(&id), "read again, the old one stays up");
+        assert!(s.thumbs.get("mxc://t/thumb").is_none());
     }
 
     #[test]

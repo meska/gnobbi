@@ -284,6 +284,48 @@ impl Density {
     }
 }
 
+/// Size of the photo, video, GIF and album previews in the chat; `Normal` is the look there always was.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PreviewSize {
+    Small,
+    #[default]
+    Normal,
+    Large,
+    ExtraLarge,
+}
+
+impl PreviewSize {
+    pub const ALL: [PreviewSize; 4] = [PreviewSize::Small, PreviewSize::Normal, PreviewSize::Large, PreviewSize::ExtraLarge];
+    fn name(self) -> &'static str {
+        match self {
+            PreviewSize::Small => "small",
+            PreviewSize::Normal => "normal",
+            PreviewSize::Large => "large",
+            PreviewSize::ExtraLarge => "extra_large",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            PreviewSize::Small => crate::i18n::t("Small"),
+            PreviewSize::Normal => crate::i18n::t("Normal"),
+            PreviewSize::Large => crate::i18n::t("Large"),
+            PreviewSize::ExtraLarge => crate::i18n::t("Extra large"),
+        }
+    }
+    /// Percent of the default preview box.
+    pub fn percent(self) -> u32 {
+        match self {
+            PreviewSize::Small => 75,
+            PreviewSize::Normal => 100,
+            PreviewSize::Large => 130,
+            PreviewSize::ExtraLarge => 160,
+        }
+    }
+    fn parse(s: &str) -> Option<PreviewSize> {
+        Self::ALL.into_iter().find(|a| a.name() == s)
+    }
+}
+
 /// Font family of the interface.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FontChoice {
@@ -524,6 +566,7 @@ pub struct Preferences {
     /// «Dimensione testo» and «Dimensione pulsanti e icone»: absent from older files, then the default.
     pub text_size: TextSize,
     pub density: Density,
+    pub media_preview: PreviewSize,
     /// «Download automatico»: limits by kind and network.
     pub auto_download: crate::auto_download::AutoDownload,
     /// «Cache dei media»: its largest size on this device, one of `MEDIA_CACHE_MB` (in MiB).
@@ -590,6 +633,7 @@ impl Default for Preferences {
             language: Default::default(),
             text_size: TextSize::System,
             density: Density::System,
+            media_preview: PreviewSize::Normal,
             auto_download: Default::default(),
             media_cache_mb: MEDIA_CACHE_DEFAULT_MB,
             translate_rooms: BTreeSet::new(),
@@ -780,6 +824,7 @@ impl Preferences {
             thread_width: map.get("thread_width").and_then(Value::as_u64).and_then(|w| u32::try_from(w).ok()),
             text_size: map.get("text_size").and_then(Value::as_str).and_then(TextSize::parse).unwrap_or_default(),
             density: map.get("density").and_then(Value::as_str).and_then(Density::parse).unwrap_or_default(),
+            media_preview: map.get("media_preview").and_then(Value::as_str).and_then(PreviewSize::parse).unwrap_or_default(),
             auto_download: crate::auto_download::AutoDownload::from_json(map.get("auto_download")),
             media_cache_mb: map.get("media_cache_mb").and_then(Value::as_u64)
                 .and_then(|mb| MEDIA_CACHE_MB.into_iter().find(|&offered| u64::from(offered) == mb))
@@ -868,7 +913,7 @@ impl Preferences {
     }
 
     fn encode(&self, map: &mut serde_json::Map<String, Value>) {
-        let body = json!({ "theme": self.theme.map_or("system", Theme::name), "accent": self.accent.map_or("system", Accent::name), "debug": self.debug, "frame_times": self.frame_times, "layout_boxes": self.layout_boxes, "origin_labels": self.origin_labels, "read_receipts": self.read_receipts, "receive_calls": self.receive_calls, "call_microphone": self.call_audio.microphone, "call_speaker": self.call_audio.speaker, "call_echo_cancellation": self.call_audio.echo_cancellation, "call_noise_suppression": self.call_audio.noise_suppression, "call_auto_gain": self.call_audio.auto_gain, "call_kbps": self.call_audio.kbps, "auto_night": self.auto_night.name(), "wallpaper": self.wallpaper.name(), "font": self.font.name(), "icon": self.icon.name(), "hide_deleted": self.hide_redacted, "show_status": self.show_status, "close_to_tray": self.close_to_tray, "notifications": self.notifications, "desktop_entry_dont_ask": self.desktop_entry_dont_ask, "update_check_enabled": self.update_check_enabled, "last_check": self.last_check, "max_build_seen": self.max_build_seen, "bad_builds": self.bad_builds, "update_base": self.update_base, "list_width": self.list_width, "message_preview": self.message_preview, "link_previews": self.link_previews, "video_viewer_muted": self.video_viewer_muted, "auto_maps": self.auto_maps, "system_video": self.system_video, "video_autoplay": self.video_autoplay, "unified_list": self.unified_list, "unified_all": self.unified_all, "thread_width": self.thread_width, "emoji_dock": self.emoji_dock, "emoji_sticker_tab": self.emoji_sticker_tab, "language": self.language.code(), "text_size": self.text_size.name(), "density": self.density.name(), "auto_download": self.auto_download.to_json(), "media_cache_mb": self.media_cache_mb, "translate_rooms": self.translate_rooms, "translate_to": self.translate_to, "translate_out": self.translate_out });
+        let body = json!({ "theme": self.theme.map_or("system", Theme::name), "accent": self.accent.map_or("system", Accent::name), "debug": self.debug, "frame_times": self.frame_times, "layout_boxes": self.layout_boxes, "origin_labels": self.origin_labels, "read_receipts": self.read_receipts, "receive_calls": self.receive_calls, "call_microphone": self.call_audio.microphone, "call_speaker": self.call_audio.speaker, "call_echo_cancellation": self.call_audio.echo_cancellation, "call_noise_suppression": self.call_audio.noise_suppression, "call_auto_gain": self.call_audio.auto_gain, "call_kbps": self.call_audio.kbps, "auto_night": self.auto_night.name(), "wallpaper": self.wallpaper.name(), "font": self.font.name(), "icon": self.icon.name(), "hide_deleted": self.hide_redacted, "show_status": self.show_status, "close_to_tray": self.close_to_tray, "notifications": self.notifications, "desktop_entry_dont_ask": self.desktop_entry_dont_ask, "update_check_enabled": self.update_check_enabled, "last_check": self.last_check, "max_build_seen": self.max_build_seen, "bad_builds": self.bad_builds, "update_base": self.update_base, "list_width": self.list_width, "message_preview": self.message_preview, "link_previews": self.link_previews, "video_viewer_muted": self.video_viewer_muted, "auto_maps": self.auto_maps, "system_video": self.system_video, "video_autoplay": self.video_autoplay, "unified_list": self.unified_list, "unified_all": self.unified_all, "thread_width": self.thread_width, "emoji_dock": self.emoji_dock, "emoji_sticker_tab": self.emoji_sticker_tab, "language": self.language.code(), "text_size": self.text_size.name(), "density": self.density.name(), "media_preview": self.media_preview.name(), "auto_download": self.auto_download.to_json(), "media_cache_mb": self.media_cache_mb, "translate_rooms": self.translate_rooms, "translate_to": self.translate_to, "translate_out": self.translate_out });
         if let Value::Object(own) = body {
             map.extend(own);
         }
@@ -1190,6 +1235,19 @@ mod scale_tests {
         Preferences { text_size: TextSize::Small, density: Density::Comfortable, ..Preferences::default() }.encode(&mut map);
         let p = Preferences::from_map(&map);
         assert_eq!((p.text_size, p.density), (TextSize::Small, Density::Comfortable));
+    }
+
+    #[test]
+    fn the_preview_size_is_saved_read_back_and_normal_by_default() {
+        for v in [json!({}), json!({"media_preview": 2}), json!({"media_preview": "huge"})] {
+            assert_eq!(from(v).media_preview, PreviewSize::Normal);
+        }
+        for size in PreviewSize::ALL {
+            let mut map = serde_json::Map::new();
+            Preferences { media_preview: size, ..Preferences::default() }.encode(&mut map);
+            assert_eq!(Preferences::from_map(&map).media_preview, size);
+        }
+        assert_eq!(PreviewSize::ALL.map(PreviewSize::percent), [75, 100, 130, 160]);
     }
 
     #[test]

@@ -1,6 +1,7 @@
 # Changelog
 
 ## Non ancora rilasciato
+- Personalizza: «Dimensione anteprime» regola la grandezza di foto, video, GIF e album in chat (Piccolo, Normale, Grande, Molto grande).
 - «Esplora stanze pubbliche» su computer: la finestra si apre grande in proporzione a quella dell’app, si ridimensiona dall’angolo e l’elenco la riempie; prima restava alta una sola stanza. Anche la ricerca rapida cresce con i risultati.
 - Foto e video a tutta finestra: sono centrati rispetto a tutta la finestra, senza la fascia in alto; i tasti stanno sopra il contenuto e spariscono con gli altri controlli.
 - Video a schermo grande: parte muto anche su computer; chi attiva l'audio lo ritrova attivo in ogni apertura, dalla chat o dalla galleria, anche dopo il riavvio.

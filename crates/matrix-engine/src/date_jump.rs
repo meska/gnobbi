@@ -277,6 +277,11 @@ fn cache_keys(content: &Value) -> Vec<MediaRequestParameters> {
         };
         let Some(source) = source else { continue };
         keys.push(MediaRequestParameters { source: source.clone(), format: thumbnail() });
+        // Pictures seen with bigger previews are stored under their own size.
+        let (w, h) = crate::media::preview_limit();
+        if (w, h) != THUMB_SIZE {
+            keys.push(MediaRequestParameters { source: source.clone(), format: MediaFormat::Thumbnail(MediaThumbnailSettings::new(w.into(), h.into())) });
+        }
         if !(original && video) {
             keys.push(MediaRequestParameters { source, format: MediaFormat::File });
         }

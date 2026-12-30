@@ -515,6 +515,37 @@ fn scrolled_up_a_reaction_does_not_move_the_view() {
     rig.assert_still(&before);
 }
 
+/// Every third row a picture, with its texture loaded.
+fn with_pictures(rig: &mut Rig) {
+    let tex = rig.ctx.load_texture("photo", egui::ColorImage::filled([512, 384], egui::Color32::GRAY), Default::default());
+    for i in (0..rig.events.len()).step_by(3) {
+        let TimelineId::Server(id) = rig.events[i].id.id.clone() else { continue };
+        rig.events[i].media = super::test_media(id.as_str(), matrix_engine::history::MediaKind::Image, "Image", None).media;
+        rig.pictures.insert(id, tex.clone());
+    }
+    rig.settle();
+}
+
+#[test]
+fn a_new_preview_size_does_not_make_the_chat_jump() {
+    use matrix_desktop::PreviewSize::{ExtraLarge, Normal, Small};
+    for size in [Small, ExtraLarge] {
+        let mut rig = Rig::new(ROWS);
+        with_pictures(&mut rig);
+        let before = rig.scrolled_up(600.);
+        for next in [size, Normal] {
+            crate::media_cards::set_size(&rig.ctx, next);
+            rig.settle();
+            rig.assert_still(&before);
+        }
+        let mut rig = Rig::new(ROWS);
+        with_pictures(&mut rig);
+        crate::media_cards::set_size(&rig.ctx, size);
+        rig.settle();
+        assert!(rig.last_in_view(), "{size:?}: a reader at the end stays there");
+    }
+}
+
 #[test]
 fn scrolled_up_an_older_page_does_not_move_the_view() {
     let mut rig = Rig::new(ROWS);

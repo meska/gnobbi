@@ -432,6 +432,7 @@ pub fn persist(dirs: Option<&AppDirs>, p: &Preferences) {
             saved.theme = new.theme;
             saved.accent = new.accent;
             saved.auto_night = new.auto_night;
+            saved.media_preview = new.media_preview;
             saved.icon = new.icon;
             saved.read_receipts = new.read_receipts;
             saved.receive_calls = new.receive_calls;

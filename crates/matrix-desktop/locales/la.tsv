@@ -812,6 +812,8 @@ room_access	Public	Publicum
 	Animation too large: saved as a still image	Animatio nimis magna: ut imago fixa servata
 	Beaming face	Vultus radians
 	Buttons and icons size	Magnitudo globulorum et iconum
+	Media preview size	Magnitudo imaginum
+	Extra large	Maxima
 	Cannot read the chosen file.	Documentum electum legi non potest.
 	Chat background	Fundus colloquii
 	Choose a valid PNG, JPEG or WebP image.	Imaginem PNG, JPEG vel WebP validam elige.
