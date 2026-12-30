@@ -73,13 +73,23 @@ pub async fn join(room: Room, audio: Audio) -> Result<CallSession, CallError> {
 
 /// [`join`] with a `screen` for the video.
 pub async fn join_with(room: Room, audio: Audio, screen: Option<Screen>) -> Result<CallSession, CallError> {
-    let (call, mut signalling) = matrix_engine::call::join(room).await?;
+    let joined = matrix_engine::call::join(room).await?;
+    Ok(wire(joined, audio, screen))
+}
+
+/// The media of a joined call.
+fn wire(
+    (call, mut signalling): (matrix_engine::call::Call, mpsc::Receiver<CallCommand>),
+    audio: Audio,
+    screen: Option<Screen>,
+) -> CallSession {
     let (media, mut media_events) = matrix_call::start_with(audio, screen);
     let (control, mut controls) = mpsc::channel(4);
     let (events, out) = mpsc::channel(64);
     tokio::spawn(async move {
         let mut call = Some(call);
         let mut signalling_open = true;
+        let mut connected = false;
         loop {
             tokio::select! {
                 command = signalling.recv(), if signalling_open => {
@@ -105,6 +115,13 @@ pub async fn join_with(room: Room, audio: Audio, screen: Option<Screen>) -> Resu
                     }
                     Some(Control::Leave) | None => {
                         if let Some(call) = call.take() {
+                            if !connected {
+                                // Still on its way: without a reader the media stops and frees the devices now.
+                                drop(media_events);
+                                let _ = events.send(CallEvent::Ended(None)).await;
+                                call.leave().await;
+                                break;
+                            }
                             call.leave().await;
                         }
                     }
@@ -113,6 +130,7 @@ pub async fn join_with(room: Room, audio: Audio, screen: Option<Screen>) -> Resu
                     let event = event.unwrap_or(CallEvent::Ended(Some(CallError::Media)));
                     match event {
                         CallEvent::Connected => {
+                            connected = true;
                             if let Some(call) = &call {
                                 call.sfu_connected().await;
                             }
@@ -138,10 +156,10 @@ pub async fn join_with(room: Room, audio: Audio, screen: Option<Screen>) -> Resu
             }
         }
     });
-    Ok(CallSession {
+    CallSession {
         control,
         events: out,
-    })
+    }
 }
 
 /// What a desktop plays while a call rings in: a second of the two-tone bell, two of silence.
@@ -191,10 +209,24 @@ impl Account {
         (account, job)
     }
 
-    fn ask(&self, cmd: Option<Cmd>) {
-        if let Some(cmd) = cmd {
-            // A stopped account has no call to speak of.
-            let _ = self.commands.send((cmd, self.audio.clone()));
+    /// The account's worker was started again (the app was away): take its service. The ring and the settings stay.
+    pub fn adopt(&mut self, new: Account) {
+        (self.commands, self.updates, self.screen) = (new.commands, new.updates, new.screen);
+        self.model.service_restarted();
+    }
+
+    fn ask(&mut self, cmd: Option<Cmd>) {
+        let Some(cmd) = cmd else { return };
+        let join = match cmd {
+            Cmd::Join { id, .. } => Some(id),
+            _ => None,
+        };
+        if self.commands.send((cmd, self.audio.clone())).is_err() {
+            tracing::warn!("call command lost: the call service is gone");
+            if let Some(id) = join {
+                let event = CallEvent::Ended(Some(CallError::Media));
+                self.model.update(Update::Media { id, event }, Instant::now());
+            }
         }
     }
 
@@ -260,6 +292,8 @@ impl Account {
         }
         let before = (self.model.call.is_some(), self.model.ring.is_some());
         let cmd = self.model.tick(now);
+        // A call given up stays on screen with its error.
+        changed |= cmd.is_some();
         self.ask(cmd);
         changed || before != (self.model.call.is_some(), self.model.ring.is_some())
     }
@@ -571,6 +605,27 @@ async fn test_call(client: Client, updates: Outbox) {
     updates.send(Update::Tested(crate::call_test::run(client).await));
 }
 
+/// Run `step` of the connection unless the call is left meanwhile (`None`); sound settings that change are kept.
+async fn unless_left<T>(
+    step: impl Future<Output = T>,
+    controls: &mut mpsc::UnboundedReceiver<(Cmd, AudioSettings)>,
+    audio: &mut AudioSettings,
+) -> Option<T> {
+    tokio::pin!(step);
+    loop {
+        tokio::select! {
+            done = &mut step => return Some(done),
+            command = controls.recv() => match command {
+                Some((Cmd::Audio, changed)) => *audio = changed,
+                Some((Cmd::Leave { .. }, _)) | None => return None,
+                // Nothing else can be pressed before the call is on.
+                Some(_) => {}
+            },
+            () = hung_up() => return None,
+        }
+    }
+}
+
 async fn one_call(
     room: Room,
     ring: bool,
@@ -591,15 +646,37 @@ async fn one_call(
     // Declared before `session`, so it is given back after the media is gone.
     #[cfg(target_os = "ios")]
     let _audio = crate::voice_recorder::call_session();
-    let mut session = match join_with(room.clone(), Audio::Devices(audio), Some(screen)).await {
-        Ok(session) => session,
+    let mut audio = audio;
+    // Its own task: a join given up half way must still be left once the server has it.
+    let mut joining = tokio::spawn(matrix_engine::call::join(room.clone()));
+    let Some(joined) = unless_left(&mut joining, &mut controls, &mut audio).await else {
+        tokio::spawn(async move {
+            if let Ok(Ok((call, _commands))) = joining.await {
+                call.leave().await;
+            }
+        });
+        return report(CallEvent::Ended(None));
+    };
+    let mut session = match joined.unwrap_or(Err(CallError::Media)) {
+        Ok(joined) => wire(joined, Audio::Devices(audio), Some(screen)),
         Err(error) => return report(CallEvent::Ended(Some(error))),
     };
-    let rang = if ring {
-        ringing::ring(&room).await
-    } else {
-        None
-    };
+    let mut open = true;
+    let mut rang = None;
+    if ring {
+        let mut changed = AudioSettings::default();
+        match unless_left(ringing::ring(&room), &mut controls, &mut changed).await {
+            Some(sent) => rang = sent,
+            None => {
+                open = false;
+                session.leave().await;
+            }
+        }
+        // Changed while the ring travelled.
+        if open && changed != AudioSettings::default() {
+            session.audio(changed).await;
+        }
+    }
     let mut waiting = rang.is_some();
     let refused = async {
         match rang {
@@ -608,7 +685,6 @@ async fn one_call(
         }
     };
     tokio::pin!(refused);
-    let mut open = true;
     loop {
         tokio::select! {
             event = session.events.recv() => {
@@ -678,6 +754,30 @@ mod tests {
             assert_eq!(sent.try_recv().map(|(cmd, _)| cmd), Ok(Cmd::Share { id: 1, on: false }));
             assert_eq!(account.model.share(), Share::Off);
         }
+    }
+
+    /// The service is gone (its worker was replaced or stopped): the bar says so instead of waiting.
+    #[test]
+    fn a_call_asked_of_a_service_that_is_gone_fails_at_once() {
+        let (commands, _) = mpsc::unbounded_channel();
+        let (_, updates) = std_mpsc::channel();
+        let mut account = Account { model: Model::default(), screen: Screen::new(|| {}), audio: AudioSettings::default(), commands, updates };
+        account.ring_pushed("!r:x".into(), "$e".into());
+        account.answer();
+        assert_eq!(account.model.phase(Instant::now()), Some(crate::call_state::Phase::Failed(CallError::Media)));
+    }
+
+    #[tokio::test]
+    async fn hanging_up_does_not_wait_for_a_connection_that_hangs() {
+        let (send, mut controls) = mpsc::unbounded_channel();
+        let mut audio = AudioSettings::default();
+        let changed = AudioSettings { kbps: 12, ..Default::default() };
+        send.send((Cmd::Audio, changed.clone())).unwrap();
+        send.send((Cmd::Leave { id: 1 }, AudioSettings::default())).unwrap();
+        let step = unless_left(std::future::pending::<()>(), &mut controls, &mut audio);
+        let left = tokio::time::timeout(Duration::from_secs(2), step).await;
+        assert_eq!(left.ok(), Some(None));
+        assert_eq!(audio, changed);
     }
 
     #[test]

@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use gnobbi_nse::may_join;
-use matrix_domain::call::{CallCommand, CallError, Participant};
+use matrix_domain::call::{CallCommand, CallError, Participant, at_stage};
 use matrix_sdk::Room;
 use matrix_sdk::encryption::identities::Device;
 use matrix_sdk::ruma::api::client::delayed_events::update_delayed_event::UpdateAction;
@@ -200,6 +200,7 @@ fn unique_id() -> Option<String> {
 /// Needs a running sync.
 pub async fn join(room: Room) -> Result<(Call, mpsc::Receiver<CallCommand>), CallError> {
     let client = room.client();
+    at_stage("server support");
     if !client
         .supports_sticky_events()
         .await
@@ -229,6 +230,7 @@ pub async fn join(room: Room) -> Result<(Call, mpsc::Receiver<CallCommand>), Cal
         return Err(CallError::NotAllowed);
     }
     let member_id = unique_id().ok_or(CallError::Keys)?;
+    at_stage("media token");
     let jwt = client
         .rtc_livekit_get_token(
             sfu_url.clone(),
@@ -296,6 +298,7 @@ pub async fn join(room: Room) -> Result<(Call, mpsc::Receiver<CallCommand>), Cal
         commands,
         listener,
     };
+    at_stage("call membership");
     // The leave is scheduled first: a membership must never exist without it.
     session.delay_id = session.schedule_leave(LEAVE_AFTER).await?;
     if session.send(&session.join).await.is_err() {

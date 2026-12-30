@@ -1121,6 +1121,8 @@ impl Session {
         std::mem::swap(&mut self.media_route, &mut new.media_route);
         self.media.rerouted();
         std::mem::swap(&mut self.avatar_slot, &mut new.avatar_slot);
+        #[cfg(feature = "calls")]
+        self.calls.adopt(new.calls);
         // The old worker never answers what it had in flight: ask again (and free the member places).
         self.avatars.retain(|_, a| !matches!(a, Avatar::Loading));
         self.pending = self.history.reconnect(self.sidebar.selected().map(|r| r.scope.clone()));
@@ -7862,6 +7864,27 @@ mod leave_tests {
     #[test]
     fn a_full_list_past_a_hole_replaces_the_saved_one() {
         assert_eq!(tapped_rows(&["$saved"], &["$new", "$newest"]), ["$new", "$newest"]);
+    }
+
+    /// iOS stops the workers in the background: a call placed or answered after the return must reach the new service.
+    #[cfg(feature = "calls")]
+    #[test]
+    fn a_call_after_the_return_from_the_background_reaches_the_call_service() {
+        let (mut s, dir) = session_in_dir();
+        let dirs = AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") };
+        let old = s._worker.control();
+        s.account = Some(AccountId::new(1));
+        old.stop(); // as `suspend::stop_all` does, and the restart waits for the worker to end
+        while !old.is_done() {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(s.reconnect(&dirs, dir.join("root"), None).is_ok());
+        std::thread::sleep(std::time::Duration::from_millis(200)); // the old jobs are dropped as its thread ends
+        s.calls.model.capable = true; // the server probe, already answered before the background
+        s.calls.start("!bots:t.invalid");
+        let phase = s.calls.model.phase(std::time::Instant::now());
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(phase, Some(matrix_desktop::call_state::Phase::Calling));
     }
 
     /// Back from the background: the rows on screen stay where they are and what arrived meanwhile lands below them,

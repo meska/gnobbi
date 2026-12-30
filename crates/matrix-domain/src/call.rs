@@ -156,6 +156,8 @@ pub enum CallError {
     /// Our SFU did not answer.
     Unreachable,
     Media,
+    /// The call did not connect in time.
+    Timeout,
     /// The room's power levels do not let us take part.
     NotAllowed,
 }
@@ -202,4 +204,16 @@ mod tests {
             "{shown}"
         );
     }
+}
+
+static STAGE: std::sync::Mutex<&str> = std::sync::Mutex::new("not started");
+
+/// The step the connection of the call is in, for the log when it stops there. One call at a time.
+pub fn at_stage(stage: &'static str) {
+    *STAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = stage;
+}
+
+/// The last step [`at_stage`] was told.
+pub fn stage() -> &'static str {
+    *STAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
