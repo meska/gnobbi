@@ -1,0 +1,232 @@
+Purpose: iOS: UITextInput takes nil positions and ranges (debug builds aborted deleting after an autocorrection).
+Upstream: no (follow-up of the text input patch)
+
+diff --git a/src/platform_impl/ios/view.rs b/src/platform_impl/ios/view.rs
+index 50087df67..4ecdc405e 100644
+--- a/src/platform_impl/ios/view.rs
++++ b/src/platform_impl/ios/view.rs
+@@ -907,6 +907,7 @@ declare_class!(
+     // Adapted from rust-windowing/winit PR #4592 (head e49d771a). The "document" it reports is
+     // `ImeDocument`: the text typed since the caret last moved, then the marked text.
+     unsafe impl UITextInput for WinitView {
++        // UIKit can pass nil for any position or range, despite the headers: take `Option`.
+         // --- marked text (preedit) -----------------------------------
+
+         #[method(setMarkedText:selectedRange:)]
+@@ -964,8 +965,8 @@ declare_class!(
+         // --- text storage queries --------------------------------------
+
+         #[method_id(textInRange:)]
+-        unsafe fn text_in_range(&self, range: &UITextRange) -> Option<Retained<NSString>> {
+-            downcast_range(range).map(|range| {
++        unsafe fn text_in_range(&self, range: Option<&UITextRange>) -> Option<Retained<NSString>> {
++            range.and_then(downcast_range).map(|range| {
+                 let (start, end) = (range.start_offset().max(0), range.end_offset().max(0));
+                 let text = if self.ivars().ime_traits.get().secret {
+                     None
+@@ -980,11 +981,11 @@ declare_class!(
+         }
+
+         #[method(replaceRange:withText:)]
+-        unsafe fn replace_range_with_text(&self, range: &UITextRange, text: &NSString) {
++        unsafe fn replace_range_with_text(&self, range: Option<&UITextRange>, text: &NSString) {
+             // Autocorrection and candidate selection: the range reaches the caret (see
+             // `ImeDocument::replace`). The text replaces it as a commit that deletes the replaced
+             // text, once.
+-            let Some(range) = downcast_range(range) else { return };
++            let Some(range) = range.and_then(downcast_range) else { return };
+             let (start, end) = (range.start_offset().max(0) as usize, range.end_offset().max(0) as usize);
+             let was_marked = !self.ivars().ime.borrow().marked().is_empty();
+             let Some(delete) = self.ivars().ime.borrow_mut().replace((start, end.saturating_sub(start))) else {
+@@ -1015,7 +1016,7 @@ declare_class!(
+
+         #[method(setSelectedTextRange:)]
+         unsafe fn set_selected_text_range(&self, range: Option<&UITextRange>) {
+-            let Some(range) = range.and_then(|r| downcast_range(r)) else { return };
++            let Some(range) = range.and_then(downcast_range) else { return };
+             let (start, end) = (range.start_offset().max(0) as usize, range.end_offset().max(0) as usize);
+             // UIKit moved the selection (the app never calls this): tell the app when it lands in
+             // the composition. Positions outside the known document can't be mapped to app text.
+@@ -1074,11 +1075,11 @@ declare_class!(
+         #[method_id(textRangeFromPosition:toPosition:)]
+         unsafe fn text_range_from_position(
+             &self,
+-            from: &UITextPosition,
+-            to: &UITextPosition,
++            from: Option<&UITextPosition>,
++            to: Option<&UITextPosition>,
+         ) -> Option<Retained<UITextRange>> {
+             let mtm = MainThreadMarker::new().unwrap();
+-            let offsets = downcast_position(from).zip(downcast_position(to));
++            let offsets = from.and_then(downcast_position).zip(to.and_then(downcast_position));
+             offsets.map(|(f, t)| {
+                 let (f, t) = (f.offset(), t.offset());
+                 Retained::into_super(WinitTextRange::new(mtm, f.min(t), f.max(t)))
+@@ -1088,7 +1089,7 @@ declare_class!(
+         #[method_id(positionFromPosition:offset:)]
+         unsafe fn position_from_position_offset(
+             &self,
+-            position: &UITextPosition,
++            position: Option<&UITextPosition>,
+             offset: NSInteger,
+         ) -> Option<Retained<UITextPosition>> {
+             self.moved_position(position, offset as i64)
+@@ -1097,7 +1098,7 @@ declare_class!(
+         #[method_id(positionFromPosition:inDirection:offset:)]
+         unsafe fn position_from_position_in_direction_offset(
+             &self,
+-            position: &UITextPosition,
++            position: Option<&UITextPosition>,
+             direction: UITextLayoutDirection,
+             offset: NSInteger,
+         ) -> Option<Retained<UITextPosition>> {
+@@ -1112,11 +1113,11 @@ declare_class!(
+         #[method(comparePosition:toPosition:)]
+         unsafe fn compare_position_to_position(
+             &self,
+-            position: &UITextPosition,
+-            other: &UITextPosition,
++            position: Option<&UITextPosition>,
++            other: Option<&UITextPosition>,
+         ) -> NSComparisonResult {
+-            let a = downcast_position(position).map(|p| p.offset()).unwrap_or(0);
+-            let b = downcast_position(other).map(|p| p.offset()).unwrap_or(0);
++            let a = position.and_then(downcast_position).map(|p| p.offset()).unwrap_or(0);
++            let b = other.and_then(downcast_position).map(|p| p.offset()).unwrap_or(0);
+             if a < b {
+                 NSComparisonResult::Ascending
+             } else if a > b {
+@@ -1129,11 +1130,11 @@ declare_class!(
+         #[method(offsetFromPosition:toPosition:)]
+         unsafe fn offset_from_position_to_position(
+             &self,
+-            from: &UITextPosition,
+-            to: &UITextPosition,
++            from: Option<&UITextPosition>,
++            to: Option<&UITextPosition>,
+         ) -> NSInteger {
+-            let a = downcast_position(from).map(|p| p.offset()).unwrap_or(0);
+-            let b = downcast_position(to).map(|p| p.offset()).unwrap_or(0);
++            let a = from.and_then(downcast_position).map(|p| p.offset()).unwrap_or(0);
++            let b = to.and_then(downcast_position).map(|p| p.offset()).unwrap_or(0);
+             (b - a) as NSInteger
+         }
+
+@@ -1168,11 +1169,11 @@ declare_class!(
+         #[method_id(positionWithinRange:farthestInDirection:)]
+         unsafe fn position_within_range_in_direction(
+             &self,
+-            range: &UITextRange,
++            range: Option<&UITextRange>,
+             direction: UITextLayoutDirection,
+         ) -> Option<Retained<UITextPosition>> {
+             let mtm = MainThreadMarker::new().unwrap();
+-            downcast_range(range).map(|r| {
++            range.and_then(downcast_range).map(|r| {
+                 let off = match direction.0 {
+                     2 | 3 => r.end_offset(),
+                     _ => r.start_offset(),
+@@ -1184,7 +1185,7 @@ declare_class!(
+         #[method_id(characterRangeByExtendingPosition:inDirection:)]
+         unsafe fn character_range_by_extending(
+             &self,
+-            position: &UITextPosition,
++            position: Option<&UITextPosition>,
+             direction: UITextLayoutDirection,
+         ) -> Option<Retained<UITextRange>> {
+             let (start, end) = {
+@@ -1192,7 +1193,7 @@ declare_class!(
+                 (doc.start() as i64, doc.end() as i64)
+             };
+             let mtm = MainThreadMarker::new().unwrap();
+-            downcast_position(position).map(|p| {
++            position.and_then(downcast_position).map(|p| {
+                 let pos = p.offset();
+                 let (from, to) = match direction.0 {
+                     2 | 3 => (pos, end),
+@@ -1205,19 +1206,19 @@ declare_class!(
+         // --- geometry: the candidate bar sits at the area from `set_ime_cursor_area` ----
+
+         #[method(firstRectForRange:)]
+-        unsafe fn first_rect_for_range(&self, _range: &UITextRange) -> CGRect {
++        unsafe fn first_rect_for_range(&self, _range: Option<&UITextRange>) -> CGRect {
+             self.ime_rect()
+         }
+
+         #[method(caretRectForPosition:)]
+-        unsafe fn caret_rect_for_position(&self, _position: &UITextPosition) -> CGRect {
++        unsafe fn caret_rect_for_position(&self, _position: Option<&UITextPosition>) -> CGRect {
+             self.ime_rect()
+         }
+
+         #[method_id(selectionRectsForRange:)]
+         unsafe fn selection_rects_for_range(
+             &self,
+-            _range: &UITextRange,
++            _range: Option<&UITextRange>,
+         ) -> Retained<NSArray<UITextSelectionRect>> {
+             NSArray::new()
+         }
+@@ -1238,10 +1239,10 @@ declare_class!(
+         unsafe fn closest_position_to_point_within(
+             &self,
+             _point: CGPoint,
+-            range: &UITextRange,
++            range: Option<&UITextRange>,
+         ) -> Option<Retained<UITextPosition>> {
+             let mtm = MainThreadMarker::new().unwrap();
+-            let off = downcast_range(range).map(|r| r.start_offset()).unwrap_or(0);
++            let off = range.and_then(downcast_range).map(|r| r.start_offset()).unwrap_or(0);
+             Some(Retained::into_super(WinitTextPosition::new(mtm, off)))
+         }
+
+@@ -1260,14 +1261,14 @@ declare_class!(
+         #[method(baseWritingDirectionForPosition:inDirection:)]
+         unsafe fn base_writing_direction(
+             &self,
+-            _position: &UITextPosition,
++            _position: Option<&UITextPosition>,
+             _direction: NSInteger,
+         ) -> NSInteger {
+             0
+         }
+
+         #[method(setBaseWritingDirection:forRange:)]
+-        unsafe fn set_base_writing_direction(&self, _direction: NSInteger, _range: &UITextRange) {}
++        unsafe fn set_base_writing_direction(&self, _direction: NSInteger, _range: Option<&UITextRange>) {}
+     }
+ );
+
+@@ -2067,8 +2068,8 @@ impl WinitView {
+     }
+
+     /// `position` moved by `offset` characters (UTF-16 units), if it stays in the document.
+-    fn moved_position(&self, position: &UITextPosition, offset: i64) -> Option<Retained<UITextPosition>> {
+-        let target = downcast_position(position)?.offset().saturating_add(offset);
++    fn moved_position(&self, position: Option<&UITextPosition>, offset: i64) -> Option<Retained<UITextPosition>> {
++        let target = downcast_position(position?)?.offset().saturating_add(offset);
+         let (start, end) = {
+             let doc = self.ivars().ime.borrow();
+             (doc.start() as i64, doc.end() as i64)
+diff --git a/tests/ios_ime_nil_arguments.rs b/tests/ios_ime_nil_arguments.rs
+new file mode 100644
+index 000000000..e94393234
+--- /dev/null
++++ b/tests/ios_ime_nil_arguments.rs
+@@ -0,0 +1,16 @@
++//! UIKit passes nil positions and ranges to `UITextInput` (its tokenizer does after an autocorrected
++//! word is deleted). A `&T` parameter can't hold nil, and debug builds abort messaging it. The iOS
++//! view only builds for iOS, so this reads its source.
++
++#[test]
++fn uikit_positions_and_ranges_may_be_nil() {
++    let source = include_str!("../src/platform_impl/ios/view.rs");
++    let start = source.find("unsafe impl UITextInput for WinitView").expect("the UITextInput impl");
++    let end = start + source[start..].find("\n    }\n").expect("the end of the impl");
++    let bare: Vec<&str> = source[start..end]
++        .lines()
++        .filter(|line| line.contains(": &UITextPosition") || line.contains(": &UITextRange"))
++        .map(str::trim)
++        .collect();
++    assert!(bare.is_empty(), "take Option<&..>, UIKit may pass nil: {bare:#?}");
++}
