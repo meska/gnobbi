@@ -5,15 +5,16 @@ use matrix_domain::{AccountId, RoomId, RoomScope};
 use matrix_engine::{RoomInfo, RoomSummary, share::share_targets};
 use serde_json::{Value, json};
 use std::{
+    collections::HashSet,
     ffi::{CStr, CString, c_char},
     io,
     path::Path,
 };
 
 // The send and the helpers of the notification extension live in gnobbi-nse; re-exported so this staticlib carries the symbols.
-pub use gnobbi_nse::{gnobbi_nse_free, gnobbi_nse_peak_footprint, gnobbi_share_send};
+pub use gnobbi_nse::{gnobbi_nse_free, gnobbi_nse_free_bytes, gnobbi_nse_peak_footprint, gnobbi_share_send};
 
-pub const INDEX_FILE: &str = "share-index.json";
+pub use gnobbi_nse::suggest::{self, INDEX_FILE};
 const VERSION: u64 = 1;
 
 /// One account of the index: `tag` is the `gnobbi_account` of its pushes (`<catalog>:<worker>:<dir>`, which store to open),
@@ -22,13 +23,22 @@ pub struct IndexAccount<'a> {
     pub tag: &'a str,
     pub label: &'a str,
     pub rooms: &'a [RoomSummary],
+    /// False while the account's room list has not arrived yet (app start, back from the background): what was published stays.
+    pub loaded: bool,
 }
 
-/// Publishes the index (all accounts, replacing the old file; a rename, so a reader never sees half of it).
-pub fn write_index(dir: &Path, accounts: &[IndexAccount]) -> io::Result<()> {
-    let accounts: Vec<_> = accounts
+/// Publishes the index (all accounts, replacing the old file; a rename, so a reader never sees half of it). An account that is
+/// signed in but not there yet (missing, or not `loaded`) keeps what was published. `suggest`: previews and notifications are shown.
+/// Returns the conversation identifiers that may no longer be suggested: their donations must be deleted.
+pub fn write_index(dir: &Path, accounts: &[IndexAccount], suggest: bool) -> io::Result<Vec<String>> {
+    let old: Value = std::fs::read(dir.join(INDEX_FILE)).ok().and_then(|b| serde_json::from_slice(&b).ok()).filter(|v: &Value| v["version"] == VERSION).unwrap_or_default();
+    let published = old["accounts"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let mut list: Vec<Value> = accounts
         .iter()
         .map(|a| {
+            if !a.loaded && let Some(kept) = published.iter().find(|o| o["tag"] == a.tag) {
+                return kept.clone();
+            }
             let rooms: Vec<_> = a
                 .rooms
                 .iter()
@@ -38,12 +48,29 @@ pub fn write_index(dir: &Path, accounts: &[IndexAccount]) -> io::Result<()> {
             json!({"tag": a.tag, "label": a.label, "rooms": rooms})
         })
         .collect();
+    // Signed out = the sealed session is gone (logout deletes it).
+    let signed_in = |tag: &str| gnobbi_nse::store_path(tag).is_some_and(|p| dir.join(p).join("session.sealed").exists());
+    list.extend(published.iter().filter(|o| o["tag"].as_str().is_some_and(|tag| !accounts.iter().any(|a| a.tag == tag) && signed_in(tag))).cloned());
+    let new = json!({"version": VERSION, "suggest": suggest, "accounts": list});
     let tmp = dir.join(format!("{INDEX_FILE}.tmp"));
-    std::fs::write(&tmp, json!({"version": VERSION, "accounts": accounts}).to_string())?;
-    std::fs::rename(tmp, dir.join(INDEX_FILE))
+    std::fs::write(&tmp, new.to_string())?;
+    std::fs::rename(tmp, dir.join(INDEX_FILE))?;
+    let kept = suggestable(&new);
+    Ok(suggestable(&old).into_iter().filter(|id| !kept.contains(id)).collect())
 }
 
-/// Rows for `query`, best first: `{"accounts": n, "rows": [{tag, label, account, room, name, dm, ts}]}`. None when there is no
+fn suggestable(index: &Value) -> HashSet<String> {
+    if index["suggest"] != true {
+        return HashSet::new();
+    }
+    let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
+    list(&index["accounts"])
+        .iter()
+        .flat_map(|a| list(&a["rooms"]).iter().filter_map(|r| Some(suggest::conversation_id(a["tag"].as_str()?, r["id"].as_str()?))).collect::<Vec<_>>())
+        .collect()
+}
+
+/// Rows for `query`, best first: `{"accounts": n, "suggest": bool, "rows": [{tag, label, account, room, name, dm, ts, conversation}]}`. None when there is no
 /// index (no account signed in, or the app never ran with the group): the shell shows «sign in first».
 pub fn search(dir: &Path, query: &str) -> Option<Value> {
     let index: Value = serde_json::from_slice(&std::fs::read(dir.join(INDEX_FILE)).ok()?).ok()?;
@@ -74,10 +101,10 @@ pub fn search(dir: &Path, query: &str) -> Option<Value> {
         .into_iter()
         .map(|t| {
             let (a, r) = (&accounts[t.account], &rooms[t.account][t.room]);
-            json!({"tag": a["tag"], "label": a["label"], "account": t.account, "room": r.scope.room_id.as_str(), "name": r.name, "dm": r.info.dm_user_id.is_some(), "ts": r.info.last_event_ts})
+            json!({"tag": a["tag"], "label": a["label"], "account": t.account, "room": r.scope.room_id.as_str(), "name": r.name, "dm": r.info.dm_user_id.is_some(), "ts": r.info.last_event_ts, "conversation": suggest::conversation_id(a["tag"].as_str().unwrap_or_default(), r.scope.room_id.as_str())})
         })
         .collect();
-    Some(json!({"accounts": accounts.len(), "rows": rows}))
+    Some(json!({"accounts": accounts.len(), "suggest": index["suggest"] == true, "rows": rows}))
 }
 
 /// C ABI. 0 = `*out` is the malloc'd JSON of [`search`]; 1 = no index (`*out` NULL). Free with `gnobbi_nse_free`.
@@ -125,7 +152,7 @@ mod tests {
         knock.info.knocked = true;
         let a = [room("1", "Anna Rossi", Some(10), Some("@arossi:x.org")), room("2", "Family", Some(30), None), invite, knock];
         let b = [room("3", "Famiglia", Some(50), None)];
-        write_index(&dir, &[IndexAccount { tag: "1:1:accounts/1", label: "@a:x.org", rooms: &a }, IndexAccount { tag: "2:2:accounts/2", label: "@b:y.org", rooms: &b }]).unwrap();
+        write_index(&dir, &[IndexAccount { tag: "1:1:accounts/1", label: "@a:x.org", rooms: &a, loaded: true }, IndexAccount { tag: "2:2:accounts/2", label: "@b:y.org", rooms: &b, loaded: true }], true).unwrap();
 
         let all = search(&dir, "").unwrap();
         assert_eq!(all["accounts"], 2);
@@ -143,12 +170,69 @@ mod tests {
         assert_eq!(names(&got), [(0, "Anna Rossi".into())]);
 
         // No accounts: an index with nothing to pick. No file: None (the shell asks the user to sign in).
-        write_index(&dir, &[]).unwrap();
+        write_index(&dir, &[], true).unwrap();
         assert!(search(&dir, "").unwrap()["rows"].as_array().unwrap().is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(search(&dir, "").is_none());
         let mut out = std::ptr::null_mut();
         assert_eq!(unsafe { gnobbi_share_search(d.as_ptr(), q.as_ptr(), &mut out) }, 1);
         assert!(out.is_null());
+    }
+
+    #[test]
+    fn rows_carry_the_conversation_identifier_that_resolves_a_tapped_suggestion() {
+        let dir = std::env::temp_dir().join(format!("gnobbi-share-resolve-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let rooms = [room("1", "Anna", Some(1), Some("@anna:x.org"))];
+        let accounts = ["1:1:accounts/1", "2:2:accounts/2"].map(|tag| IndexAccount { tag, label: tag, rooms: &rooms, loaded: true });
+        write_index(&dir, &accounts, true).unwrap();
+        let all = search(&dir, "").unwrap();
+        assert_eq!(all["suggest"], true);
+        let rows = all["rows"].as_array().unwrap();
+        for r in rows {
+            assert_eq!(r["conversation"], suggest::conversation_id(r["tag"].as_str().unwrap(), "!1:t.invalid"));
+        }
+        assert_ne!(rows[0]["conversation"], rows[1]["conversation"], "same room, two accounts");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn donations_are_withdrawn_for_left_rooms_signed_out_accounts_and_hidden_previews() {
+        let dir = std::env::temp_dir().join(format!("gnobbi-share-forget-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (a, b) = ("1:1:accounts/1", "2:2:accounts/2");
+        // Signed in = the sealed session is on disk (logout deletes it).
+        let sealed = |tag: &str| dir.join(gnobbi_nse::store_path(tag).unwrap()).join("session.sealed");
+        for tag in [a, b] {
+            std::fs::create_dir_all(sealed(tag).parent().unwrap()).unwrap();
+            std::fs::write(sealed(tag), b"x").unwrap();
+        }
+        let two = [room("1", "Anna", Some(2), None), room("2", "Family", Some(1), None)];
+        let one = [room("3", "Work", Some(3), None)];
+        let account = |tag, rooms, loaded| IndexAccount { tag, label: "l", rooms, loaded };
+        let id = |tag, n: &str| suggest::conversation_id(tag, &format!("!{n}:t.invalid"));
+        let sorted = |mut v: Vec<String>| { v.sort(); v };
+        let publish = |accounts: &[IndexAccount], on| sorted(write_index(&dir, accounts, on).unwrap());
+
+        assert!(publish(&[account(a, &two, true), account(b, &one, true)], true).is_empty());
+        // Left room.
+        assert_eq!(publish(&[account(a, &two[..1], true), account(b, &one, true)], true), [id(a, "2")]);
+        // App start: one list not there yet, the other account not even known. Nothing is lost.
+        assert!(publish(&[account(a, &[], false)], true).is_empty());
+        assert_eq!(search(&dir, "").unwrap()["rows"].as_array().unwrap().len(), 2);
+        // The last room of an account was left: the empty list is the truth.
+        assert_eq!(publish(&[account(a, &[], true), account(b, &one, true)], true), [id(a, "1")]);
+        publish(&[account(a, &two, true), account(b, &one, true)], true);
+        // Signed out: its store is gone.
+        std::fs::remove_file(sealed(b)).unwrap();
+        assert_eq!(publish(&[account(a, &two, true)], true), [id(b, "3")]);
+        // Previews or notifications hidden: everything goes, nothing comes back while hidden.
+        assert_eq!(publish(&[account(a, &two, true)], false), sorted(vec![id(a, "1"), id(a, "2")]));
+        assert!(publish(&[account(a, &two, true)], false).is_empty());
+        assert_eq!(suggest::suggestion(&dir, a, "!1:t.invalid"), None);
+        assert!(publish(&[account(a, &two, true)], true).is_empty());
+        assert!(suggest::suggestion(&dir, a, "!1:t.invalid").is_some());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

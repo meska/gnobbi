@@ -19,6 +19,7 @@
 <key>NSExtensionPointIdentifier</key><string>com.apple.share-services</string>
 <key>NSExtensionPrincipalClass</key><string>GnobbiShare.ShareViewController</string>
 <key>NSExtensionAttributes</key><dict>
+<key>IntentsSupported</key><array><string>INSendMessageIntent</string></array>
 <key>NSExtensionActivationRule</key><dict><key>NSExtensionActivationSupportsImageWithMaxCount</key><integer>10</integer><key>NSExtensionActivationSupportsMovieWithMaxCount</key><integer>10</integer><key>NSExtensionActivationSupportsFileWithMaxCount</key><integer>10</integer></dict>
 </dict>
 </dict>

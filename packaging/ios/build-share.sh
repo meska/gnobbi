@@ -20,9 +20,9 @@ out=$t/ios-share/$kind; appex=$out/GnobbiShare.appex; rm -rf "$out"; mkdir -p "$
 entflags=; [ -z "${GNOBBI_SHARE_ENT:-}" ] || entflags="-Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker $GNOBBI_SHARE_ENT"
 sdkpath=$(xcrun --sdk $sdk --show-sdk-path)
 xcrun swiftc -O -target $swift_target -sdk "$sdkpath" -module-name GnobbiShare -parse-as-library -application-extension \
-  -import-objc-header "$here/share/gnobbi_share.h" "$here/share/ShareViewController.swift" \
+  -import-objc-header "$here/share/gnobbi_share.h" "$here/share/ShareViewController.swift" "$here/Suggest.swift" \
   -Xlinker -e -Xlinker _NSExtensionMain -Xlinker -dead_strip $entflags -Xlinker "$t/$triple/dist-ios/libgnobbi_share.a" \
-  -framework UIKit -framework ImageIO -framework UniformTypeIdentifiers -framework Security -framework CoreFoundation -framework SystemConfiguration -lc++ -lresolv \
+  -framework UIKit -framework Intents -framework ImageIO -framework UniformTypeIdentifiers -framework Security -framework CoreFoundation -framework SystemConfiguration -lc++ -lresolv \
   -o "$appex/GnobbiShare"
 strip -x "$appex/GnobbiShare"
 cp "$here/share/Info.plist" "$appex/Info.plist"; cp -R "$here/share/it.lproj" "$appex/"

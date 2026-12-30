@@ -33,8 +33,8 @@ final class NotificationService: UNNotificationServiceExtension {
             return finish(nil) // not ours / not a Matrix push: the server's generic text stays
         }
         DispatchQueue.global(qos: .userInitiated).async {
-            let (reply, avatar) = Self.fetch(tag: tag, room: room, event: event)
-            self.finish { Self.apply(reply, avatar: avatar, tag: tag, room: room, to: $0) }
+            let (reply, avatar, roomPicture) = Self.fetch(tag: tag, room: room, event: event)
+            self.finish { Self.apply(reply, avatar: avatar, roomPicture: roomPicture, tag: tag, room: room, to: $0) }
         }
     }
 
@@ -53,20 +53,23 @@ final class NotificationService: UNNotificationServiceExtension {
     }
 
     /// nil = failure of any kind (no store, signed out, offline...): the generic text stays.
-    /// The sender's picture (PNG/JPEG, a small thumbnail) comes along when the sender has one.
-    static func fetch(tag: String, room: String, event: String) -> ([String: Any]?, Data?) {
+    /// The sender's picture (PNG/JPEG, a small thumbnail) comes along when the sender has one; a group's when it may be suggested.
+    static func fetch(tag: String, room: String, event: String) -> ([String: Any]?, Data?, Data?) {
         let parts = tag.split(separator: ":", maxSplits: 2).map(String.init)
         guard parts.count == 3,
               let secret = secret(account: "profile-id:\(parts[2]):account-\(parts[1])") ?? secret(account: "account-id:\(parts[1])"),
               let base = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)?
-                .appendingPathComponent("Library/Application Support/Gnobbi").path else { return (nil, nil) }
+                .appendingPathComponent("Library/Application Support/Gnobbi").path else { return (nil, nil, nil) }
         var out: UnsafeMutablePointer<CChar>?
         var picture: UnsafeMutablePointer<UInt8>?
         var pictureLen = 0
-        guard gnobbi_nse_fetch(base, tag, secret, room, event, &out, &picture, &pictureLen) == 0, let out else { return (nil, nil) }
-        defer { gnobbi_nse_free(out); gnobbi_nse_free_bytes(picture, pictureLen) }
+        var group: UnsafeMutablePointer<UInt8>?
+        var groupLen = 0
+        guard gnobbi_nse_fetch(base, tag, secret, room, event, &out, &picture, &pictureLen, &group, &groupLen) == 0, let out else { return (nil, nil, nil) }
+        defer { gnobbi_nse_free(out); gnobbi_nse_free_bytes(picture, pictureLen); gnobbi_nse_free_bytes(group, groupLen) }
         let avatar = picture.map { Data(bytes: $0, count: pictureLen) }
-        return ((try? JSONSerialization.jsonObject(with: Data(String(cString: out).utf8))) as? [String: Any], avatar)
+        let roomPicture = group.map { Data(bytes: $0, count: groupLen) }
+        return ((try? JSONSerialization.jsonObject(with: Data(String(cString: out).utf8))) as? [String: Any], avatar, roomPicture)
     }
 
     /// The store passphrase: the app's Keychain item, shared through the keychain access group (no group named: the
@@ -79,7 +82,7 @@ final class NotificationService: UNNotificationServiceExtension {
         return String(data: data, encoding: .utf8)
     }
 
-    static func apply(_ reply: [String: Any]?, avatar: Data?, tag: String, room: String, to content: UNMutableNotificationContent) -> UNNotificationContent {
+    static func apply(_ reply: [String: Any]?, avatar: Data?, roomPicture: Data?, tag: String, room: String, to content: UNMutableNotificationContent) -> UNNotificationContent {
         guard let reply, let kind = reply["kind"] as? String else { return content }
         switch kind {
         case "suppress":
@@ -119,24 +122,29 @@ final class NotificationService: UNNotificationServiceExtension {
         // Contract with the tap handler: `room_id` and `event_id` already come with the push; `thread_root` only for a thread message.
         if let root = reply["thread_root"] as? String, !root.isEmpty { user["thread_root"] = root }
         content.userInfo = user
+        guard kind != "encrypted" else { return content }
         // Communication Notification: the sender's picture instead of the app icon. Only with a picture; without one, or if
-        // the system refuses the intent, the notification stays exactly as built above.
-        guard kind != "encrypted", let avatar, !avatar.isEmpty else { return content }
-        return communication(reply, avatar: avatar, room: room, content: content) ?? content
+        // the system refuses the intent, the notification stays exactly as built above. The chat is donated either way, when allowed.
+        return communication(reply, avatar: avatar, roomPicture: roomPicture, content: content) ?? content
     }
 
-    private static func communication(_ reply: [String: Any], avatar: Data, room: String, content: UNMutableNotificationContent) -> UNNotificationContent? {
-        guard let title = reply["title"] as? String, !title.isEmpty else { return nil }
+    private static func communication(_ reply: [String: Any], avatar: Data?, roomPicture: Data?, content: UNMutableNotificationContent) -> UNNotificationContent? {
+        guard let title = reply["title"] as? String, !title.isEmpty, let conversation = reply["conversation"] as? String else { return nil }
         let senderId = (reply["sender_id"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? title
+        let picture = avatar.flatMap { $0.isEmpty ? nil : $0 }
         let sender = INPerson(personHandle: INPersonHandle(value: senderId, type: .unknown), nameComponents: nil, displayName: title,
-                              image: INImage(imageData: avatar), contactIdentifier: nil, customIdentifier: senderId)
-        let group = (reply["group"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                              image: picture.map { INImage(imageData: $0) }, contactIdentifier: nil, customIdentifier: senderId)
+        // Present only when this chat may be suggested: it then knows the chat's name and whether it is a group.
+        let suggest = reply["suggest"] as? [String: Any]
+        var group = (reply["group"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        if let suggest { group = suggest["group"] as? Bool == true ? suggest["name"] as? String : nil }
         let intent = INSendMessageIntent(recipients: nil, outgoingMessageType: .outgoingMessageText, content: nil,
                                          speakableGroupName: group.map { INSpeakableString(spokenPhrase: $0) },
-                                         conversationIdentifier: group == nil ? nil : room, serviceName: nil, sender: sender, attachments: nil)
-        let interaction = INInteraction(intent: intent, response: nil)
-        interaction.direction = .incoming
-        interaction.donate(completion: nil) // best effort; the notification does not wait for it
+                                         conversationIdentifier: conversation, serviceName: nil, sender: sender, attachments: nil)
+        if suggest != nil {
+            donate(intent, conversation: conversation, direction: .incoming, image: roomPicture, log: log)
+        }
+        guard picture != nil else { return nil }
         return try? content.updating(from: intent)
     }
 }

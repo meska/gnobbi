@@ -123,6 +123,8 @@ mod secret_clip;
 mod session;
 mod shared;
 mod suspend;
+#[cfg(target_os = "ios")]
+mod suggestions;
 #[cfg(test)]
 mod unread_synapse_test;
 mod settings;
@@ -241,20 +243,24 @@ fn side_on_top(info: bool, member: bool, search: bool, thread: bool) -> Option<S
 
 fn list_max_width(window_width: f32) -> f32 { (window_width - MIN_WIDTH).clamp(240., 600.) }
 
-/// Writes `share-index.json` (see gnobbi-share) for the accounts that already know their store tag; the rest join at their next change.
+/// Writes `share-index.json` (see gnobbi-share) for the accounts that already know their store tag (the others keep what they
+/// had), and deletes the share suggestions of what is gone. `suggest`: previews and notifications are both shown.
 #[cfg(target_os = "ios")]
-fn publish_share_index(data: &std::path::Path, accounts: &[(&Session, &std::path::Path)]) {
+fn publish_share_index(data: &std::path::Path, accounts: &[(&Session, &std::path::Path)], suggest: bool) {
     let rooms: Vec<Vec<matrix_engine::RoomSummary>> = accounts.iter().map(|(s, _)| s.sidebar.rooms().iter().map(|r| matrix_engine::RoomSummary {
         scope: r.scope.clone(), name: r.name.clone(), unread: 0,
         info: matrix_engine::RoomInfo { last_event_ts: r.info.last_event_ts, dm_user_id: r.info.dm_user_id.clone(), invited: r.info.invited, knocked: r.info.knocked, is_space: r.info.is_space, ..Default::default() },
     }).collect()).collect();
-    let tags: Vec<Option<String>> = accounts.iter().zip(&rooms).map(|((s, root), rooms)| {
-        let dir = root.strip_prefix(data).ok()?.to_string_lossy().into_owned();
-        Some(matrix_engine::push::account_of(&matrix_engine::push::AccountTag { catalog: s.catalog_id?, dir }, rooms.first()?.scope.account_id))
-    }).collect();
-    let index: Vec<_> = accounts.iter().zip(&rooms).zip(&tags).filter_map(|(((s, _), rooms), tag)| Some(gnobbi_share::IndexAccount { tag: tag.as_deref()?, label: &s.account_name, rooms })).collect();
-    if let Err(e) = gnobbi_share::write_index(data, &index) {
-        eprintln!("share index: {e}");
+    let tags: Vec<Option<String>> = accounts.iter().map(|(s, root)| suggestions::tag(data, root, s)).collect();
+    let index: Vec<_> = accounts.iter().zip(&rooms).zip(&tags).filter_map(|(((s, _), rooms), tag)| Some(gnobbi_share::IndexAccount { tag: tag.as_deref()?, label: &s.account_name, rooms, loaded: !rooms.is_empty() || s.left_any })).collect();
+    match gnobbi_share::write_index(data, &index, suggest) {
+        Ok(gone) if suggest => suggestions::forget(&gone),
+        Ok(_) => suggestions::forget_all(),
+        Err(e) => {
+            eprintln!("share index: {e}");
+            // Without a current index nothing can be checked: keep no suggestion that should be gone.
+            suggestions::forget_all();
+        }
     }
 }
 
@@ -278,9 +284,9 @@ struct App {
     merged_open: Option<(usize, matrix_domain::RoomScope)>,
     /// A message of another account chosen in the merged list's «Messaggi».
     merged_hit: Option<(usize, matrix_engine::operations::MessageHit)>,
-    /// iOS: what the share extension's room index was last written for (sidebar revision and catalog id per account).
+    /// iOS: what the share extension's room index was last written for (sidebar revision, catalog id and suggestions on, per account).
     #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
-    share_key: Vec<(u64, Option<u64>)>,
+    share_key: Vec<(u64, Option<u64>, bool)>,
     trust: Option<Vec<u8>>,
     /// A parked account to bring forward at the end of the frame (a click on one of its notifications).
     wake: Option<usize>,
@@ -986,7 +992,7 @@ impl eframe::App for App {
             // Signed out of every account: the share extension must not keep offering their chats.
             #[cfg(target_os = "ios")]
             if let Some(d) = &self.dirs && !self.share_key.is_empty() && self.parked.is_empty() {
-                publish_share_index(&d.data, &[]);
+                publish_share_index(&d.data, &[], false);
                 self.share_key.clear();
             }
             self.selection_step();
@@ -1016,10 +1022,17 @@ impl eframe::App for App {
             #[cfg(target_os = "ios")]
             {
                 let all: Vec<_> = std::iter::once((&*session, self.root.as_path())).chain(self.parked.iter().map(|p| (&p.session, p.root.as_path()))).collect();
-                let key: Vec<_> = all.iter().map(|(s, _)| (s.sidebar.revision(), s.catalog_id.map(|c| c.as_u64()))).collect();
+                // Previews or notifications hidden: nothing is suggested, and what was is deleted.
+                let suggest = self.prefs.notifications && self.prefs.message_preview;
+                let key: Vec<_> = all.iter().map(|(s, _)| (s.sidebar.revision(), s.catalog_id.map(|c| c.as_u64()), suggest)).collect();
                 if key != self.share_key {
-                    publish_share_index(&d.data, &all);
+                    publish_share_index(&d.data, &all, suggest);
                     self.share_key = key;
+                }
+                for (s, root) in std::iter::once((&mut *session, self.root.as_path())).chain(self.parked.iter_mut().map(|p| (&mut p.session, p.root.as_path()))) {
+                    if let Some(scope) = s.sent_to.take() {
+                        suggestions::sent(&d.data, root, s, &scope);
+                    }
                 }
             }
             let names: Vec<String> = std::iter::once(&session.account_name).chain(self.parked.iter().map(|p| &p.session.account_name)).cloned().collect();

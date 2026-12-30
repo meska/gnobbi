@@ -18,9 +18,9 @@ out=$t/ios-nse/$kind; appex=$out/GnobbiNSE.appex; rm -rf "$out"; mkdir -p "$appe
 entflags=; [ -z "${GNOBBI_NSE_ENT:-}" ] || entflags="-Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker $GNOBBI_NSE_ENT"
 sdkpath=$(xcrun --sdk $sdk --show-sdk-path)
 xcrun swiftc -O -target $swift_target -sdk "$sdkpath" -module-name GnobbiNSE -parse-as-library -application-extension \
-  -import-objc-header "$here/nse/gnobbi_nse.h" "$here/nse/NotificationService.swift" \
+  -import-objc-header "$here/nse/gnobbi_nse.h" "$here/nse/NotificationService.swift" "$here/Suggest.swift" \
   -Xlinker -e -Xlinker _NSExtensionMain -Xlinker -dead_strip $entflags -Xlinker "$t/$triple/dist-ios/libgnobbi_nse.a" \
-  -framework UserNotifications -framework Security -framework CoreFoundation -framework SystemConfiguration -lc++ -lresolv \
+  -framework UserNotifications -framework Intents -framework Security -framework CoreFoundation -framework SystemConfiguration -lc++ -lresolv \
   -o "$appex/GnobbiNSE"
 strip -x "$appex/GnobbiNSE"
 cp "$here/nse/Info.plist" "$appex/Info.plist"
