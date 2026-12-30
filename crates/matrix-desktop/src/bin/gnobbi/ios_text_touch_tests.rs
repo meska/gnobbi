@@ -428,3 +428,70 @@ fn an_ipad_pointer_keeps_the_pointer_gestures() {
     let out = field.tap(field.at(7));
     assert_eq!((field.cursor(), out), ((7, 7), vec![]), "the exact character, no system menu");
 }
+
+/// What egui-winit sends when iOS cancels a touch: no button release.
+fn cancel(pos: Pos2) -> Vec<egui::Event> {
+    let phase = TouchPhase::Cancel;
+    let touch = egui::Event::Touch { device_id: egui::TouchDeviceId(0), id: egui::TouchId(0), phase, pos, force: None };
+    vec![touch, egui::Event::PointerGone]
+}
+
+#[test]
+fn a_cancelled_short_touch_does_nothing() {
+    let mut field = Field::new(TEXT, false);
+    field.tap(field.at(3));
+    let at = field.at(12);
+    let mut out = field.step(0.5, Field::finger(TouchPhase::Start, at));
+    out.extend(field.step(0.1, cancel(at)));
+    out.extend(field.step(0.5, vec![]));
+    out.extend(field.step(1.0, vec![]));
+    assert!(!out.iter().any(|t| matches!(t, TextTouch::Loupe(_))), "{out:?}");
+    assert_eq!(field.cursor(), (4, 4));
+}
+
+/// A long press on «giornata» that the system cancels with the magnifier up.
+fn cancelled_hold(field: &mut Field) -> Vec<TextTouch> {
+    let at = field.at(12);
+    let mut out = field.step(0.5, Field::finger(TouchPhase::Start, at));
+    out.extend(field.step(0.55, vec![]));
+    out.extend(field.step(0.1, cancel(at)));
+    out
+}
+
+#[test]
+fn a_cancelled_hold_closes_the_magnifier_and_a_tap_far_away_leaves_the_field_alone() {
+    let mut field = Field::new(TEXT, false);
+    field.tap(field.at(3));
+    let out = cancelled_hold(&mut field);
+    assert_eq!(out.last(), Some(&TextTouch::Loupe(None)), "{out:?}");
+    assert_eq!(field.cursor(), (4, 4), "as before the touch");
+    assert!(field.focused());
+    assert!(field.step(1.0, vec![]).is_empty());
+    let out = field.tap(egui::pos2(350., 600.));
+    assert!(out.is_empty(), "{out:?}");
+    assert_eq!(field.cursor(), (4, 4));
+}
+
+#[test]
+fn after_a_cancelled_hold_a_tap_on_the_field_works() {
+    let mut field = Field::new(TEXT, false);
+    field.tap(field.at(3));
+    cancelled_hold(&mut field);
+    field.tap(field.at(16));
+    assert_eq!(field.cursor(), (19, 19), "end of «giornata», the nearest word edge");
+    assert!(field.step(1.0, vec![]).is_empty());
+}
+
+#[test]
+fn a_cancelled_hold_keeps_the_selection_and_does_not_focus() {
+    let mut field = Field::new(TEXT, false);
+    field.tap(field.at(7));
+    field.tap_after(0.1, field.at(7));
+    cancelled_hold(&mut field);
+    assert_eq!(field.cursor(), (5, 10));
+
+    let mut field = Field::new(TEXT, false);
+    cancelled_hold(&mut field);
+    field.step(0.1, vec![]);
+    assert!(!field.focused());
+}

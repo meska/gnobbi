@@ -68,6 +68,20 @@ pub(super) fn interact(
         });
     }
 
+    // A touch cancelled by the system never releases the button: the pointer is gone with the button still down.
+    // The gesture ends with nothing done, as before the touch.
+    if down
+        && ui.input(|i| i.pointer.latest_pos().is_none())
+        && let Some(cancelled) = press.take()
+        && cancelled.held
+    {
+        send(TextTouch::Loupe(None));
+        state.set_char_range(cancelled.selection);
+        if !cancelled.focused {
+            response.surrender_focus();
+        }
+    }
+
     let mut focus = false;
     let mut show_menu = false;
     if let Some(mut current) = press {

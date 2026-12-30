@@ -213,7 +213,7 @@ new file mode 100644
 index 000000000..85f30f488
 --- /dev/null
 +++ b/crates/egui/src/widgets/text_edit/ios_touch.rs
-@@ -0,0 +1,212 @@
+@@ -0,0 +1,226 @@
 +//! A finger on a text field on iOS, as on a `UITextField`: taps snap to word edges, the system edit menu comes with a
 +//! tap on the cursor or the selection and with a double or triple tap, holding brings the magnifier.
 +
@@ -282,6 +282,20 @@ index 000000000..85f30f488
 +            held: false,
 +            moved: false,
 +        });
++    }
++
++    // A touch cancelled by the system never releases the button: the pointer is gone with the button still down.
++    // The gesture ends with nothing done, as before the touch.
++    if down
++        && ui.input(|i| i.pointer.latest_pos().is_none())
++        && let Some(cancelled) = press.take()
++        && cancelled.held
++    {
++        send(TextTouch::Loupe(None));
++        state.set_char_range(cancelled.selection);
++        if !cancelled.focused {
++            response.surrender_focus();
++        }
 +    }
 +
 +    let mut focus = false;
