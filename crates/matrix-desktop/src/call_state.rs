@@ -308,6 +308,14 @@ impl Model {
     }
 
     /// The rooms whose calls are on screen; a command only when they change.
+    /// The service was replaced: the running call, the watches and a running test ended with the old one.
+    pub fn service_restarted(&mut self) {
+        self.call.take_if(|c| c.failed.is_none());
+        self.watched.clear();
+        self.rooms.clear();
+        self.test.take_if(|t| *t == ServerTest::Running);
+    }
+
     pub fn watch(&mut self, rooms: Vec<String>) -> Option<Cmd> {
         if !self.capable || rooms == self.watched {
             return None;
@@ -640,6 +648,22 @@ mod tests {
         assert!(!seats(&m, true)[2].2);
         assert_eq!(m.watch(vec![]), Some(Cmd::Watch { rooms: vec![] }));
         assert!(m.seats("!g", true).is_empty());
+    }
+
+    /// A new service knows nothing of the old one: its watches are asked again, the ring can still be answered.
+    #[test]
+    fn a_restarted_service_is_asked_again() {
+        let (mut m, t) = (Model::default(), Instant::now());
+        m.capable = true;
+        m.watch(vec!["!g".into()]);
+        ring(&mut m, t);
+        m.start("!g".into(), t);
+        m.test = Some(ServerTest::Running);
+        ring(&mut m, t); // dropped: busy
+        m.ring_pushed("!r".into(), "$e".into(), t);
+        m.service_restarted();
+        assert!(m.call.is_none() && m.test.is_none() && m.ring.is_some());
+        assert_eq!(m.watch(vec!["!g".into()]), Some(Cmd::Watch { rooms: vec!["!g".into()] }));
     }
 
     fn ring(m: &mut Model, now: Instant) {

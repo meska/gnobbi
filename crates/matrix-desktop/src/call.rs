@@ -209,6 +209,12 @@ impl Account {
         (account, job)
     }
 
+    /// The account's worker was started again (the app was away): take its service. The ring and the settings stay.
+    pub fn adopt(&mut self, new: Account) {
+        (self.commands, self.updates, self.screen) = (new.commands, new.updates, new.screen);
+        self.model.service_restarted();
+    }
+
     fn ask(&mut self, cmd: Option<Cmd>) {
         let Some(cmd) = cmd else { return };
         let join = match cmd {
