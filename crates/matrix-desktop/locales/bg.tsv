@@ -907,6 +907,7 @@ emoji	Pin	Кабърче
 	Only {from} → {to}	Само {from} → {to}
 	Status phrase	Фраза за състоянието
 	Audio unavailable	Звукът не е достъпен
+	Microphone access denied	Достъпът до микрофона е отказан
 	Call server unreachable	Сървърът за разговори е недостъпен
 	Model	Модел
 	From file	От файл

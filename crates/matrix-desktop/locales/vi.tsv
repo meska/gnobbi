@@ -908,6 +908,7 @@ emoji	Pin	Ghim
 	Only {from} → {to}	Chỉ {from} → {to}
 	Status phrase	Dòng trạng thái
 	Audio unavailable	Âm thanh không khả dụng
+	Microphone access denied	Quyền truy cập micrô bị từ chối
 	Call server unreachable	Không kết nối được máy chủ cuộc gọi
 	Model	Mô hình
 	From file	Từ tệp

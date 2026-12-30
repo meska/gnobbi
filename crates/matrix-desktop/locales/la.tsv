@@ -1042,6 +1042,7 @@ tab	Join	Intra
 	End call	Vocationem fini
 	Call failed	Vocatio defecit
 	Audio unavailable	Sonus praesto non est
+	Microphone access denied	Aditus ad microphonum negatus
 	Call server unreachable	Servitor vocationum attingi non potest
 	Someone can't be reached	Aliquis attingi non potest
 	Calls are not available on this server	Vocationes in hoc servitore praesto non sunt

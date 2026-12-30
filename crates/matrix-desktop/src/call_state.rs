@@ -774,6 +774,12 @@ mod tests {
         assert_eq!(m.phase(t), Some(Phase::Failed(CallError::MicrophoneDenied)), "answering");
         assert_eq!(m.call.as_ref().map(|c| c.room.as_str()), Some("!a"));
         assert!(m.ring.is_none(), "the card gives way to the bar");
+
+        let (mut m, t) = model();
+        m.start("!r".into(), t);
+        m.refuse(Some("!b"), CallError::MicrophoneDenied, t);
+        assert_eq!(m.phase(t), Some(Phase::Calling), "a running call stays");
+        assert_eq!(m.call.as_ref().map(|c| c.room.as_str()), Some("!r"));
     }
 
     #[test]

@@ -822,6 +822,7 @@ emoji	Pin	دَبُّوس
 	Only {from} → {to}	{from} ← {to} فقط
 	Status phrase	عبارة الحالة
 	Audio unavailable	الصوت غير متاح
+	Microphone access denied	تم رفض الوصول إلى الميكروفون
 	Call server unreachable	تعذّر الوصول إلى خادم المكالمات
 	Model	النموذج
 	From file	من ملف

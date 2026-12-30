@@ -56,7 +56,7 @@ fn error_line(e: CallError) -> &'static str {
     match e {
         CallError::NoTransport | CallError::ServerUnsupported => i18n::t("Calls are not available on this server"),
         CallError::Audio => i18n::t("Audio unavailable"),
-        CallError::MicrophoneDenied => i18n::t("Microphone access was denied. Allow it in the system settings and try again."),
+        CallError::MicrophoneDenied => i18n::t("Microphone access denied"),
         CallError::Unreachable => i18n::t("Call server unreachable"),
         CallError::Token | CallError::Keys | CallError::Media | CallError::Timeout => i18n::t("Call failed"),
         CallError::NotAllowed => i18n::t("You can't call in this room"),
@@ -590,6 +590,28 @@ mod tests {
             assert!(seen.contains(&"Anna".to_owned()) && seen.contains(&line), "{phase:?}: {seen:?}");
             assert_eq!(words.len(), if matches!(phase, Failed(_)) { 3 } else { 2 }, "{phase:?}: {seen:?}");
         }
+    }
+
+    #[test]
+    fn on_a_phone_the_refused_microphone_takes_one_line() {
+        use matrix_desktop::i18n::{Preference, apply};
+        crate::mobile::FORCE_TOUCH.set(true);
+        for lang in ["it", "en"] {
+            apply(Preference::Fixed(lang), None);
+            let ctx = context();
+            let mut rows = 0;
+            for _ in 0..3 {
+                let full = frame(&ctx, vec2(402., 800.), vec![], |ui| {
+                    bar(ui, &Bar { name: "Anna", phase: Phase::Failed(CallError::MicrophoneDenied), camera: Some(Camera::Off), flip: false, group: false, share: None }, &matrix_desktop::DARK);
+                });
+                let found = |text: &str| full.shapes.iter().find_map(|s| if let egui::epaint::Shape::Text(t) = &s.shape { (t.galley.text() == text).then(|| t.galley.rows.len()) } else { None });
+                assert!(found(i18n::t("Retry")).is_some(), "{lang}: «Retry» is a word");
+                rows = found(error_line(CallError::MicrophoneDenied)).unwrap_or(0);
+            }
+            assert_eq!(rows, 1, "{lang}");
+        }
+        apply(Preference::Fixed("en"), None);
+        crate::mobile::FORCE_TOUCH.set(false);
     }
 
     #[test]

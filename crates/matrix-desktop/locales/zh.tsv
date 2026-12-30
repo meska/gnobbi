@@ -907,6 +907,7 @@ emoji	Pin	图钉
 	Only {from} → {to}	仅 {from} → {to}
 	Status phrase	状态消息
 	Audio unavailable	音频不可用
+	Microphone access denied	麦克风访问被拒绝
 	Call server unreachable	无法连接通话服务器
 	Model	模型
 	From file	来自文件

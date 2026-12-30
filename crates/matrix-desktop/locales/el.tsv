@@ -907,6 +907,7 @@ emoji	Pin	Πινέζα
 	Only {from} → {to}	Μόνο {from} → {to}
 	Status phrase	Μήνυμα κατάστασης
 	Audio unavailable	Ο ήχος δεν είναι διαθέσιμος
+	Microphone access denied	Δεν επιτρέπεται το μικρόφωνο
 	Call server unreachable	Ο διακομιστής κλήσεων δεν είναι προσβάσιμος
 	Model	Μοντέλο
 	From file	Από αρχείο

@@ -1197,6 +1197,7 @@ emoji	Pin	Булавка
 	End call	Завершить звонок
 	Call failed	Не удалось позвонить
 	Audio unavailable	Звук недоступен
+	Microphone access denied	Нет доступа к микрофону
 	Call server unreachable	Сервер звонков недоступен
 	Someone can't be reached	Кто-то недоступен
 	Calls are not available on this server	Звонки недоступны на этом сервере
