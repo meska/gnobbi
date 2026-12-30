@@ -60,6 +60,13 @@ impl Holders {
     }
 }
 
+/// The AVAudioSessionCategoryOptions of PlayAndRecord, as raw bits: AllowBluetooth and DefaultToSpeaker.
+/// Without them a call is heard only from the earpiece; a plugged or Bluetooth headset still comes first.
+/// shortcut: no earpiece for a private call, when the bar gets a speaker button.
+pub fn record_options() -> usize {
+    0x4 | 0x8
+}
+
 static HOLDERS: Mutex<Holders> = Mutex::new(Holders { voices: 0, recordings: 0, calls: 0, video_sound: false });
 
 fn change(f: impl FnOnce(&mut Holders) -> Change) {
@@ -166,6 +173,14 @@ mod tests {
         assert_eq!(h.video(false), None);
         assert_eq!(h.release(Voice), None);
         assert_eq!(h.release(Recording), Some((Ambient, Release)));
+    }
+
+    /// Without them the other side is only heard from the earpiece, and a Bluetooth headset not at all.
+    #[test]
+    fn a_call_is_heard_on_the_speaker_or_the_headset() {
+        const BLUETOOTH: usize = 0x4;
+        const SPEAKER: usize = 0x8;
+        assert_eq!(super::record_options(), BLUETOOTH | SPEAKER);
     }
 
     #[test]

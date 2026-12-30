@@ -1,6 +1,7 @@
 # Changelog
 
 ## Non ancora rilasciato
+- iPhone: in chiamata l'audio esce dal vivavoce (cuffie e Bluetooth hanno la precedenza); prima usciva solo dall'auricolare. Se il microfono è negato o non parte, la barra chiamata lo dice, anche con «Riprova» e rispondendo.
 - iPhone e iPad: rientrando dopo un po' in secondo piano l'app non riparte più dallo sblocco, anche con la rete lenta o assente; restano chat, posizione e bozza.
 - Chiamate: se il collegamento non riesce entro 30 secondi la chiamata si chiude con «Chiamata non riuscita» invece di restare su «Connessione…»; riagganciare durante il collegamento ha effetto subito e libera il microfono.
 - iPhone e iPad: «Gnobbi» compare nel foglio Condividi di Foto, File e delle altre app; si sceglie la chat, si aggiunge una didascalia e si invia senza aprire l’app. Le foto oltre 10 MB partono ridotte; gli altri file oltre 10 MB sono rifiutati con un avviso.

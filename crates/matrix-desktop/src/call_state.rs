@@ -307,6 +307,20 @@ impl Model {
         (self.capable && !self.busy()).then(|| self.begin(room, false, now))
     }
 
+    /// The call of `room` (`None`: the one ringing) cannot begin: the bar says why.
+    pub fn refuse(&mut self, room: Option<&str>, error: CallError, now: Instant) {
+        let Some(room) = room.map(str::to_owned).or_else(|| self.ring.as_ref().map(|r| r.room.clone())) else {
+            return;
+        };
+        if self.busy() {
+            return;
+        }
+        self.begin(room, false, now); // the join it asks for is dropped
+        if let Some(c) = &mut self.call {
+            c.failed = Some(error);
+        }
+    }
+
     /// The rooms whose calls are on screen; a command only when they change.
     /// The service was replaced: the running call, the watches and a running test ended with the old one.
     pub fn service_restarted(&mut self) {
@@ -745,6 +759,21 @@ mod tests {
             m.tick(t + SHARE_SAID);
             assert_eq!((m.share(), m.deadline()), (Share::Off, None));
         }
+    }
+
+    #[test]
+    fn a_call_refused_before_it_begins_shows_why() {
+        let (mut m, t) = model();
+        m.refuse(Some("!r"), CallError::MicrophoneDenied, t);
+        assert_eq!(m.phase(t), Some(Phase::Failed(CallError::MicrophoneDenied)));
+        assert!(!m.busy(), "the button comes back");
+
+        let ring = Update::Ring { room: "!a".into(), event: "$e".into(), left: Duration::from_secs(30), caller: String::new(), group: false };
+        m.update(ring, t);
+        m.refuse(None, CallError::MicrophoneDenied, t);
+        assert_eq!(m.phase(t), Some(Phase::Failed(CallError::MicrophoneDenied)), "answering");
+        assert_eq!(m.call.as_ref().map(|c| c.room.as_str()), Some("!a"));
+        assert!(m.ring.is_none(), "the card gives way to the bar");
     }
 
     #[test]

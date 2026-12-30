@@ -245,6 +245,11 @@ impl Account {
         self.ask(cmd);
     }
 
+    /// The call cannot begin (no microphone): see [`Model::refuse`].
+    pub fn refuse(&mut self, room: Option<&str>, error: CallError) {
+        self.model.refuse(room, error, Instant::now());
+    }
+
     pub fn decline(&mut self) {
         let cmd = self.model.decline();
         self.ask(cmd);
@@ -645,7 +650,9 @@ async fn one_call(
     };
     // Declared before `session`, so it is given back after the media is gone.
     #[cfg(target_os = "ios")]
-    let _audio = crate::voice_recorder::call_session();
+    let Ok(_audio) = crate::voice_recorder::call_session() else {
+        return report(CallEvent::Ended(Some(CallError::Audio)));
+    };
     let mut audio = audio;
     // Its own task: a join given up half way must still be left once the server has it.
     let mut joining = tokio::spawn(matrix_engine::call::join(room.clone()));
@@ -690,6 +697,10 @@ async fn one_call(
             event = session.events.recv() => {
                 let Some(event) = event else { break };
                 let last = matches!(event, CallEvent::Ended(_));
+                #[cfg(target_os = "ios")]
+                if matches!(event, CallEvent::Connected | CallEvent::Participant { joined: true, .. }) {
+                    crate::voice_recorder::call_route();
+                }
                 report(event);
                 if last {
                     break;
