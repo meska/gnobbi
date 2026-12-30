@@ -348,6 +348,8 @@ pub struct Settings {
     pub model: Model,
     /// The chosen speech model (`speech_models` id); `None` until read from this device.
     pub selected: Option<String>,
+    /// `selected` was just picked by the user: to be saved.
+    pub picked: bool,
     /// The own model file on this device: id and bytes.
     pub custom: Option<(String, u64)>,
     pub importing: bool,
@@ -533,7 +535,7 @@ fn speech_row(ui: &mut Ui, state: &mut Settings, t: &DesignTokens) {
     ui.add_enabled_ui(idle, |ui| crate::settings::choice_in(ui, "transcription-model", i18n::t("Model"), current, |ui| {
         for (id, label) in &options { ui.selectable_value(&mut chosen, id.clone(), label); }
     }));
-    if chosen != selected { state.selected = Some(chosen); }
+    if chosen != selected { (state.selected, state.picked) = (Some(chosen), true); }
     let (bytes, what) = match &state.custom {
         Some((id, bytes)) if *id == selected => (*bytes, Download::Own(*bytes)),
         _ => (speech_models::model(&selected).size, Download::Speech(speech_models::model(&selected))),
@@ -868,7 +870,8 @@ mod tests {
         };
         if !matches!(support(), Availability::NeedsModel { .. }) { return; }
         let nodes = shown(&mut Settings::default());
-        assert!(nodes.iter().any(|l| l == "Base · 60 MB"), "{nodes:?}");
+        let default = if cfg!(any(target_os = "linux", windows)) { "Small · 190 MB" } else { "Base · 60 MB" };
+        assert!(nodes.iter().any(|l| l == default), "{nodes:?}");
         let mut state = Settings { model: Model::Installed, selected: Some("own".into()), custom: Some(("own".into(), 512_000_000)), import_error: Some(Error::InvalidModel), ..Default::default() };
         let nodes = shown(&mut state);
         for want in ["From file · 512 MB", "Installed · 512 MB", "Invalid model", "Load from file"] {
@@ -952,11 +955,12 @@ mod tests {
         // The «i» comes after its button, as in the bubble.
         let x = |name: &str| before.iter().filter(|(l, _)| l == name).map(|n| n.1.center()).min_by(|a, b| a.y.total_cmp(&b.y)).unwrap().x;
         assert!(x("Info") > x("Delete"), "{before:?}");
-        assert!(speech.iter().any(|l| l == "ggml-base-q5_1 · huggingface.co"), "{speech:?}");
+        let source = format!("{} · huggingface.co", speech_models::DEFAULT);
+        assert!(speech.iter().any(|l| *l == source), "{speech:?}");
         let (ctx, mut state) = (context(), installed());
         settings_info(&mut state, 0, &ctx);
-        let link = tap_on(&ctx, "ggml-base-q5_1 · huggingface.co", &mut |ui| both(ui, &mut state));
-        assert_eq!(link.map(|url| url.as_str().to_owned()).as_deref(), Some(speech_model().url));
+        let link = tap_on(&ctx, &source, &mut |ui| both(ui, &mut state));
+        assert_eq!(link.map(|url| url.as_str().to_owned()).as_deref(), Some(speech_models::model(speech_models::DEFAULT).url));
         // The second «i» is the Italian row's: its two files and no other.
         let (_, translation) = settings_info(&mut installed(), 1, &context());
         assert!(!translation.iter().any(|l| l.contains("opus-mt-fr")), "{translation:?}");

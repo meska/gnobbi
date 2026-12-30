@@ -1842,8 +1842,13 @@ impl Session {
     pub fn speech_settings(&mut self, state: &mut crate::transcription::Settings, visible: bool, ctx: &egui::Context) {
         self.speech_back.set_ctx(ctx);
         self.speech_run.set_language(state.language);
-        if let Some(id) = self.speech_run.take_switch() { state.selected = Some(id); }
+        match self.speech_run.take_switch() {
+            Some(Some(id)) => (state.selected, state.picked) = (Some(id), true),
+            Some(None) => { self.speech_back.forget_choice(); state.selected = None; }
+            None => {}
+        }
         let id = state.selected.get_or_insert_with(|| self.speech_back.saved());
+        if std::mem::take(&mut state.picked) { self.speech_back.choose(id); }
         self.speech_run.use_model(&mut self.speech, id);
         self.speech_back.select(id);
         if visible { self.speech_back.check_model(); }
@@ -1901,7 +1906,9 @@ impl Session {
             }
         }
         // An account off screen never runs `speech_settings`: it returns to the default here.
-        if self.search_from.is_some() && let Some(id) = self.speech_run.take_fallback() {
+        if self.search_from.is_some() && self.speech_run.take_fallback() {
+            self.speech_back.forget_choice();
+            let id = self.speech_back.saved();
             self.speech_run.use_model(&mut self.speech, &id);
             self.speech_back.select(&id);
             changed = true;
@@ -10004,11 +10011,36 @@ mod restore_tests {
         speech_models::select(&dirs, &format!("custom-{}", "1".repeat(64))).unwrap();
         ask_transcript(&mut s);
         assert_eq!(speech_models::selected(&dirs), DEFAULT);
+        assert!(!dirs.models().unwrap().join("speech-model").exists(), "the default is not saved as a choice");
         assert!(matches!(ask_transcript(&mut s), Some(crate::transcription::Row::Consent(m)) if m.id == DEFAULT));
         // A finished import is another matter: it waits for the settings, which take it.
         s.speech_run.on_imported(Ok("ggml-small-q5_1".into()));
         s.drive_speech(&egui::Context::default());
-        assert_eq!(s.speech_run.take_switch().as_deref(), Some("ggml-small-q5_1"));
+        assert_eq!(s.speech_run.take_switch(), Some(Some("ggml-small-q5_1".into())));
+        drop(s);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(feature = "stt-whisper")]
+    #[test]
+    fn a_base_install_without_a_choice_stays_on_base_and_only_a_pick_is_saved() {
+        use matrix_desktop::speech_models;
+        let (base, small) = ("ggml-base-q5_1", "ggml-small-q5_1");
+        let d = dir("transcript-base");
+        let mut s = session(&d);
+        let dirs = AppDirs { config: d.join("c"), data: d.join("d"), cache: d.join("k") };
+        std::fs::write(speech_models::path(&dirs, base).unwrap(), b"x").unwrap();
+        let choice = dirs.models().unwrap().join("speech-model");
+        let (ctx, mut state) = (egui::Context::default(), crate::transcription::Settings::default());
+        s.speech_settings(&mut state, false, &ctx);
+        assert_eq!((state.selected.as_deref(), choice.exists()), (Some(base), false));
+        (state.selected, state.picked) = (Some(small.into()), true);
+        s.speech_settings(&mut state, false, &ctx);
+        assert_eq!(std::fs::read_to_string(&choice).unwrap(), small);
+        // A finished import is a choice too.
+        s.speech_run.on_imported(Ok(base.into()));
+        s.speech_settings(&mut state, false, &ctx);
+        assert_eq!(std::fs::read_to_string(&choice).unwrap(), base);
         drop(s);
         let _ = std::fs::remove_dir_all(&d);
     }

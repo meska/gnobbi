@@ -72,8 +72,9 @@ pub struct Run {
     model: Model,
     /// The chosen whisper model (`speech_models` id).
     selected: String,
-    /// A model the run itself wants chosen (an import, a removal, a failed check): the settings take it.
-    switch: Option<String>,
+    /// A choice the run itself makes, taken by the settings: an imported file, or `Some(None)` (a removal,
+    /// a failed check) to drop the saved one and go back to the default.
+    switch: Option<Option<String>>,
     importing: bool,
     import_error: Option<Error>,
     /// The model file has been checked (size and hash); until then a request waits instead of asking for a download.
@@ -96,7 +97,7 @@ pub struct Run {
 
 impl Default for Run {
     fn default() -> Self {
-        Self { orders: Vec::new(), lang: Lang::Auto, engine: transcribe::engine_id(), model: Model::Absent, selected: speech_models::DEFAULT.into(), switch: None, importing: false, import_error: None, checked: false, unchecked: Vec::new(), queue: VecDeque::new(), active: None, waiting: Vec::new(), hashes: HashMap::new(), delete_after: None, settings_download: false, next_job: 0, translating: HashMap::new(), models_seen: transcribe::own_models_revision() }
+        Self { orders: Vec::new(), lang: Lang::Auto, engine: match transcribe::engine_id() { EngineId::Apple => EngineId::Apple, _ => EngineId::Whisper(speech_models::DEFAULT.into()) }, model: Model::Absent, selected: speech_models::DEFAULT.into(), switch: None, importing: false, import_error: None, checked: false, unchecked: Vec::new(), queue: VecDeque::new(), active: None, waiting: Vec::new(), hashes: HashMap::new(), delete_after: None, settings_download: false, next_job: 0, translating: HashMap::new(), models_seen: transcribe::own_models_revision() }
     }
 }
 
@@ -144,9 +145,9 @@ impl Run {
     pub fn lang(&self) -> Lang { self.lang.clone() }
     pub fn importing(&self) -> bool { self.importing }
     pub fn import_error(&self) -> Option<Error> { self.import_error }
-    pub fn take_switch(&mut self) -> Option<String> { self.switch.take() }
+    pub fn take_switch(&mut self) -> Option<Option<String>> { self.switch.take() }
     /// Only the return to the default: an imported choice stays for the settings.
-    pub fn take_fallback(&mut self) -> Option<String> { self.switch.take_if(|id| id == speech_models::DEFAULT) }
+    pub fn take_fallback(&mut self) -> bool { self.switch.take_if(|id| id.is_none()).is_some() }
 
     /// Another model: what is shown or in flight belongs to the previous one and goes; its cache entries stay, keyed by it.
     pub fn use_model(&mut self, view: &mut View, id: &str) {
@@ -169,7 +170,7 @@ impl Run {
     pub fn on_imported(&mut self, outcome: Result<String, speech_models::Refused>) {
         self.importing = false;
         match outcome {
-            Ok(id) => self.switch = Some(id),
+            Ok(id) => self.switch = Some(Some(id)),
             Err(e) => self.import_error = Some(refused(e)),
         }
     }
@@ -190,7 +191,7 @@ impl Run {
     pub fn set_checked(&mut self, view: &mut View, cache: &mut TranscriptCache, avail: Availability, installed: bool) {
         self.checked = true;
         // An own file that is gone or altered cannot be fetched again: back to the default.
-        if !installed && speech_models::is_custom(&self.selected) { self.switch = Some(speech_models::DEFAULT.into()); }
+        if !installed && speech_models::is_custom(&self.selected) { self.switch = Some(None); }
         if !matches!(self.model, Model::Download(_)) { self.model = if installed { Model::Installed } else { Model::Absent }; }
         for id in std::mem::take(&mut self.unchecked) { rows(view).remove(&id); self.start(view, cache, avail, id); }
     }
@@ -333,7 +334,7 @@ impl Run {
         let running = matches!(self.active.as_ref().map(|a| &a.stage), Some(Stage::Running));
         self.cancel_active();
         let id = self.selected.clone();
-        if speech_models::is_custom(&id) { self.switch = Some(speech_models::DEFAULT.into()); }
+        if speech_models::is_custom(&id) { self.switch = Some(None); }
         if running { self.delete_after = Some(id); } else { self.forget_model(id); }
     }
 
@@ -400,7 +401,7 @@ impl Run {
             };
             if matches!(error, SttError::NoModel | SttError::ModelInvalid) {
                 self.model = Model::Absent;
-                if speech_models::is_custom(&self.selected) { self.switch = Some(speech_models::DEFAULT.into()); }
+                if speech_models::is_custom(&self.selected) { self.switch = Some(None); }
             }
             match row { Some(r) => rows(view).insert(a.id.clone(), r), None => rows(view).remove(&a.id) };
         }
@@ -539,13 +540,21 @@ impl Back {
 
     pub fn custom(&self) -> Option<(String, u64)> { speech_models::custom(&self.dirs) }
 
-    /// Takes the choice and remembers it on this device; what concerned the previous model is dropped.
+    /// The user's own choice, kept on this device.
+    pub fn choose(&self, id: &str) {
+        if let Err(e) = speech_models::select(&self.dirs, id) { matrix_domain::qeprintln!("speech model choice: {e}"); }
+    }
+
+    pub fn forget_choice(&self) {
+        if let Err(e) = speech_models::forget(&self.dirs) { matrix_domain::qeprintln!("speech model choice: {e}"); }
+    }
+
+    /// Takes the model in use (saves nothing); what concerned the previous one is dropped.
     pub fn select(&mut self, id: &str) {
         if self.selected == id { return; }
         if let Some((cancel, ..)) = self.download.take() { cancel.store(true, Ordering::Release); }
         (self.check, self.checking) = (None, false);
         self.selected = id.to_owned();
-        if let Err(e) = speech_models::select(&self.dirs, id) { matrix_domain::qeprintln!("speech model choice: {e}"); }
     }
 
     /// Hashes the chosen model once, off the UI thread.
@@ -945,7 +954,7 @@ pub(crate) mod tests {
         let note = id("$a");
         let custom = |c: &str| format!("custom-{}", c.repeat(64));
         let (one, two) = (custom("1"), custom("2"));
-        let models = [speech_models::DEFAULT, "ggml-small-q5_1", one.as_str(), two.as_str()];
+        let models = [speech_models::DEFAULT, "ggml-large-v3-turbo-q5_0", one.as_str(), two.as_str()];
         for (n, model) in models.iter().enumerate() {
             run.use_model(&mut view, model);
             run.set_checked(&mut view, &mut cache, NEEDS, true);
@@ -965,16 +974,22 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_new_run_keys_its_transcripts_by_the_default_model() {
+        let run = Run::default();
+        assert!(run.engine == EngineId::Apple || run.engine == EngineId::Whisper(speech_models::DEFAULT.into()));
+    }
+
+    #[test]
     fn a_change_of_model_stops_the_running_job_and_asks_with_the_new_size() {
         let (mut run, mut view, mut cache) = rig(true);
         let note = id("$a");
         let job = running(&mut run, &mut view, &mut cache, &note);
-        run.use_model(&mut view, "ggml-small-q5_1");
+        run.use_model(&mut view, "ggml-large-v3-turbo-q5_0");
         run.on_event(&mut view, &mut cache, done(job, "old"));
         assert!(view.rows.is_empty());
         run.set_checked(&mut view, &mut cache, NEEDS, false);
         run.press(&mut view, &mut cache, NEEDS, note.clone(), Press::Start);
-        assert!(matches!(view.rows.get(&note), Some(Row::Consent(m)) if m.id == "ggml-small-q5_1"));
+        assert!(matches!(view.rows.get(&note), Some(Row::Consent(m)) if m.id == "ggml-large-v3-turbo-q5_0"));
         assert!(run.take_switch().is_none(), "a catalogued model can be downloaded again");
     }
 
@@ -989,7 +1004,7 @@ pub(crate) mod tests {
                 run.settings(&mut view, Press::Delete);
                 assert!(matches!(take(&mut run).pop(), Some(Order::DeleteModel(i)) if i == own));
             }
-            assert_eq!(run.take_switch().as_deref(), Some(speech_models::DEFAULT), "removed {removed}");
+            assert_eq!(run.take_switch(), Some(None), "removed {removed}");
         }
     }
 
@@ -1004,7 +1019,7 @@ pub(crate) mod tests {
         run.import("c".into());
         assert!(run.import_error().is_none());
         run.on_imported(Ok("x".into()));
-        assert_eq!(run.take_switch().as_deref(), Some("x"));
+        assert_eq!(run.take_switch(), Some(Some("x".into())));
     }
 
     /// An installed own file holding `x`: it passes the hash check, and whisper then rejects it.
@@ -1055,7 +1070,7 @@ pub(crate) mod tests {
             let job = running(&mut run, &mut view, &mut cache, &note);
             run.on_event(&mut view, &mut cache, TranscribeEvent::Failed { id: job, error });
             // What `speech_settings` does right after: the run asks for the default in place of a rejected own file.
-            if let Some(next) = run.take_switch() { run.use_model(&mut view, &next); }
+            if run.take_switch() == Some(None) { run.use_model(&mut view, speech_models::DEFAULT); }
             let row = view.rows.get(&note);
             match error {
                 SttError::Memory => assert!(matches!(row, Some(Row::Failed(Error::Memory))) && run.model() == Model::Installed && run.selected == own),
@@ -1564,7 +1579,7 @@ pub(crate) mod tests {
     fn a_model_altered_after_install_fails_the_job_as_invalid() {
         let dir = std::env::temp_dir().join(format!("gnobbi-speech-bad-{}", std::process::id()));
         let mut back = Back::new(AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") });
-        let file = models::path(&back.dirs, &models::MODELS[0]).unwrap();
+        let file = models::path(&back.dirs, speech_models::model(speech_models::DEFAULT)).unwrap();
         std::fs::write(&file, b"not the catalogued model").unwrap();
         back.exec(Order::Transcribe { job: 9, pcm: pcm(), lang: Lang::Auto, cancel: Arc::new(AtomicBool::new(false)) });
         let start = std::time::Instant::now();
@@ -1581,7 +1596,7 @@ pub(crate) mod tests {
     fn deleting_the_model_removes_only_the_model_file() {
         let dir = std::env::temp_dir().join(format!("gnobbi-speech-del-{}", std::process::id()));
         let dirs = AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") };
-        let file = models::path(&dirs, &models::MODELS[0]).unwrap();
+        let file = models::path(&dirs, speech_models::model(speech_models::DEFAULT)).unwrap();
         let neighbour = file.with_file_name("keep.txt");
         std::fs::write(&file, b"x").unwrap();
         std::fs::write(&neighbour, b"y").unwrap();

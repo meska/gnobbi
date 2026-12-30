@@ -3,7 +3,9 @@
 use std::{io::{BufReader, Read, Seek, Write}, path::{Path, PathBuf}};
 use crate::{AppDirs, models};
 
-pub const DEFAULT: &str = "ggml-base-q5_1";
+const BASE: &str = "ggml-base-q5_1";
+/// What transcribes until the user chooses: Small on a computer, Base on a phone.
+pub const DEFAULT: &str = if cfg!(any(target_os = "linux", windows)) { "ggml-small-q5_1" } else { BASE };
 /// An own file larger than this is refused: whisper keeps the whole model in memory.
 pub const LIMIT: u64 = if cfg!(any(target_os = "android", target_os = "ios")) { 600 << 20 } else { 1536 << 20 };
 const SELECTED: &str = "speech-model";
@@ -36,19 +38,31 @@ pub fn path(dirs: &AppDirs, id: &str) -> Option<PathBuf> {
 }
 
 /// The catalogued model; the default for an own file (which is never downloaded).
-pub fn model(id: &str) -> &'static models::Model { catalogued(id).unwrap_or(&models::MODELS[0]) }
+pub fn model(id: &str) -> &'static models::Model { catalogued(id).or_else(|| catalogued(DEFAULT)).unwrap_or(&models::MODELS[0]) }
 
 pub fn catalogue() -> [(&'static str, &'static str); 3] {
-    [(DEFAULT, "Base"), ("ggml-small-q5_1", "Small"), ("ggml-large-v3-turbo-q5_0", "Large v3 Turbo")]
+    [(BASE, "Base"), ("ggml-small-q5_1", "Small"), ("ggml-large-v3-turbo-q5_0", "Large v3 Turbo")]
 }
 
+/// The saved choice; without one the default, or Base while it is the only one of the two on this device
+/// (whoever downloaded it keeps transcribing, and nothing is downloaded on its own).
 pub fn selected(dirs: &AppDirs) -> String {
+    let here = |id| path(dirs, id).is_some_and(|p| p.is_file());
     dirs.models().ok().and_then(|d| std::fs::read_to_string(d.join(SELECTED)).ok())
-        .filter(|id| path(dirs, id).is_some()).unwrap_or_else(|| DEFAULT.into())
+        .filter(|id| path(dirs, id).is_some())
+        .unwrap_or_else(|| if !here(DEFAULT) && here(BASE) { BASE } else { DEFAULT }.into())
 }
 
 pub fn select(dirs: &AppDirs, id: &str) -> std::io::Result<()> {
     std::fs::write(dirs.models()?.join(SELECTED), id)
+}
+
+/// Drops the saved choice: back to the default.
+pub fn forget(dirs: &AppDirs) -> std::io::Result<()> {
+    match std::fs::remove_file(dirs.models()?.join(SELECTED)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
 }
 
 /// The own file on this device, with its size.

@@ -1,6 +1,7 @@
 # Changelog
 
 ## Non ancora rilasciato
+- Trascrizione su Linux e Windows: il modello predefinito è Small (190 MB) al posto di Base. Chi ha già scaricato Base e non ha scelto un modello continua con Base; per passare a Small lo si sceglie in «Modello» e si preme «Scarica». Nessun download automatico.
 - Chiamate: «Ricevi chiamate» vale anche su iPhone ad app chiusa (niente squillo, resta al più la notifica generica). La scelta «Chiamate da: Tutti / Solo contatti» non c'è più: chi aveva «Solo contatti» riceve le chiamate di tutti.
 - Chiamate: se nella stanza non hai il permesso di partecipare a una chiamata non ti squilla più, resta una notifica normale.
 - Mac e iPhone: un video MKV o WebM grande non si ferma più dopo pochi secondi; se i dati tardano, il lettore aspetta e riprende.

@@ -83,6 +83,26 @@ fn each_own_file_has_its_identity_replaces_the_previous_one_and_is_checked_again
 }
 
 #[test]
+fn without_a_choice_a_computer_takes_small_and_keeps_base_until_small_is_here() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dirs = dirs(tmp.path());
+    let (base, small) = ("ggml-base-q5_1", "ggml-small-q5_1");
+    let want = if cfg!(any(target_os = "linux", windows)) { small } else { base };
+    assert_eq!((DEFAULT, selected(&dirs).as_str()), (want, want), "nothing on the device");
+    std::fs::write(path(&dirs, base).unwrap(), b"x").unwrap();
+    assert_eq!(selected(&dirs), base, "who has Base keeps transcribing with it");
+    select(&dirs, small).unwrap();
+    assert_eq!(selected(&dirs), small, "a choice stays, downloaded or not");
+    forget(&dirs).unwrap();
+    forget(&dirs).unwrap();
+    assert_eq!(selected(&dirs), base);
+    std::fs::write(path(&dirs, small).unwrap(), b"x").unwrap();
+    assert_eq!(selected(&dirs), want, "Small is here: it takes over");
+    select(&dirs, base).unwrap();
+    assert_eq!(selected(&dirs), base);
+}
+
+#[test]
 fn the_catalogue_is_pinned_on_the_same_host_and_revision() {
     for (id, _) in catalogue() {
         let model = catalogued(id).expect(id);
