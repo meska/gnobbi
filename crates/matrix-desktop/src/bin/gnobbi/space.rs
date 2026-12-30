@@ -180,7 +180,7 @@ pub fn delete_window(ctx: &egui::Context, session: &mut crate::session::Session,
         ui.label(i18n::t("Rooms unlinked (they stay existing): {n}").replace("{n}", &rooms.to_string()));
         ui.colored_label(rgb(t.error), i18n::t("This cannot be undone"));
         ui.add_space(4.);
-        ui.add_enabled(!busy, crate::metrics::line(typed).hint_text(space.name.as_str()).desired_width(f32::INFINITY));
+        ui.add_enabled(!busy, crate::metrics::line(typed).raw_input(true).hint_text(space.name.as_str()).desired_width(f32::INFINITY));
         ui.add_space(8.);
         let ready = name_confirmed(typed, &space.name) && !busy && facts.is_some();
         let (no, yes) = crate::dialog::actions(ui, i18n::t("Cancel"), i18n::t("Delete space"), (!busy, ready), busy, crate::dialog::Tone::Danger);

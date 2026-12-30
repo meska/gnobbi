@@ -218,7 +218,7 @@ fn controls_desktop(ui: &mut egui::Ui, e: &mut Explore, t: &DesignTokens) -> boo
                 ui.end_row();
             }
             let width = (ui.available_size_before_wrap().x - star_w).clamp(20., FIELD);
-            ui.add(crate::metrics::line(&mut e.other).hint_text(i18n::t("server name")).desired_width(width));
+            ui.add(crate::metrics::line(&mut e.other).raw_input(true).hint_text(i18n::t("server name")).desired_width(width));
         }
         let (rect, _) = ui.allocate_exact_size(Vec2::splat(crate::metrics::button()), Sense::hover());
         let (label, on) = if favorite == Favorite::Remove { (i18n::t("Remove from favourites"), true) } else { (i18n::t("Add to favourites"), false) };
@@ -274,7 +274,7 @@ fn controls_phone(ui: &mut egui::Ui, e: &mut Explore, t: &DesignTokens) -> bool 
         ui.add_space(8.);
         ui.horizontal(|ui| {
             let width = (ui.available_width() - side - gap).max(20.);
-            ui.add(crate::metrics::line(&mut e.other).hint_text(i18n::t("server name")).desired_width(width));
+            ui.add(crate::metrics::line(&mut e.other).raw_input(true).hint_text(i18n::t("server name")).desired_width(width));
             star_at(ui);
         });
     }

@@ -15,10 +15,10 @@ pub(super) struct Traits {
     pub images: bool,
     /// The typed text is never kept or shown to UIKit (document stays empty).
     pub secret: bool,
-    /// No autocapitalisation, autocorrection or spell checking.
+    /// The text goes in exactly as typed or pasted: no autocapitalisation, autocorrection, spell checking, predictions or smart
+    /// punctuation.
     pub raw: bool,
-    /// A search field: on top of `raw`, no smart quotes/dashes/insert-delete and a Search return key. Nothing in the field may
-    /// change by itself, least of all when it loses the focus (the results are looked up from its text).
+    /// A search field: a Search return key (it is `raw` too: its results are looked up from its text).
     pub search: bool,
     /// `UITextContentTypeURL` on the main view (server address); every other field leaves the content type unspecified, which
     /// keeps the Passwords bar away from the composer, search and the like.

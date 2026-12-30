@@ -143,3 +143,20 @@ fn typing_is_read_from_the_field_delegate() {
         assert!(src.contains(needle), "{needle}");
     }
 }
+
+// A secret or exact field must receive text as typed or pasted: every UIKit helper that rewrites it is off, on the main view
+// and on the hidden sign-in fields.
+#[test]
+fn raw_fields_turn_off_every_rewriting_helper() {
+    let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/platform_impl/ios/view.rs")).unwrap();
+    let (proxy, main) = src.split_once("unsafe impl UITextInputTraits for WinitView").unwrap();
+    let main = main.split("unsafe impl UIKeyInput for WinitView").next().unwrap();
+    for method in ["autocorrectionType", "spellCheckingType", "smartQuotesType", "smartDashesType", "smartInsertDeleteType", "inlinePredictionType"] {
+        let marker = format!("#[method({method})]");
+        let body = |source: &str| source.split_once(&marker).map(|(_, rest)| rest.split("#[method").next().unwrap().to_owned());
+        let on_main = body(main).unwrap_or_else(|| panic!("main view: {method}"));
+        assert!(on_main.contains("ime_traits.get().raw"), "main view: {method} must follow `raw`");
+        let on_proxy = body(proxy).unwrap_or_else(|| panic!("sign-in field: {method}"));
+        assert!(on_proxy.contains("No") && !on_proxy.contains("Default"), "sign-in field: {method}");
+    }
+}

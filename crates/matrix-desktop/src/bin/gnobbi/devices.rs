@@ -316,7 +316,7 @@ fn offer_window(ctx: &egui::Context, enter: bool, mxid: Option<&str>, state: Opt
                 let shown = ui.data(|d| d.get_temp::<bool>(eye)).unwrap_or(false);
                 ui.horizontal(|ui| {
                     let width = (ui.available_width() - crate::metrics::button() - 8.).max(80.);
-                    let r = ui.add_enabled(!busy, crate::metrics::line(&mut f.key).password(!shown).desired_width(width).hint_text(i18n::t("Recovery key")));
+                    let r = ui.add_enabled(!busy, crate::metrics::line(&mut f.key).password(!shown).ime_purpose(egui::IMEPurpose::Password).desired_width(width).hint_text(i18n::t("Recovery key")));
                     submit = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                     let (icon, name) = if shown { (crate::icons::Icon::EyeSlash, i18n::t("Hide password")) } else { (crate::icons::Icon::Eye, i18n::t("Show password")) };
                     if crate::icons::button(ui, icon, false, name).on_hover_text(name).clicked() {
@@ -619,6 +619,35 @@ mod tests {
             share_once_exported(true, &mut f, |p| shared.push(p.to_owned()));
         }
         assert_eq!(shared, vec![std::path::PathBuf::from("/tmp/gnobbi-keys.txt")]);
+    }
+
+    /// Recovery key (hidden and shown), export passphrase: always a secret for the keyboard, and pasted text is kept.
+    #[test]
+    fn recovery_key_and_passphrase_stay_secret_when_shown() {
+        use crate::exact_fields_tests::{PASTED, context, purposes};
+        use egui::IMEPurpose::Password;
+        for shown in [false, true] {
+            let (ctx, mut f) = (context(), fields());
+            f.key.clear();
+            ctx.data_mut(|d| d.insert_temp(egui::Id::new("offer-key-eye"), shown));
+            let mut draw = |ui: &mut egui::Ui| { offer_window(ui.ctx(), true, None, None, None, false, &mut f, &matrix_desktop::DARK); };
+            assert_eq!(purposes(&ctx, &mut draw), [Password], "recovery key, shown {shown}");
+        }
+        let (ctx, mut text) = (context(), String::new());
+        assert_eq!(purposes(&ctx, |ui| { secret_row(ui, "row", &mut text, "Password", "Go"); }), [Password]);
+        let frame = |events, text: &mut String| {
+            let mut out = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| { secret_row(ui, "row", text, "Password", "Go"); });
+            out.textures_delta.clear();
+        };
+        text.clear();
+        let tab = [true, false].map(|pressed| egui::Event::Key { key: egui::Key::Tab, physical_key: None, pressed, repeat: false, modifiers: Default::default() });
+        for _ in 0..4 {
+            if ctx.text_edit_focused() { break; }
+            frame(tab.to_vec(), &mut text);
+            frame(vec![], &mut text);
+        }
+        frame(vec![egui::Event::Paste(PASTED.into())], &mut text);
+        assert!(text == PASTED, "pasted passphrase changed");
     }
 
     #[test]

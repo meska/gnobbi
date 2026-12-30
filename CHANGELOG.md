@@ -1,6 +1,7 @@
 # Changelog
 
 ## Non ancora rilasciato
+- iPhone e Android: password, passphrase e chiave di recupero arrivano identiche come scritte o incollate, anche con «Mostra password»; niente autocorrezione né maiuscole automatiche anche per e-mail, server, indirizzi e identificativi.
 - Link a utenti e stanze: nella descrizione della stanza si legge la destinazione, non il testo scelto da chi scrive; i nomi molto lunghi sono tagliati, le stanze a cui si è solo invitati compaiono con l’identificativo e l’avatar della pill resta sulla riga del nome.
 - Su telefono, «Membri» di uno spazio: l’elenco arriva fino alla tastiera o al fondo dello schermo; prima si fermava a metà pagina con una riga tagliata.
 - Su telefono, con la tastiera aperta, i risultati di ricerca in «Nuova chat», inviti e scelta di stanze riempiono lo spazio fino alla tastiera; prima la riga restava tagliata a metà.

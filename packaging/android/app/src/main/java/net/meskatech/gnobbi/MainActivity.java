@@ -201,6 +201,11 @@ public class MainActivity extends NativeActivity {
         runOnUiThread(() -> { if (ime != null) ime.focusField(id, rects); });
     }
 
+    /** Called by the engine over JNI: the focused text field is a secret, or not. */
+    public void imeSecret(boolean secret) {
+        runOnUiThread(() -> { if (ime != null) ime.setSecret(secret); });
+    }
+
     /** Called by the engine over JNI when «Sign in» is pressed. */
     public void autofillValues(String user, String password) {
         runOnUiThread(() -> { if (ime != null) ime.values(user, password); });

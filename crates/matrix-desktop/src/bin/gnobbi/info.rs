@@ -897,14 +897,14 @@ fn addresses(ui: &mut egui::Ui, view: &mut AliasView, t: &DesignTokens) {
                 let button = crate::metrics::button();
                 let wrap = alias_wrap(available, server_width, button, gap);
                 if wrap {
-                    ui.add(crate::metrics::line(view.input).desired_width(available).hint_text(i18n::t("name")));
+                    ui.add(crate::metrics::line(view.input).raw_input(true).desired_width(available).hint_text(i18n::t("name")));
                 }
                 ui.horizontal(|ui| {
                     if wrap {
                         let indent = (available - server_width - button - gap * 2.).max(0.);
                         if indent > 0. { ui.add_space(indent); }
                     } else {
-                        ui.add(crate::metrics::line(view.input).desired_width((available - server_width - button - gap * 2.).max(0.)).hint_text(i18n::t("name")));
+                        ui.add(crate::metrics::line(view.input).raw_input(true).desired_width((available - server_width - button - gap * 2.).max(0.)).hint_text(i18n::t("name")));
                     }
                     ui.label(RichText::new(server).color(rgb(t.secondary)));
                     if crate::icons::button(ui, crate::icons::Icon::Plus, false, i18n::t("Add")).on_hover_text(i18n::t("Add")).clicked() && !view.input.trim().is_empty() {

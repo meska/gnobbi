@@ -1184,7 +1184,7 @@ fn manage(ctx: &egui::Context, panel: &mut Panel, textures: &Avatars, t: &Design
             }
         });
         ui.horizontal(|ui| {
-            ui.add_sized([field, slot], crate::metrics::line(&mut m.import).hint_text(i18n::t("Room address or link")));
+            ui.add_sized([field, slot], crate::metrics::line(&mut m.import).raw_input(true).hint_text(i18n::t("Room address or link")));
             if ui.add_enabled_ui(!busy && !m.import.trim().is_empty(), |ui| crate::icons::button(ui, Icon::DownloadSimple, false, i18n::t("Add pack from link"))).inner.clicked() {
                 act = Some(Act::Edit(PackEdit::Import { room: std::mem::take(&mut m.import).trim().to_owned() }));
             }

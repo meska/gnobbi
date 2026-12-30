@@ -1,0 +1,110 @@
+Purpose: iOS: secret and exact fields receive text as typed or pasted (no smart punctuation, predictions or spell checking).
+Upstream: no (follow-up of the IME purposes)
+
+diff --git a/src/platform_impl/ios/ime_traits.rs b/src/platform_impl/ios/ime_traits.rs
+index 6e794ac1f..8d5e58e6d 100644
+--- a/src/platform_impl/ios/ime_traits.rs
++++ b/src/platform_impl/ios/ime_traits.rs
+@@ -15,10 +15,10 @@ pub(super) struct Traits {
+     pub images: bool,
+     /// The typed text is never kept or shown to UIKit (document stays empty).
+     pub secret: bool,
+-    /// No autocapitalisation, autocorrection or spell checking.
++    /// The text goes in exactly as typed or pasted: no autocapitalisation, autocorrection, spell checking, predictions or smart
++    /// punctuation.
+     pub raw: bool,
+-    /// A search field: on top of `raw`, no smart quotes/dashes/insert-delete and a Search return key. Nothing in the field may
+-    /// change by itself, least of all when it loses the focus (the results are looked up from its text).
++    /// A search field: a Search return key (it is `raw` too: its results are looked up from its text).
+     pub search: bool,
+     /// `UITextContentTypeURL` on the main view (server address); every other field leaves the content type unspecified, which
+     /// keeps the Passwords bar away from the composer, search and the like.
+diff --git a/src/platform_impl/ios/view.rs b/src/platform_impl/ios/view.rs
+index 6f48be8c3..50087df67 100644
+--- a/src/platform_impl/ios/view.rs
++++ b/src/platform_impl/ios/view.rs
+@@ -117,6 +117,32 @@ declare_class!(
+             UITextAutocorrectionType::No
+         }
+ 
++        // Passwords and user names go in exactly as typed or pasted, also from the keyboard's own «Paste».
++        #[method(spellCheckingType)]
++        fn spell_checking_type(&self) -> UITextSpellCheckingType {
++            UITextSpellCheckingType::No
++        }
++
++        #[method(smartQuotesType)]
++        fn smart_quotes_type(&self) -> UITextSmartQuotesType {
++            UITextSmartQuotesType::No
++        }
++
++        #[method(smartDashesType)]
++        fn smart_dashes_type(&self) -> UITextSmartDashesType {
++            UITextSmartDashesType::No
++        }
++
++        #[method(smartInsertDeleteType)]
++        fn smart_insert_delete_type(&self) -> UITextSmartInsertDeleteType {
++            UITextSmartInsertDeleteType::No
++        }
++
++        #[method(inlinePredictionType)]
++        fn inline_prediction_type(&self) -> isize {
++            1 // UITextInlinePredictionType::No
++        }
++
+         #[method(keyboardType)]
+         fn keyboard_type(&self) -> UIKeyboardType {
+             if field_traits(*self.ivars()).email_keyboard { UIKeyboardType::EmailAddress } else { UIKeyboardType::Default }
+@@ -834,17 +860,23 @@ declare_class!(
+ 
+         #[method(smartQuotesType)]
+         fn smart_quotes_type(&self) -> UITextSmartQuotesType {
+-            if self.ivars().ime_traits.get().search { UITextSmartQuotesType::No } else { UITextSmartQuotesType::Default }
++            if self.ivars().ime_traits.get().raw { UITextSmartQuotesType::No } else { UITextSmartQuotesType::Default }
+         }
+ 
+         #[method(smartDashesType)]
+         fn smart_dashes_type(&self) -> UITextSmartDashesType {
+-            if self.ivars().ime_traits.get().search { UITextSmartDashesType::No } else { UITextSmartDashesType::Default }
++            if self.ivars().ime_traits.get().raw { UITextSmartDashesType::No } else { UITextSmartDashesType::Default }
+         }
+ 
+         #[method(smartInsertDeleteType)]
+         fn smart_insert_delete_type(&self) -> UITextSmartInsertDeleteType {
+-            if self.ivars().ime_traits.get().search { UITextSmartInsertDeleteType::No } else { UITextSmartInsertDeleteType::Default }
++            if self.ivars().ime_traits.get().raw { UITextSmartInsertDeleteType::No } else { UITextSmartInsertDeleteType::Default }
++        }
++
++        // iOS 17 inline predictions: UITextInlinePredictionType default = 0, no = 1.
++        #[method(inlinePredictionType)]
++        fn inline_prediction_type(&self) -> isize {
++            isize::from(self.ivars().ime_traits.get().raw)
+         }
+ 
+         #[method(returnKeyType)]
+diff --git a/tests/ios_ime_traits.rs b/tests/ios_ime_traits.rs
+index 2c8275b71..60498196b 100644
+--- a/tests/ios_ime_traits.rs
++++ b/tests/ios_ime_traits.rs
+@@ -143,3 +143,20 @@ fn typing_is_read_from_the_field_delegate() {
+         assert!(src.contains(needle), "{needle}");
+     }
+ }
++
++// A secret or exact field must receive text as typed or pasted: every UIKit helper that rewrites it is off, on the main view
++// and on the hidden sign-in fields.
++#[test]
++fn raw_fields_turn_off_every_rewriting_helper() {
++    let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/platform_impl/ios/view.rs")).unwrap();
++    let (proxy, main) = src.split_once("unsafe impl UITextInputTraits for WinitView").unwrap();
++    let main = main.split("unsafe impl UIKeyInput for WinitView").next().unwrap();
++    for method in ["autocorrectionType", "spellCheckingType", "smartQuotesType", "smartDashesType", "smartInsertDeleteType", "inlinePredictionType"] {
++        let marker = format!("#[method({method})]");
++        let body = |source: &str| source.split_once(&marker).map(|(_, rest)| rest.split("#[method").next().unwrap().to_owned());
++        let on_main = body(main).unwrap_or_else(|| panic!("main view: {method}"));
++        assert!(on_main.contains("ime_traits.get().raw"), "main view: {method} must follow `raw`");
++        let on_proxy = body(proxy).unwrap_or_else(|| panic!("sign-in field: {method}"));
++        assert!(on_proxy.contains("No") && !on_proxy.contains("Default"), "sign-in field: {method}");
++    }
++}
