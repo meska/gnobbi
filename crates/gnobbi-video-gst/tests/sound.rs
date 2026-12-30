@@ -235,6 +235,36 @@ fn a_codec_left_out_or_without_decoder_is_reported_and_another_track_still_plays
     }
 }
 
+/// A pause that reaches the helper before the first picture of a replay must not go back to the old end.
+#[test]
+#[ignore = "requires pulseaudio"]
+fn a_pause_right_after_a_replay_keeps_the_video_at_the_start() {
+    let server = Server::start("replay-pause");
+    let mut helper = Helper::open(&server.dir.0, TONE, &[]);
+    assert_eq!(helper.sound(), Some(true));
+    helper.send(Request::Mute(false));
+    let pictures = |helper: &Helper| {
+        let mut shown = Vec::new();
+        loop {
+            match helper.next() {
+                Response::Frame { pts_ms, .. } => shown.push(pts_ms),
+                Response::Ended => break shown,
+                other => panic!("{other:?}"),
+            }
+        }
+    };
+    helper.send(Request::Play);
+    let first = pictures(&helper);
+    helper.send(Request::Play);
+    helper.send(Request::Pause);
+    std::thread::sleep(Duration::from_millis(600));
+    helper.send(Request::Play);
+    let mut again = pictures(&helper);
+    // A picture already on its way when the pause arrives comes out a second time.
+    again.dedup();
+    assert_eq!(again, first);
+}
+
 struct Monitor(Child);
 impl Drop for Monitor {
     fn drop(&mut self) { let _ = self.0.kill(); let _ = self.0.wait(); }

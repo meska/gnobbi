@@ -313,3 +313,31 @@ fn posters_and_played_pictures_follow_the_track_matrix() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// A keyframe larger than 64 KiB, as in any 1080p video at a high bitrate: the demuxer asks for it in one read.
+#[test]
+fn a_video_with_a_large_keyframe_opens_and_reaches_the_end() {
+    let video = include_bytes!("fixtures/big_keyframe.webm");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_gnobbi-video-gst"))
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut output = child.stdout.take().unwrap();
+    write_request(&mut input, Request::Hello).unwrap();
+    assert_eq!(read_response(&mut output), Ok(Response::Available));
+    write_request(&mut input, Request::OpenPictures(video)).unwrap();
+    let ready = read_response(&mut output);
+    assert!(matches!(ready, Ok(Response::Ready(_))), "{ready:?}");
+    write_request(&mut input, Request::Play).unwrap();
+    let mut frames = 0;
+    loop {
+        match read_response(&mut output).unwrap() {
+            Response::Frame { width: 320, height: 240, .. } => frames += 1,
+            Response::Ended => break,
+            other => panic!("unexpected playback response {other:?}"),
+        }
+    }
+    assert!(frames > 0);
+    write_request(&mut input, Request::Close).unwrap();
+    drop(input);
+    assert!(child.wait().unwrap().success());
+}

@@ -159,7 +159,8 @@ mod linux {
             .need_data(move |src, length| {
                 let Ok(mut pos) = pos.lock() else { let _ = src.end_of_stream(); return };
                 if *pos >= data.len() { let _ = src.end_of_stream(); return; }
-                let end = pos.saturating_add((length as usize).clamp(1, 64 * 1024)).min(data.len());
+                // All that is asked for: a pulling demuxer takes a whole block in one read, and a keyframe can be any size.
+                let end = pos.saturating_add((length as usize).max(1)).min(data.len());
                 let buffer = gst::Buffer::from_mut_slice(data[*pos..end].to_vec());
                 *pos = end;
                 let _ = src.push_buffer(buffer);
@@ -298,7 +299,7 @@ mod linux {
                 match request? {
                     OwnedRequest::Play => {
                         pause_after_seek = false;
-                        if ended { pipeline.0.seek_simple(gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT, gst::ClockTime::ZERO).map_err(|_| VideoError::BackendFault)?; ended = false; }
+                        if ended { pipeline.0.seek_simple(gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT, gst::ClockTime::ZERO).map_err(|_| VideoError::BackendFault)?; ended = false; at = 0; seeking = true; }
                         seek_preroll = false;
                         pipeline.0.set_state(gst::State::Playing).map_err(|_| VideoError::BackendFault)?; playing = true; progress = Instant::now();
                     }
@@ -357,7 +358,7 @@ mod linux {
             }
             while let Some(message) = bus.pop() {
                 match message.view() {
-                    gst::MessageView::Eos(_) if looping => pipeline.0.seek_simple(gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT, gst::ClockTime::ZERO).map_err(|_| VideoError::BackendFault)?,
+                    gst::MessageView::Eos(_) if looping => { pipeline.0.seek_simple(gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT, gst::ClockTime::ZERO).map_err(|_| VideoError::BackendFault)?; at = 0; seeking = true; }
                     gst::MessageView::AsyncDone(_) => {
                         seeking = false;
                         if pause_after_seek {
@@ -379,6 +380,8 @@ mod linux {
                 Player { pipeline, sink, bus, speaker, found: _ } = preroll(bytes.clone(), false, Duration::from_secs(8))?;
                 protocol::write_response(output, &Response::Sound(false))?;
                 output.flush().map_err(|_| VideoError::BackendFault)?;
+                // A seek asked of the old pipeline will never be answered.
+                seeking = false;
                 if !ended {
                     if duration != 0 {
                         pipeline.0.seek_simple(gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE, gst::ClockTime::from_mseconds(at)).map_err(|_| VideoError::BackendFault)?;
