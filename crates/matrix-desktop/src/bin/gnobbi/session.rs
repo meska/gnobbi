@@ -1852,6 +1852,11 @@ impl Session {
         self.speech_run.use_model(&mut self.speech, id);
         self.speech_back.select(id);
         if visible { self.speech_back.check_model(); }
+        // The next action on any model takes the last refused file off the page.
+        if state.action.is_some() || state.own_action.is_some() || state.translation_action.is_some() {
+            self.speech_run.clear_import_error();
+            self.translation.clear_error();
+        }
         state.model = self.speech_run.model();
         state.importing = self.speech_run.importing();
         state.import_error = self.speech_run.import_error();
@@ -10041,6 +10046,33 @@ mod restore_tests {
         s.speech_run.on_imported(Ok(base.into()));
         s.speech_settings(&mut state, false, &ctx);
         assert_eq!(std::fs::read_to_string(&choice).unwrap(), base);
+        drop(s);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(feature = "stt-whisper")]
+    #[test]
+    fn the_next_action_on_the_models_takes_the_refusal_off_the_page() {
+        use crate::transcription::{OwnPress, Press};
+        let d = dir("model-refusal");
+        let mut s = session(&d);
+        let ctx = egui::Context::default();
+        let actions: [fn(&mut crate::transcription::Settings); 3] = [
+            |state| state.action = Some(Press::Delete),
+            |state| state.own_action = Some(OwnPress::Delete("en-nl".into())),
+            |state| state.translation_action = Some(("it", Press::Cancel)),
+        ];
+        for (n, act) in actions.into_iter().enumerate() {
+            let mut state = crate::transcription::Settings::default();
+            s.speech_settings(&mut state, false, &ctx);
+            s.speech_run.on_imported(Err(matrix_desktop::speech_models::Refused::Invalid));
+            s.translation.refuse();
+            s.speech_settings(&mut state, false, &ctx);
+            assert!(state.import_error.is_some() && state.own_error.is_some(), "{n}: a frame without actions keeps the lines");
+            act(&mut state);
+            s.speech_settings(&mut state, false, &ctx);
+            assert!(state.import_error.is_none() && state.own_error.is_none(), "{n}");
+        }
         drop(s);
         let _ = std::fs::remove_dir_all(&d);
     }

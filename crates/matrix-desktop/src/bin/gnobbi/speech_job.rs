@@ -145,6 +145,7 @@ impl Run {
     pub fn lang(&self) -> Lang { self.lang.clone() }
     pub fn importing(&self) -> bool { self.importing }
     pub fn import_error(&self) -> Option<Error> { self.import_error }
+    pub fn clear_import_error(&mut self) { self.import_error = None; }
     pub fn take_switch(&mut self) -> Option<Option<String>> { self.switch.take() }
     /// Only the return to the default: an imported choice stays for the settings.
     pub fn take_fallback(&mut self) -> bool { self.switch.take_if(|id| id.is_none()).is_some() }
@@ -850,6 +851,9 @@ impl Translation {
 
     pub fn importing(&self) -> bool { self.import.is_some() }
     pub fn error(&self) -> Option<Error> { self.error }
+    pub fn clear_error(&mut self) { self.error = None; }
+    #[cfg(test)]
+    pub fn refuse(&mut self) { self.error = Some(Error::InvalidModel); }
 
     /// The dialog's title names the pair, which also tells its answer from the other file buttons'.
     fn dialog(from: &str, to: &str) -> String { format!("{} → {}", crate::transcription::language_name(from), crate::transcription::language_name(to)) }
