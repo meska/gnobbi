@@ -185,8 +185,6 @@ pub struct Incoming {
     /// The notification: what a decline refers to.
     pub event_id: OwnedEventId,
     pub caller: OwnedUserId,
-    /// We have a direct chat with the caller.
-    pub contact: bool,
     /// How long it still rings.
     pub left: Duration,
 }
@@ -247,7 +245,6 @@ async fn incoming(event: AnySyncMessageLikeEvent, room: Room) -> Option<Incoming
         return dropped("we may not take part");
     }
     Some(Incoming {
-        contact: gnobbi_nse::is_contact(&room.client(), event.sender.as_str()).await,
         event_id: event.event_id,
         caller: event.sender,
         left,

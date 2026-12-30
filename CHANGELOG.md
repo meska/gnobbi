@@ -1,7 +1,7 @@
 # Changelog
 
 ## Non ancora rilasciato
-- Chiamate: «Ricevi chiamate» e «Da chi» valgono anche su iPhone ad app chiusa (niente squillo, resta al più la notifica generica).
+- Chiamate: «Ricevi chiamate» vale anche su iPhone ad app chiusa (niente squillo, resta al più la notifica generica). La scelta «Chiamate da: Tutti / Solo contatti» non c'è più: chi aveva «Solo contatti» riceve le chiamate di tutti.
 - Chiamate: se nella stanza non hai il permesso di partecipare a una chiamata non ti squilla più, resta una notifica normale.
 - Mac e iPhone: un video MKV o WebM grande non si ferma più dopo pochi secondi; se i dati tardano, il lettore aspetta e riprende.
 - iPhone e Mac: i video MKV in HEVC si vedono e si sentono. Dove il video non si può mostrare si sente l'audio e resta scritto «Video non supportato».

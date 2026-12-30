@@ -48,17 +48,7 @@ pub fn head_button(ui: &mut egui::Ui) -> bool {
 /// «Calls» in Settings (the audio and test blocks go under these rows); `true` when a choice changed.
 pub fn settings(ui: &mut egui::Ui, p: &mut Preferences, t: &DesignTokens) -> bool {
     crate::settings::section(ui, i18n::t("Calls"), t);
-    let mut changed = crate::settings::switch(ui, i18n::t("Receive calls"), &mut p.receive_calls, t);
-    // Greyed out while nothing is received.
-    ui.add_enabled_ui(p.receive_calls, |ui| {
-        let label = |contacts| i18n::t(if contacts { "Contacts only" } else { "Everyone" });
-        crate::settings::choice(ui, i18n::t("Calls from"), label(p.calls_contacts_only), |ui| {
-            for contacts in [false, true] {
-                changed |= ui.selectable_value(&mut p.calls_contacts_only, contacts, label(contacts)).changed();
-            }
-        });
-    });
-    changed
+    crate::settings::switch(ui, i18n::t("Receive calls"), &mut p.receive_calls, t)
 }
 
 /// The one line of a failure.

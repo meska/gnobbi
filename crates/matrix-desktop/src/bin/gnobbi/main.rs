@@ -4836,7 +4836,7 @@ mod tests {
         (session, dir)
     }
 
-    /// «Receive calls» and «Calls from» reach the account on screen and the ones that are not.
+    /// «Receive calls» reaches the account on screen and the ones that are not.
     #[cfg(feature = "calls")]
     #[test]
     fn the_call_settings_reach_every_account() {
@@ -4847,12 +4847,12 @@ mod tests {
         let mut app = App::new(None, dir.join("root"), None, None, false);
         app.session = Some(session);
         app.parked.push(Parked { root: dir.join("other"), session: parked, recorded: true });
-        (app.prefs.receive_calls, app.prefs.calls_contacts_only) = (false, true);
+        app.prefs.receive_calls = false;
         let ctx = crate::icons::test_context();
         let mut frame = eframe::Frame::_new_kittest();
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| { app.logic(ui.ctx(), &mut frame); app.ui(ui, &mut frame); });
         out.textures_delta.clear();
-        let want = matrix_desktop::call_state::CallFilter { receive: false, contacts_only: true };
+        let want = matrix_desktop::call_state::CallFilter { receive: false };
         assert_eq!(app.session.as_ref().unwrap().calls.model.filter, want);
         assert_eq!(app.parked[0].session.calls.model.filter, want);
         drop(app);

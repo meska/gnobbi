@@ -298,7 +298,7 @@ pub fn alert(notifications: bool, preview: bool, calls: Option<CallFilter>, lang
         return Alert::Generic;
     }
     match read() {
-        Ok(Outcome::Ring { contact, .. } | Outcome::MissedCall { contact, .. }) if calls.is_some_and(|f| !f.allows(contact)) => Alert::Suppress,
+        Ok(Outcome::Ring { .. } | Outcome::MissedCall { .. }) if calls.is_some_and(|f| !f.receive) => Alert::Suppress,
         Ok(Outcome::Ring { sender, left_ms: left_ms @ 1.., .. }) if calls.is_some() => Alert::Ring { caller: if preview { sender } else { String::new() }, left_ms },
         Ok(Outcome::Suppress) => Alert::Suppress,
         _ if !preview => Alert::Generic,
@@ -672,7 +672,7 @@ mod tests {
 
     #[test]
     fn a_ring_rings_only_in_calls_builds_and_hides_the_caller_without_preview() {
-        let ring = || Ok(Outcome::Ring { sender: "Ann".into(), sender_id: "@a:t".into(), room: None, left_ms: 20_000, contact: true });
+        let ring = || Ok(Outcome::Ring { sender: "Ann".into(), sender_id: "@a:t".into(), room: None, left_ms: 20_000 });
         let rings = |caller: &str| Alert::Ring { caller: caller.into(), left_ms: 20_000 };
         assert_eq!(alert(true, true, Some(CallFilter::default()), "en", ring), rings("Ann"));
         assert_eq!(alert(true, false, Some(CallFilter::default()), "en", ring), rings(""));
@@ -695,25 +695,19 @@ mod tests {
 
     #[test]
     fn the_call_filter_holds_for_a_push() {
-        let call = |contact, left_ms| move || Ok(Outcome::Ring { sender: "Ann".into(), sender_id: "@a:t".into(), room: None, left_ms, contact });
-        let off = CallFilter { receive: false, contacts_only: false };
-        let contacts = CallFilter { receive: true, contacts_only: true };
+        let call = |left_ms| move || Ok(Outcome::Ring { sender: "Ann".into(), sender_id: "@a:t".into(), room: None, left_ms });
+        let missed = || Ok(Outcome::MissedCall { sender: "Ann".into(), sender_id: "@a:t".into(), room: None });
+        let (off, on) = (CallFilter { receive: false }, CallFilter::default());
         for preview in [true, false] {
             for left_ms in [20_000, 0] {
-                assert_eq!(alert(true, preview, Some(off), "en", call(true, left_ms)), Alert::Suppress, "receive off");
-                assert_eq!(alert(true, preview, Some(contacts), "en", call(false, left_ms)), Alert::Suppress, "not a contact");
+                assert_eq!(alert(true, preview, Some(off), "en", call(left_ms)), Alert::Suppress, "receive off");
             }
-            assert!(matches!(alert(true, preview, Some(contacts), "en", call(true, 20_000)), Alert::Ring { .. }), "a contact");
+            assert_eq!(alert(true, preview, Some(off), "en", missed), Alert::Suppress, "missed, receive off");
         }
-        // A missed call of somebody filtered out stays silent too.
-        let missed = |contact| move || Ok(Outcome::MissedCall { sender: "Ann".into(), sender_id: "@a:t".into(), room: None, contact });
-        for preview in [true, false] {
-            assert_eq!(alert(true, preview, Some(off), "en", missed(true)), Alert::Suppress, "missed, receive off");
-            assert_eq!(alert(true, preview, Some(contacts), "en", missed(false)), Alert::Suppress, "missed, not a contact");
-        }
-        assert_eq!(alert(true, true, Some(contacts), "en", missed(true)), Alert::Sender("Ann".into()));
+        assert!(matches!(alert(true, true, Some(on), "en", call(20_000)), Alert::Ring { .. }));
+        assert_eq!(alert(true, true, Some(on), "en", missed), Alert::Sender("Ann".into()));
         // Over: no ring, the plain notification as before.
-        assert_eq!(alert(true, true, Some(contacts), "en", call(true, 0)), Alert::Sender("Ann".into()));
+        assert_eq!(alert(true, true, Some(on), "en", call(0)), Alert::Sender("Ann".into()));
     }
 
     #[test]

@@ -320,7 +320,6 @@ async fn serve(
                     room: ring.room.room_id().to_string(),
                     event: event.clone(),
                     left: ring.left,
-                    contact: ring.contact,
                     caller: caller.map_or_else(|| ring.caller.localpart().to_owned(), |m| m.name().to_owned()),
                     group: ringing::group(&ring.room),
                 });

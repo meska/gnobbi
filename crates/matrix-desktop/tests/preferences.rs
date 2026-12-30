@@ -75,7 +75,6 @@ fn roundtrip_keeps_values() {
         accent: Some(Accent::Purple),
         debug: true,
         receive_calls: false,
-        calls_contacts_only: true,
         read_receipts: false,
         call_audio: matrix_domain::call::AudioSettings {
             microphone: Some("mic".into()),

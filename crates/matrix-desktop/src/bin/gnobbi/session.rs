@@ -1266,7 +1266,7 @@ impl Session {
                 self.notifications.set_enabled(notifications);
                 self.notifications.set_message_preview(preview);
                 self.raise_alert(&scope, Some(matrix_domain::notifications::MessagePreview {
-                    content: matrix_domain::notifications::PreviewContent::Call { contact: true }, // the filter let it ring
+                    content: matrix_domain::notifications::PreviewContent::Call, // the filter let it ring
                     // A group is named after its room, the caller is who rings.
                     sender: Some(ring.caller).filter(|c| ring.group && !c.is_empty()).or(name),
                     direct: !ring.group,
@@ -7642,9 +7642,9 @@ mod leave_tests {
     fn the_alert_of_a_call_that_may_not_ring_is_held() {
         use matrix_domain::notifications::{MessagePreview, PreviewContent};
         let mut s = session();
-        let call = MessagePreview { content: PreviewContent::Call { contact: false }, sender: None, direct: true, sender_avatar: None, event_id: None };
+        let call = MessagePreview { content: PreviewContent::Call, sender: None, direct: true, sender_avatar: None, event_id: None };
         assert!(!s.holds_alert(&bots(), Some(&call)));
-        s.calls.model.filter.contacts_only = true;
+        s.calls.model.filter.receive = false;
         assert!(s.holds_alert(&bots(), Some(&call)));
         assert!(!s.holds_alert(&bots(), None));
     }

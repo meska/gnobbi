@@ -435,7 +435,6 @@ pub fn persist(dirs: Option<&AppDirs>, p: &Preferences) {
             saved.icon = new.icon;
             saved.read_receipts = new.read_receipts;
             saved.receive_calls = new.receive_calls;
-            saved.calls_contacts_only = new.calls_contacts_only;
             saved.call_audio = new.call_audio;
             saved.hide_redacted = new.hide_redacted;
             saved.show_status = new.show_status;
@@ -665,8 +664,11 @@ mod tests {
                 let mut seen = vec![];
                 for _ in 0..40 { seen = frame(&mut rail, vec![]); }
                 let has = |seen: &[(String, egui::Pos2)], key: &'static str| seen.iter().any(|(s, _)| s == tr_(key));
-                for key in ["Calls", "Receive calls", "Calls from", "Audio", "Call test"] {
+                for key in ["Calls", "Receive calls", "Audio", "Call test"] {
                     assert!(has(&seen, key), "{width}: «{key}» missing from the settings");
+                }
+                for key in ["Calls from", "Contacts only", "Everyone"] {
+                    assert!(!has(&seen, key), "{width}: «{key}» is gone");
                 }
                 for key in ["Microphone", "Speaker", "Audio quality", "Echo cancellation", "Call server"] {
                     assert!(!has(&seen, key), "{width}: «{key}» belongs to a page");
@@ -747,11 +749,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let dirs = matrix_desktop::AppDirs { config: dir.path().join("c"), data: dir.path().join("d"), cache: dir.path().join("k") };
         let fresh = matrix_desktop::Preferences::load(&dirs);
-        assert_eq!((fresh.receive_calls, fresh.calls_contacts_only), (true, false));
-        super::persist(Some(&dirs), &matrix_desktop::Preferences { receive_calls: false, calls_contacts_only: true, ..Default::default() });
+        assert!(fresh.receive_calls);
+        super::persist(Some(&dirs), &matrix_desktop::Preferences { receive_calls: false, ..Default::default() });
         matrix_desktop::flush_writes();
         let saved = matrix_desktop::Preferences::load(&dirs);
-        assert_eq!((saved.receive_calls, saved.calls_contacts_only), (false, true));
+        assert!(!saved.receive_calls);
     }
 
     #[test]

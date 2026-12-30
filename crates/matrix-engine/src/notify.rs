@@ -123,10 +123,7 @@ pub(crate) async fn watch(client: &Client, account: matrix_domain::AccountId, al
                             };
                             let direct = room.is_direct().await.unwrap_or(false);
                             let event_id = event.get_field::<String>("event_id").ok().flatten();
-                            let mut content = content_of(event);
-                            if let (PreviewContent::Call { contact }, Some(id)) = (&mut content, &sender) {
-                                *contact = gnobbi_nse::is_contact(&room.client(), id.as_str()).await;
-                            }
+                            let content = content_of(event);
                             Some(MessagePreview { content, sender: name, direct, sender_avatar, event_id })
                         }
                         RawAnySyncOrStrippedTimelineEvent::Stripped(_) => None,
@@ -145,7 +142,7 @@ fn content_of(event: &matrix_sdk::ruma::serde::Raw<matrix_sdk::ruma::events::Any
     match kind.as_str() {
         "m.room.encrypted" => PreviewContent::Undecrypted,
         "m.sticker" => PreviewContent::Sticker,
-        "org.matrix.msc4075.rtc.notification" | "m.rtc.notification" => PreviewContent::Call { contact: false },
+        "org.matrix.msc4075.rtc.notification" | "m.rtc.notification" => PreviewContent::Call,
         "m.poll.start" | "org.matrix.msc3381.poll.start" => PreviewContent::Poll,
         "m.room.message" => {
             let content = event.get_field::<serde_json::Value>("content").ok().flatten().unwrap_or_default();

@@ -81,19 +81,38 @@ fn a_preview_already_off_reaches_the_extension_at_launch() {
     assert_eq!(push(&dirs), None);
 }
 
-/// «Receive calls» and «Calls from» reach the extension with the save.
+/// «Receive calls» reaches the extension with the save.
 #[test]
 fn the_call_filter_reaches_the_extension_on_save() {
     let (_root, dirs) = account();
-    for (receive, contacts_only) in [(false, false), (true, true), (false, true), (true, false)] {
-        Preferences::update(&dirs, |p| (p.receive_calls, p.calls_contacts_only) = (receive, contacts_only)).unwrap();
-        assert_eq!(CallFilter::read(&dirs.data), CallFilter { receive, contacts_only });
+    for receive in [false, true] {
+        Preferences::update(&dirs, |p| p.receive_calls = receive).unwrap();
+        assert_eq!(CallFilter::read(&dirs.data), CallFilter { receive });
     }
     assert!(!dirs.data.join(CALL_FILTER_FILE).exists(), "the default leaves no file");
     // The restriction goes first: if the extension cannot be told, the setting is not saved.
     std::fs::create_dir(dirs.data.join(CALL_FILTER_FILE)).unwrap();
     assert!(Preferences::update(&dirs, |p| p.receive_calls = false).is_err());
     assert!(Preferences::load(&dirs).receive_calls);
+}
+
+/// A saved «Contacts only» (a setting that no longer exists) means «Receive calls» as it was: on unless switched off.
+#[test]
+fn a_saved_contacts_only_choice_becomes_receive() {
+    for (saved, receive) in [
+        (r#"{"settings_version": 1, "calls_contacts_only": true}"#, true),
+        (r#"{"settings_version": 1, "receive_calls": true, "calls_contacts_only": true}"#, true),
+        (r#"{"settings_version": 1, "receive_calls": false, "calls_contacts_only": true}"#, false),
+    ] {
+        let (_root, dirs) = account();
+        std::fs::create_dir_all(&dirs.config).unwrap();
+        std::fs::write(dirs.config.join("settings.json"), saved).unwrap();
+        Preferences::update(&dirs, |_| {}).unwrap();
+        let filter = Preferences::load(&dirs).call_filter();
+        assert_eq!(filter == CallFilter::default(), receive, "{saved}");
+        assert_eq!(CallFilter::read(&dirs.data), filter, "{saved}");
+        assert_eq!(dirs.data.join(CALL_FILTER_FILE).exists(), !receive, "{saved}");
+    }
 }
 
 /// Calls already restricted by a build that did not tell the extension: the launch mirrors it.
@@ -103,5 +122,5 @@ fn a_call_filter_already_set_reaches_the_extension_at_launch() {
     Preferences::update(&dirs, |p| p.receive_calls = false).unwrap();
     std::fs::remove_file(dirs.data.join(CALL_FILTER_FILE)).unwrap();
     matrix_desktop::push::init(&dirs);
-    assert_eq!(CallFilter::read(&dirs.data), CallFilter { receive: false, contacts_only: false });
+    assert_eq!(CallFilter::read(&dirs.data), CallFilter { receive: false });
 }
