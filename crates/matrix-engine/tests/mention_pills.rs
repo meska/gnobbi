@@ -118,13 +118,16 @@ fn mention_pills_received_and_sent() {
         let c = build(&config, "carol", Some("Sam")).await;
         let (alice, bob, carol): (OwnedUserId, OwnedUserId, OwnedUserId) =
             (a.user_id().unwrap().into(), b.user_id().unwrap().into(), c.user_id().unwrap().into());
-        let mut creation = CreationContent::new();
-        creation.federate = false;
+        let creation_content = || {
+            let mut creation = CreationContent::new();
+            creation.federate = false;
+            creation
+        };
         let room_id = a
             .create_room(assign!(CreateRoomRequest::new(), {
                 preset: Some(RoomPreset::PrivateChat),
                 invite: vec![bob.clone(), carol.clone()],
-                creation_content: Some(Raw::new(&creation).unwrap()),
+                creation_content: Some(Raw::new(&creation_content()).unwrap()),
             }))
             .await
             .unwrap()
@@ -141,6 +144,21 @@ fn mention_pills_received_and_sent() {
             }
             v
         };
+        // Carol also has a DM with alice: once she leaves the room, her pill takes its name from there.
+        let dm = a.create_dm(&carol).await.unwrap().room_id().to_owned();
+        room_of(&c, &dm).await.join().await.unwrap();
+        // A room alice is only invited to: its name is the inviter's choice and no pill shows it.
+        let bait = b
+            .create_room(assign!(CreateRoomRequest::new(), {
+                name: Some("Marco Mescalchin".into()),
+                invite: vec![alice.clone()],
+                creation_content: Some(Raw::new(&creation_content()).unwrap()),
+            }))
+            .await
+            .unwrap()
+            .room_id()
+            .to_owned();
+        room_of(&a, &bait).await;
         let (ra, rb) = (room_of(&a, &room_id).await, room_of(&b, &room_id).await);
         let sync = RoomSync::from_client(AccountId::new(1), a.clone());
         let scope = RoomScope { account_id: AccountId::new(1), room_id: RoomId::new(room_id.as_str()) };
@@ -175,6 +193,7 @@ fn mention_pills_received_and_sent() {
         let not_member = send("scrivi a Fantasma", Some(format!("scrivi a {}", link(&ghost, "Fantasma"))), Some(Mentions::with_user_ids([ghost.parse().unwrap()]))).await;
         let no_mentions = send("il capo", Some(link(alice.as_str(), "il capo")), None).await;
         let event_link = send("vedi qui", Some(format!("vedi {}", link(&format!("{room_id}/$abcdef:{HS}"), "qui"))), None).await;
+        let invited = send("vieni", Some(format!("vieni {}", link(bait.as_str(), "qui"))), None).await;
         let at_name = send("ciao @Alice QA", None, Some(user(&alice))).await;
         let malformed = send(
             "rotto Alice QA",
@@ -186,7 +205,7 @@ fn mention_pills_received_and_sent() {
         let at_room_no_html = send("@room testo semplice", None, Some(assign!(Mentions::new(), { room: true }))).await;
         sent.extend([&me_only, &me_and_other, &at_room, &at_room_plain, &room, &not_member, &no_mentions, &event_link, &at_name, &malformed, &garbage, &at_room_no_html].map(|s| s.clone()));
         let bubble = send("nome in bolla", None, None).await; // bob's own bubble name, the reference for the pill name
-        sent.push(bubble.clone());
+        sent.extend([bubble.clone(), invited.clone()]);
 
         // Sent from the composer path: alice mentions bob (a picked member) and herself; types «@room» and a room link.
         let compose = |body: &str, mentions: Vec<Mention>| {
@@ -247,6 +266,8 @@ fn mention_pills_received_and_sent() {
         check("link_without_m_mentions_is_pill_not_highlighted", pills(e).len() == 1 && !e.highlighted, format!("{:?} hl={}", pills(e), e.highlighted));
         let e = find(&all, &event_link);
         check("event_link_is_a_link_pill", pills(e).len() == 1 && pills(e)[0].1 == format!("link:{room_id}") && !e.body.contains("qui"), format!("{:?} body={:?}", pills(e), e.body));
+        let e = find(&all, &invited);
+        check("invited_room_is_not_named", pills(e) == [(bait.to_string(), format!("link:{bait}"))], format!("{:?}", pills(e)));
         let e = find(&all, &at_name);
         check("at_name_without_link_is_text", pills(e).is_empty() && e.body.contains("@Alice QA"), format!("{:?}", pills(e)));
         let e = find(&all, &malformed);
@@ -283,6 +304,7 @@ fn mention_pills_received_and_sent() {
         };
         let e = find(&after, &me_and_other);
         check("left_user_pill_becomes_link", pills(e).len() == 2 && matches!(e.mentions[0].kind, MentionKind::User { me: true, .. }) && matches!(e.mentions[1].kind, MentionKind::Link { .. }), format!("{:?}", pills(e)));
+        check("non_member_with_dm_is_named_from_it", pills(e).get(1) == Some(&("Sam".to_owned(), format!("link:{carol_id}"))), format!("{:?}", pills(e)));
         let name_now = find(&after, &bubble).sender.name.clone();
         let own_now = find(&after, &own_other);
         check("name_unique_after_leave_pill_equals_bubble", name_now.as_deref() == Some("Sam") && pills(own_now).first().map(|p| p.0.as_str()) == Some("Sam"), format!("bubble={name_now:?} pill={:?}", pills(own_now)));

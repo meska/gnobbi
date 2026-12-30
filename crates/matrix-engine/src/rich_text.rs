@@ -326,6 +326,13 @@ fn render(nodes: matrix_sdk::ruma::html::Children, verbatim: bool, ctx: &Mention
                     }
                     continue;
                 }
+                // No pills in a topic, but a Matrix link still shows where it goes, not what its author wrote.
+                if topic && let Some((url, target)) = attr("href").and_then(|h| topic_target(&h)) {
+                    let start = out.text.len();
+                    out.text.push_str(&target);
+                    out.links.push(LinkSpan { range: start..out.text.len(), href: url });
+                    continue;
+                }
                 let label = inner(verbatim);
                 let shown = label.text.clone();
                 let start = out.text.len();
@@ -333,7 +340,6 @@ fn render(nodes: matrix_sdk::ruma::html::Children, verbatim: bool, ctx: &Mention
                 if let Some(href) = attr("href")
                     && out.text.len() > start
                 {
-                    let href = crate::matrix_link::matrix_to_url(&href).unwrap_or(href);
                     out.links.push(LinkSpan { range: start..out.text.len(), href });
                 }
                 // The target stays visible: a label must not hide where the link goes.
@@ -363,6 +369,36 @@ fn render(nodes: matrix_sdk::ruma::html::Children, verbatim: bool, ctx: &Mention
     out
 }
 
+/// Matrix.to URL and target (id or alias) of a topic link, read as the app reads it on tap (address normalised).
+#[cfg(feature = "sdk")]
+fn topic_target(href: &str) -> Option<(String, String)> {
+    use crate::matrix_link::{MatrixLink, matrix_to_url, parse_matrix_link};
+    let href = url::Url::parse(href).map_or_else(|_| href.to_owned(), String::from);
+    let target = match parse_matrix_link(&href).ok()? {
+        MatrixLink::User { user_id } => user_id,
+        MatrixLink::Room { target, .. } => target,
+    };
+    Some((matrix_to_url(&href)?, target))
+}
+
+/// A pill repeats its name once per link and the other side picks that name: cut it here.
+#[cfg(feature = "sdk")]
+fn capped(sender: &HistorySender) -> HistorySender {
+    const MAX_CHARS: usize = 100;
+    let mut sender = sender.clone();
+    // Real media URIs are tens of bytes; this one is copied into every pill too.
+    sender.avatar = sender.avatar.filter(|a| a.len() <= 512);
+    if let Some(name) = &sender.name {
+        // «Name (@id)» tells two members apart: the id stays whole.
+        let twin = format!(" ({})", sender.id);
+        let (name, twin) = name.strip_suffix(&twin).map_or((name.as_str(), ""), |n| (n, twin.as_str()));
+        if let Some((cut, _)) = name.char_indices().nth(MAX_CHARS) {
+            sender.name = Some(format!("{}…{twin}", &name[..cut]));
+        }
+    }
+    sender
+}
+
 /// A matrix.to or `matrix:` link as a mention, with the text the pill shows instead of the sender's label:
 /// it names the target (bubble name, known name, else the id itself). None = no pill: not parsable.
 #[cfg(feature = "sdk")]
@@ -372,13 +408,15 @@ fn mention_of(href: &str, ctx: &MentionCtx) -> Option<(MentionKind, String)> {
     let target = match parse_matrix_link(href).ok()? {
         MatrixLink::User { user_id } => {
             if let Some(sender) = ctx.users.get(&user_id) {
-                return Some((MentionKind::User { sender: sender.clone(), me: user_id == ctx.me }, shown(sender)));
+                let sender = capped(sender);
+                let name = shown(&sender);
+                return Some((MentionKind::User { sender, me: user_id == ctx.me }, name));
             }
             user_id
         }
         MatrixLink::Room { target, .. } => target,
     };
-    let sender = ctx.linked?.get(&target).cloned().unwrap_or_else(|| HistorySender::new(&target, None));
+    let sender = ctx.linked?.get(&target).map_or_else(|| HistorySender::new(&target, None), capped);
     let name = shown(&sender);
     Some((MentionKind::Link { url: matrix_to_url(href)?, sender }, name))
 }
@@ -716,7 +754,56 @@ mod tests {
             false,
         );
         assert_eq!(text, "@ghost:x #sala:x Anna !r:x");
-        assert_eq!(shown.len(), 4);
+        let urls: Vec<_> = shown.iter().filter_map(|(_, k)| match k {
+            MentionKind::Link { url, .. } => Some(url.as_str()),
+            _ => None,
+        }).collect();
+        // The app only opens web addresses: a `matrix:` one left as written would be a dead tap.
+        assert_eq!(urls, ["https://matrix.to/#/@ghost:x", "https://matrix.to/#/%23sala:x", "https://matrix.to/#/!r:x/$e:x"]);
+    }
+
+    /// The name of a room or member is the other side's choice: repeated on every link it must not blow up the row.
+    #[test]
+    fn a_pill_name_is_capped_however_often_it_is_linked() {
+        let long = "n".repeat(60_000);
+        let known = |id: &str, name: &str| (id.to_owned(), HistorySender::new(id, Some(name)).with_avatar(Some(format!("mxc://x/{long}"))));
+        let users = HashMap::from([known("@long:x", &long), known("@twin:x", &format!("{long} (@twin:x)"))]);
+        let linked = HashMap::from([known("!r:x", &long), known("@dm:x", &"è".repeat(30_000))]);
+        let ctx = MentionCtx { users: &users, linked: Some(&linked), me: "@me:x", at_room: false };
+        for id in ["@long:x", "@twin:x", "!r:x", "@dm:x"] {
+            let html = format!("<a href=\"https://matrix.to/#/{id}\">x</a>").repeat(1500);
+            let (text, _, mentions) = from_html_mentions(&html, &ctx);
+            assert_eq!(mentions.len(), 1500, "{id}");
+            assert!(text.len() < 1_000_000, "{id}: {}", text.len());
+            let (MentionKind::User { sender, .. } | MentionKind::Link { sender, .. }) = &mentions[0].kind else { panic!("{id}") };
+            assert_eq!(sender.name.as_deref(), Some(&text[mentions[0].range.clone()]), "{id}");
+            assert!(sender.avatar.is_none(), "{id}: an oversized avatar URI is copied into every pill too");
+            // The part that tells two members with the same name apart survives the cut.
+            assert_eq!(text[mentions[0].range.clone()].ends_with("… (@twin:x)"), id == "@twin:x", "{id}");
+            assert!(text[mentions[0].range.clone()].chars().count() <= 111, "{id}");
+        }
+    }
+
+    #[test]
+    fn topic_matrix_links_show_where_they_go_not_the_authors_label() {
+        for (href, shown, url) in [
+            ("https://matrix.to/#/@evil:x", "@evil:x", "https://matrix.to/#/@evil:x"),
+            ("matrix:u/evil:x", "@evil:x", "https://matrix.to/#/@evil:x"),
+            ("matrix:r/sala:x", "#sala:x", "https://matrix.to/#/%23sala:x"),
+            ("https://matrix.to/#/!r:x?via=x", "!r:x", "https://matrix.to/#/!r:x?via=x"),
+            // The app normalises the address before reading it: this one opens the same DM.
+            ("https://matrix.to:443/#/@evil:x", "@evil:x", "https://matrix.to/#/@evil:x"),
+        ] {
+            let html = format!("x <a href=\"{href}\"><b>@marco:mecomsrl.com</b></a> y");
+            let t = super::topic("", Some(&html));
+            assert_eq!(t.text, format!("x {shown} y"), "{href}");
+            assert_eq!(labels(&t), [(shown, url)], "{href}");
+        }
+        // An upper-case scheme is dropped by the sanitizer: nothing to tap.
+        let t = super::topic("", Some("<a href=\"HTTPS://MATRIX.TO/#/@evil:x\">@marco:mecomsrl.com</a>"));
+        assert!(t.links.is_empty(), "{t:?}");
+        let t = topic_of("[@marco:mecomsrl.com](https://matrix.to/#/@evil:x)");
+        assert_eq!(t.text, "@evil:x");
     }
 
     #[test]
@@ -806,10 +893,10 @@ mod tests {
 
     #[test]
     fn topic_other_schemes_keep_their_href_for_the_caller_to_refuse() {
-        // The sanitizer drops javascript:; matrix:/mailto stay in `links` and the caller (SafeWebUrl) refuses them.
+        // The sanitizer drops javascript:; mailto stays in `links` and the caller (SafeWebUrl) refuses it.
         let t = topic_of("[a](javascript:alert(1)) [b](matrix:r/a:s) [c](mailto:a@b.it)");
         assert!(t.links.iter().all(|l| !l.href.starts_with("javascript:")), "{t:?}");
-        assert_eq!(t.text, "a b c");
+        assert_eq!(t.text, "a #a:s c");
     }
 
     #[test]

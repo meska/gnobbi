@@ -535,6 +535,76 @@ mod tests {
         assert_eq!(acts.profile, None);
     }
 
+    /// Lays out one message made of link pills; returns every painted text with the centre height of its first row.
+    fn pill_rows(width: f32, body: &str, pills: &[&str]) -> Vec<(String, Option<f32>)> {
+        use matrix_domain::{AccountId, RoomId, RoomScope};
+        use matrix_engine::{history::{HistoryEvent, HistorySender}, rich_text::{MentionKind, MentionSpan}};
+        let ctx = crate::icons::test_context();
+        let mentions = pills.iter().map(|p| {
+            let at = body.find(p).unwrap();
+            MentionSpan { range: at..at + p.len(), kind: MentionKind::Link { url: "https://matrix.to/#/@a:t.invalid".into(), sender: HistorySender::new(p, None) } }
+        }).collect();
+        let row = HistoryEvent {
+            forwarded: false, poll: None, location: None, redacted: false, event_id: matrix_domain::EventId::new("$e:t.invalid"), body: body.into(),
+            outgoing: false, timestamp_ms: 0, sender: HistorySender::new("@bot:t.invalid", Some("Bot")), video: None, audio: None, styles: Vec::new(),
+            mentions, highlighted: false, thread: None, thread_root: None, reply_to: None, status: false, status_row: None,
+            reactions: Vec::new(), utd: false, attachment_name: None, attachment_size: None, media: None,
+        };
+        let mut history = matrix_desktop::DemoHistory::new(RoomScope { account_id: AccountId::new(1), room_id: RoomId::new("!bot:t.invalid") }, 0);
+        history.prepend_server(vec![row]);
+        let (mut heights, pictures, avatars, readers) = (super::Heights::default(), Default::default(), Default::default(), Default::default());
+        let mut painted = Vec::new();
+        for _ in 0..4 {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 600.))), ..Default::default() };
+            let mut acts = super::Acts::default();
+            let mut out = ctx.run_ui(input, |ui| { super::show(ui, 0, history.events(), &history, &mut heights, &pictures, &avatars, &mut acts, 2, &readers, &matrix_desktop::LIGHT, None, None); });
+            out.textures_delta.clear();
+            painted = out.shapes.iter().filter_map(|c| match &c.shape {
+                egui::epaint::Shape::Text(t) => Some((t.galley.text().to_owned(), t.galley.rows.first().filter(|r| !r.glyphs.is_empty()).map(|r| t.pos.y + r.rect().center().y))),
+                _ => None,
+            }).collect();
+        }
+        painted
+    }
+
+    fn row_of(painted: &[(String, Option<f32>)], text: &str) -> f32 {
+        painted.iter().find(|p| p.0 == text).unwrap_or_else(|| panic!("{text:?} not painted: {painted:?}")).1.unwrap_or(f32::NAN)
+    }
+
+    /// The avatar of a pill never stays alone on a line: an id longer than the line starts beside it.
+    #[test]
+    fn a_pill_avatar_keeps_its_name_beside_it() {
+        let id = "@wa_lid-65163461963864:matrix-desktop.test";
+        for width in [240., 300., 360., 436.] {
+            for before in ["a ", "Created chat with ", "Created chat with lid-65163 and "] {
+                let painted = pill_rows(width, &format!("{before}{id}"), &[id]);
+                let (avatar, name) = (row_of(&painted, "WA"), row_of(&painted, id));
+                assert!((avatar - name).abs() < 10., "{width} {before:?}: avatar {avatar}, name {name}");
+            }
+        }
+    }
+
+    /// The same for a name of several words, at every width: its first word stays beside the avatar.
+    #[test]
+    fn a_pill_avatar_keeps_the_first_word_of_its_name_beside_it() {
+        let name = "WhatsApp bridge bot";
+        for width in 150..440 {
+            let painted = pill_rows(width as f32, &format!("4 membro: Membro {name}"), &[name]);
+            let (avatar, first) = (row_of(&painted, "WH"), row_of(&painted, name));
+            assert!((avatar - first).abs() < 10., "{width}: avatar {avatar}, name {first}");
+        }
+    }
+
+    /// The bubble is as wide as its line with the pill avatars in it: what fits one line is not wrapped.
+    #[test]
+    fn a_bubble_counts_the_pill_avatars_in_its_width() {
+        let painted = pill_rows(1280., "Stanza Salotto alias Diretta", &["Salotto", "Diretta"]);
+        let first = row_of(&painted, "SA");
+        for text in ["Salotto", "DI", "Diretta"] {
+            assert!((row_of(&painted, text) - first).abs() < 10., "{text}: {painted:?}");
+        }
+    }
+
     /// Only the thread roots near the view are reported: their counts are the ones asked to the server.
     #[test]
     fn only_thread_roots_on_screen_are_reported() {
@@ -1439,6 +1509,8 @@ fn sender_link(resp: egui::Response, user: &str, name: Option<&str>, acts: &mut 
     resp
 }
 
+const PILL_AVATAR: f32 = 20.;
+
 /// A pill: a member opens their card; a link pill follows its link (DM, card or room).
 fn pill_link(resp: egui::Response, id: &str, link: Option<&str>, acts: &mut Acts) {
     let Some(url) = link else {
@@ -1901,6 +1973,12 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
             // The time shares the last text line when it fits beside it (the bubble does not grow taller); else it gets its own line.
             let mut inline = body.is_some() && e.thread.is_none() && big.is_none() && tail_w + FOOT_GAP + foot_w <= inner;
             let mut w = text_w.max(if inline { tail_w + FOOT_GAP + foot_w } else { foot_w });
+            // The text was measured without the pill avatars: room for them too, or a line that fits gets wrapped.
+            let avatars_w = PILL_AVATAR * e.mentions.iter().filter(|m| !matches!(m.kind, matrix_engine::rich_text::MentionKind::AtRoom)).count() as f32;
+            if avatars_w > 0. {
+                w = (w + avatars_w).min(inner);
+                inline &= tail_w + avatars_w + FOOT_GAP + foot_w <= inner;
+            }
             // A loaded sticker is wider than the text limit: the bubble is sized for it, or an own one sticks out of a narrow column.
             if sticker && let Some(m) = &e.media && let Some(tex) = sticker_picture(e, pictures, avatars) {
                 w = w.max(sticker_size(m, tex, max - margin.sum().x).x);
@@ -2272,13 +2350,27 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                                 if let Some((s, link)) = who {
                                     let pic = crate::avatar::lookup(avatars, s.avatar.as_deref());
                                     let initials: String = s.name.as_deref().unwrap_or(&s.id).trim_start_matches('@').chars().take(2).collect::<String>().to_uppercase();
-                                    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(20.), egui::Sense::click());
+                                    let line = ui.max_rect().width();
+                                    let width = |text: &str| ui.painter().layout_no_wrap(text.to_owned(), egui::FontId::proportional(BODY), Color32::WHITE).size().x;
+                                    // With its space: egui moves the whole word down when even the space does not fit.
+                                    let word = width(seg.split_inclusive(' ').next().unwrap_or(seg));
+                                    let long = PILL_AVATAR + word > line;
+                                    // The avatar goes to the next line with its name, unless that word fits no line: then it breaks beside the avatar.
+                                    let need = PILL_AVATAR + if long { 2. * PILL_AVATAR } else { word };
+                                    let short = ui.available_size_before_wrap().x < need;
+                                    let cut = line < 160. && width(seg) > 4. * line;
+                                    // Not on an empty line: that would add a blank one.
+                                    let started = if inner_rtl { ui.cursor().right() < ui.max_rect().right() } else { ui.cursor().left() > ui.max_rect().left() };
+                                    if short && started { ui.end_row(); }
+                                    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(PILL_AVATAR), egui::Sense::click());
                                     paint_avatar(ui, rect, &pic, &initials, 9., t);
                                     pill_link(resp, &s.id, link, acts);
-                                    let mut name = egui::Label::new(RichText::new(seg).size(BODY).strong().color(rgb(t.accent))).sense(egui::Sense::click());
+                                    let mut job = egui::text::LayoutJob::simple_singleline(seg.to_owned(), egui::FontId::proportional(BODY), rgb(t.accent));
+                                    job.wrap.break_anywhere = long;
+                                    job.sections[0].format.valign = ui.text_valign();
+                                    let mut name = egui::Label::new(job).wrap_mode(egui::TextWrapMode::Wrap).sense(egui::Sense::click());
                                     // Under 200 pt of timeline, a name longer than the line is cut: egui lets a word broken after the avatar run past it.
-                                    let line = ui.max_rect().width();
-                                    if line < 160. && ui.painter().layout_no_wrap(seg.to_owned(), egui::FontId::proportional(BODY), Color32::WHITE).size().x > 4. * line {
+                                    if cut {
                                         name = name.truncate();
                                     }
                                     pill_link(ui.add(name), &s.id, link, acts);

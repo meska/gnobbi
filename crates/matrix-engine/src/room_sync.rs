@@ -3970,7 +3970,8 @@ fn audio_info(
 }
 
 /// What the links of `html` point at: members here (joined or invited), named as on their bubbles; then the
-/// rooms and other users the client already knows (a user: from a joined DM). Local store only.
+/// joined rooms and other users the client already knows (a user: from a joined DM). Local store only.
+/// A room one is only invited to is not named: whoever invites picks that name.
 async fn mention_senders(
     room: &matrix_sdk::room::Room,
     html: &str,
@@ -4006,7 +4007,7 @@ async fn mention_senders(
                     Ok(id) => client.get_room(&id),
                     Err(_) => client.rooms().into_iter().find(|r| r.canonical_alias().is_some_and(|a| a.as_str() == target)),
                 };
-                let Some(known) = known.filter(|r| matches!(r.state(), RoomState::Joined | RoomState::Invited)) else { continue };
+                let Some(known) = known.filter(|r| r.state() == RoomState::Joined) else { continue };
                 let name = known.display_name().await.ok().map(|n| n.to_string());
                 let sender = crate::history::HistorySender::new(&target, name.as_deref()).with_avatar(room_avatar(&known).await);
                 linked.insert(target, sender);

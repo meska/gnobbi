@@ -5202,8 +5202,10 @@ mod tests {
             session.sidebar = matrix_desktop::Sidebar::connected(AccountId::new(1));
             session.account = Some(AccountId::new(1));
             let scope = |id: &str| RoomScope { account_id: AccountId::new(1), room_id: RoomId::new(id) };
-            for (id, peer) in [("!bot:t.invalid", None), ("!dm:t.invalid", dm.then(|| ghost.to_owned()))] {
-                session.sidebar.apply_diff(RoomListDiff::Upsert(Box::new(RoomSummary { scope: scope(id), name: id.into(), unread: 0, info: RoomInfo { joined_members: 2, dm_user_id: peer, ..Default::default() } })));
+            // With a DM there are also an older one and a newer replaced one: the newest live DM wins.
+            let peer = || dm.then(|| ghost.to_owned());
+            for (id, peer, ts, tombstoned) in [("!bot:t.invalid", None, 9, false), ("!old:t.invalid", peer(), 1, false), ("!dm:t.invalid", peer(), 2, false), ("!dead:t.invalid", peer(), 3, true)] {
+                session.sidebar.apply_diff(RoomListDiff::Upsert(Box::new(RoomSummary { scope: scope(id), name: id.into(), unread: 0, info: RoomInfo { joined_members: 2, dm_user_id: peer, last_event_ts: Some(ts), tombstoned, ..Default::default() } })));
             }
             assert!(session.open_room(&scope("!bot:t.invalid")));
             let mut app = App::new(None, dir.join("root"), None, None, false);
@@ -5227,6 +5229,26 @@ mod tests {
                 assert!(s.card_open());
             }
         }
+    }
+
+    /// A user link given at launch waits for the first room list: the DM may be in it.
+    #[test]
+    fn a_user_link_waits_for_the_first_room_list() {
+        let _only = crate::suspend::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("gnobbi-user-wait-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let dirs = matrix_desktop::AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") };
+        let mut session = Session::start(&dirs, dir.join("root"), None).expect("session");
+        let _ = std::fs::remove_dir_all(&dir);
+        session.sidebar = matrix_desktop::Sidebar::connected(matrix_domain::AccountId::new(1));
+        session.account = Some(matrix_domain::AccountId::new(1));
+        session.sync = None;
+        let mut app = App::new(None, dir.join("root"), None, None, false);
+        app.session = Some(session);
+        app.pending_link = Some((matrix_domain::MatrixLink::User { user_id: "@a:t.invalid".into() }, std::time::Instant::now()));
+        app.open_pending_link();
+        assert!(app.pending_link.is_some());
+        assert!(app.session.as_ref().unwrap().profile.is_none());
     }
 
     /// Link not found after 60 s, account shown with no list yet and no room open: the line is painted in that very frame (not left for the next room), and goes after 6 s.
