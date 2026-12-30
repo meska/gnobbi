@@ -57,7 +57,7 @@ fn error_line(e: CallError) -> &'static str {
         CallError::NoTransport | CallError::ServerUnsupported => i18n::t("Calls are not available on this server"),
         CallError::Audio => i18n::t("Audio unavailable"),
         CallError::Unreachable => i18n::t("Call server unreachable"),
-        CallError::Token | CallError::Keys | CallError::Media => i18n::t("Call failed"),
+        CallError::Token | CallError::Keys | CallError::Media | CallError::Timeout => i18n::t("Call failed"),
         CallError::NotAllowed => i18n::t("You can't call in this room"),
     }
 }

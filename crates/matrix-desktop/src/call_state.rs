@@ -10,6 +10,8 @@ pub use matrix_engine::push::CallFilter;
 
 /// A call nobody else has entered by then ends: the ring lasts 30 s.
 const UNANSWERED: Duration = Duration::from_secs(40);
+/// Signalling, media and (answering) the other one: longer than that and the call is given up.
+const CONNECT_LIMIT: Duration = Duration::from_secs(30);
 /// How long a share that is over or never started is said.
 const SHARE_SAID: Duration = Duration::from_secs(4);
 
@@ -198,6 +200,12 @@ impl Active {
     pub fn group(&self) -> bool {
         self.group
     }
+}
+
+/// When a call still on its way is given up: our media not connected, or (answering) nobody there.
+fn connect_by(c: &Active) -> Option<Instant> {
+    (c.failed.is_none() && c.since.is_none() && !c.unreachable && (!c.connected || c.answering))
+        .then(|| c.started + CONNECT_LIMIT)
 }
 
 /// Who is in the call of a watched room.
@@ -517,6 +525,13 @@ impl Model {
         {
             (c.share, c.share_said) = (Share::Off, None);
         }
+        if let Some(c) = &mut self.call
+            && connect_by(c).is_some_and(|by| now >= by)
+        {
+            tracing::warn!(stage = matrix_domain::call::stage(), answering = c.answering, "call not connected in time");
+            c.failed = Some(CallError::Timeout);
+            return Some(Cmd::Leave { id: c.id });
+        }
         let lonely = self
             .call
             .as_ref()
@@ -536,6 +551,7 @@ impl Model {
             .map(|r| r.until)
             .into_iter()
             .chain(call)
+            .chain(self.call.as_ref().and_then(connect_by))
             .chain(self.call.as_ref().and_then(|c| c.share_said))
             .min()
     }
@@ -901,6 +917,54 @@ mod tests {
     }
 
     #[test]
+    fn a_call_that_does_not_connect_is_given_up_with_an_error() {
+        let late = |m: &mut Model, t: Instant| {
+            assert_eq!(m.deadline(), Some(t + CONNECT_LIMIT));
+            assert_eq!(m.tick(t + CONNECT_LIMIT - Duration::from_secs(1)), None);
+            assert_eq!(m.tick(t + CONNECT_LIMIT), Some(Cmd::Leave { id: 1 }));
+            assert_eq!(m.phase(t + CONNECT_LIMIT), Some(Phase::Failed(CallError::Timeout)));
+            assert!(!m.busy());
+            // What arrives afterwards changes nothing.
+            media(m, 1, CallEvent::Connected, t + CONNECT_LIMIT);
+            media(m, 1, other(true), t + CONNECT_LIMIT);
+            media(m, 1, CallEvent::Ended(None), t + CONNECT_LIMIT);
+            assert_eq!(m.phase(t + CONNECT_LIMIT), Some(Phase::Failed(CallError::Timeout)));
+            assert_eq!((m.tick(t + UNANSWERED), m.deadline()), (None, None));
+        };
+        // Answered, the media never connects.
+        let (mut m, t) = model();
+        ring(&mut m, t);
+        m.answer(t);
+        late(&mut m, t);
+        // Answered after the ring and the call were over: connected, nobody there.
+        let (mut m, t) = model();
+        m.ring_pushed("!r".into(), "$e".into(), t);
+        m.answer(t);
+        media(&mut m, 1, CallEvent::Connected, t);
+        late(&mut m, t);
+        // We call, our media never connects; in a group too.
+        for group in [false, true] {
+            let (mut m, t) = model();
+            m.start("!r".into(), t);
+            if group {
+                m.update(Update::Group { id: 1 }, t);
+            }
+            late(&mut m, t);
+        }
+    }
+
+    #[test]
+    fn hanging_up_while_connecting_leaves_no_error_behind() {
+        let (mut m, t) = model();
+        ring(&mut m, t);
+        m.answer(t);
+        assert_eq!(m.press(Press::End, t), Some(Cmd::Leave { id: 1 }));
+        assert_eq!(m.tick(t + CONNECT_LIMIT), None);
+        media(&mut m, 1, CallEvent::Connected, t + CONNECT_LIMIT);
+        assert_eq!((m.phase(t + CONNECT_LIMIT), m.deadline()), (None, None));
+    }
+
+    #[test]
     fn declined_or_unanswered_ends_our_call() {
         let (mut m, t) = model();
         m.start("!r".into(), t);
@@ -909,9 +973,11 @@ mod tests {
             Some(Cmd::Leave { id: 1 })
         );
         m.start("!r".into(), t);
+        media(&mut m, 2, CallEvent::Connected, t);
         assert_eq!(m.tick(t + UNANSWERED - Duration::from_secs(1)), None);
         assert_eq!(m.tick(t + UNANSWERED), Some(Cmd::Leave { id: 2 }));
         m.start("!r".into(), t);
+        media(&mut m, 3, CallEvent::Connected, t);
         media(&mut m, 3, other(true), t);
         assert_eq!(
             m.update(Update::Declined { id: 3 }, t),

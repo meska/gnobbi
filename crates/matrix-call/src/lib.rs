@@ -820,27 +820,37 @@ async fn run(
     };
 
     let encryption = encrypted.then(|| keys.provider.clone());
-    let (room, events_of_room) = connect(url.clone(), jwt.clone(), encryption.clone())
-        .await
-        .map_err(|error| {
-            tracing::warn!(error = scrub(&error.to_string()), "call SFU not reached");
-            CallError::Unreachable
-        })?;
+    matrix_domain::call::at_stage("SFU connection");
+    // Nobody reads the events any more: the call is given up, and the devices go with it.
+    let connected = tokio::select! {
+        connected = connect(url.clone(), jwt.clone(), encryption.clone()) => connected,
+        () = events.closed() => return Ok(()),
+    };
+    let (room, events_of_room) = connected.map_err(|error| {
+        tracing::warn!(error = scrub(&error.to_string()), "call SFU not reached");
+        CallError::Unreachable
+    })?;
 
     let track = LocalAudioTrack::create_audio_track("microphone", source);
     if muted {
         track.mute();
     }
-    let published = room
-        .local_participant()
-        .publish_track(LocalTrack::Audio(track.clone()), publishing(kbps))
-        .await;
+    matrix_domain::call::at_stage("microphone publication");
+    let us = room.local_participant();
+    let published = tokio::select! {
+        published = us.publish_track(LocalTrack::Audio(track.clone()), publishing(kbps)) => published,
+        () = events.closed() => {
+            let _ = room.close().await;
+            return Ok(());
+        }
+    };
     if let Err(error) = published {
         tracing::warn!(%error, "call microphone not published");
         let _ = room.close().await;
         return Err(CallError::Media);
     }
     keys.use_own(&room);
+    matrix_domain::call::at_stage("waiting for the other participant");
     let _ = events.send(CallEvent::Connected).await;
 
     let participant = |identity: String, joined| {
@@ -1535,6 +1545,24 @@ mod tests {
             events.recv().await,
             Some(CallEvent::Ended(Some(CallError::Unreachable)))
         );
+    }
+
+    /// The call is given up while the SFU does not answer: the media, and the devices it holds, go at once.
+    #[tokio::test]
+    async fn dropping_the_events_stops_a_connection_that_hangs() {
+        let sfu = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = sfu.local_addr().unwrap().port();
+        // Accepts and says nothing, keeping the connections open.
+        std::thread::spawn(move || {
+            let _held: Vec<_> = sfu.incoming().collect();
+        });
+        let (commands, events) = start(pcm());
+        let join = CallCommand::Join { sfu_url: format!("ws://127.0.0.1:{port}"), jwt: "not.a.token".into(), encrypted: false };
+        commands.send(join).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        drop(events);
+        let gone = tokio::time::timeout(Duration::from_secs(2), commands.closed()).await;
+        assert!(gone.is_ok(), "still connecting after the call was given up");
     }
 
     /// On a phone no file holds root certificates: without bundled ones no `wss` SFU is reached.

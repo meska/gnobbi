@@ -1,6 +1,7 @@
 # Changelog
 
 ## Non ancora rilasciato
+- Chiamate: se il collegamento non riesce entro 30 secondi la chiamata si chiude con «Chiamata non riuscita» invece di restare su «Connessione…»; riagganciare durante il collegamento ha effetto subito e libera il microfono.
 - Link a utenti e stanze: nella descrizione della stanza si legge la destinazione, non il testo scelto da chi scrive; i nomi molto lunghi sono tagliati, le stanze a cui si è solo invitati compaiono con l’identificativo e l’avatar della pill resta sulla riga del nome.
 - Nuova chat, Esplora stanze pubbliche, Cerca, inviti e scheda utente: accanto al titolo si vede l’avatar dell’account che entrerà o scriverà.
 - «Esplora stanze pubbliche»: matrixrooms.info, tchncs.de e mozilla.org sono sempre tra i server, insieme a matrix.org.
