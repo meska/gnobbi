@@ -88,6 +88,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     private var rows: [Row] = [], accounts = 0
     private var items: [Item] = [], skipped = 0, loaded = false
     private var chosen: Row?, sentCount = 0, busy = false
+    private var parts: [UIView] = []
     /// The chat of a tapped suggestion, until it is picked (or found to be gone); `suggest` = donations are allowed.
     private var suggested: String?, suggest = false
     private let base = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)?
@@ -123,26 +124,47 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         caption.adjustsFontForContentSizeCategory = true; caption.accessibilityLabel = tr("Caption"); caption.returnKeyType = .done
         caption.addTarget(self, action: #selector(dismissKeyboard), for: .editingDidEndOnExit)
         send.configuration?.title = tr("Send"); send.addTarget(self, action: #selector(doSend), for: .touchUpInside)
-        send.configuration?.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { var a = $0; a.font = .preferredFont(forTextStyle: .headline); return a }
+        send.configuration?.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { [panel] in var a = $0; a.font = .preferredFont(forTextStyle: .headline, compatibleWith: panel.traitCollection); return a }
         spin.hidesWhenStopped = true; spin.accessibilityLabel = tr("Sending")
         panel.axis = .vertical; panel.spacing = 10; panel.isLayoutMarginsRelativeArrangement = true; panel.layoutMargins = UIEdgeInsets(top: 12, left: 16, bottom: 12, right: 16)
         panel.backgroundColor = .secondarySystemBackground; panel.isHidden = true; panel.translatesAutoresizingMaskIntoConstraints = false
+        // Above these sizes the search bar, the panel and the keyboard would leave no room for a whole chat row.
+        view.maximumContentSizeCategory = .accessibilityMedium; panel.maximumContentSizeCategory = .extraExtraExtraLarge
         let go = UIStackView(arrangedSubviews: [send, spin]); go.spacing = 12; go.alignment = .center
-        for v in [head, caption, go] { panel.addArrangedSubview(v) }
-        error.translatesAutoresizingMaskIntoConstraints = false
-        for v in [search, grid!, error, panel] { view.addSubview(v) }
+        parts = [head, caption, go]
+        for v in [error] + parts { panel.addArrangedSubview(v); v.isHidden = true }
+        // The panel lies over the grid and runs down to the sheet's edge; its margins keep the content in the safe area.
+        view.keyboardLayoutGuide.usesBottomSafeArea = false
+        for v in [search, grid!, panel] { view.addSubview(v) }
         let g = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
             bar.topAnchor.constraint(equalTo: g.topAnchor), bar.leadingAnchor.constraint(equalTo: view.leadingAnchor), bar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             search.topAnchor.constraint(equalTo: bar.bottomAnchor), search.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 8), search.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -8),
             grid.topAnchor.constraint(equalTo: search.bottomAnchor), grid.leadingAnchor.constraint(equalTo: view.leadingAnchor), grid.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            error.topAnchor.constraint(equalTo: grid.bottomAnchor, constant: 6), error.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16), error.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-            panel.topAnchor.constraint(equalTo: error.bottomAnchor, constant: 6), panel.leadingAnchor.constraint(equalTo: view.leadingAnchor), panel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            grid.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            panel.leadingAnchor.constraint(equalTo: view.leadingAnchor), panel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             panel.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
         ])
         suggested = (extensionContext?.intent as? INSendMessageIntent)?.conversationIdentifier
         reload()
         loadItems()
+    }
+
+    /// The grid is as tall as the sheet: what the panel or the keyboard covers becomes scroll space, so the last row can be seen whole.
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        panel.layoutIfNeeded()
+        // `center` and `bounds`, not `frame`: the slide-up transform must not count.
+        let edge = panel.center.y + (panel.isHidden ? 1 : -1) * panel.bounds.height / 2
+        let inset = max(0, grid.frame.maxY - edge - grid.safeAreaInsets.bottom)
+        guard abs(inset - grid.contentInset.bottom) > 0.5 else { return }
+        grid.contentInset.bottom = inset; grid.verticalScrollIndicatorInsets.bottom = inset
+        revealChosen()
+    }
+
+    private func revealChosen() {
+        guard let i = grid.indexPathsForSelectedItems?.first, let cell = grid.layoutAttributesForItem(at: i) else { return }
+        grid.scrollRectToVisible(cell.frame, animated: false)
     }
 
     private static func layout(_ t: UITraitCollection) -> UICollectionViewLayout {
@@ -172,7 +194,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         suggested = nil
         if accounts == 0 { show(error: tr("Sign in to Gnobbi first")) }
         grid.reloadData()
-        if let c = chosen, let i = rows.firstIndex(where: { $0.room == c.room && $0.tag == c.tag }) { grid.selectItem(at: IndexPath(item: i, section: 0), animated: false, scrollPosition: []) }
+        if let c = chosen, let i = rows.firstIndex(where: { $0.room == c.room && $0.tag == c.tag }) { grid.selectItem(at: IndexPath(item: i, section: 0), animated: false, scrollPosition: []); view.layoutIfNeeded(); revealChosen() }
     }
 
     func collectionView(_ v: UICollectionView, numberOfItemsInSection s: Int) -> Int { rows.count }
@@ -249,7 +271,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     }
 
     private func updatePanel() {
-        panel.isHidden = chosen == nil
+        for v in parts { v.isHidden = chosen == nil }
         if let first = items.first {
             thumb.image = first.thumb ?? UIImage(systemName: first.symbol); thumb.contentMode = first.thumb == nil ? .center : .scaleAspectFill
             summary.text = items.count == 1 ? first.name : String(format: tr("%d files"), items.count)
@@ -260,6 +282,18 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         else if skipped > 0 { show(error: String(format: tr("%d skipped: too large or not supported"), skipped)) }
         send.isEnabled = chosen != nil && !items.isEmpty && !busy
         panel.accessibilityLabel = chosen.map { String(format: tr("Send to %@"), $0.name) }
+        showPanel()
+    }
+
+    /// The panel is there for a chosen chat or an error; it slides up when it appears.
+    private func showPanel() {
+        let hide = chosen == nil && error.isHidden
+        guard hide != panel.isHidden else { view.setNeedsLayout(); return }
+        panel.isHidden = hide
+        view.setNeedsLayout(); view.layoutIfNeeded()
+        guard !hide, view.window != nil, !UIAccessibility.isReduceMotionEnabled else { return }
+        panel.transform = CGAffineTransform(translationX: 0, y: panel.bounds.height)
+        UIView.animate(withDuration: 0.22, delay: 0, options: .curveEaseOut) { self.panel.transform = .identity }
     }
 
     // MARK: send
@@ -326,8 +360,8 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
 
     private func cleanup() { for i in items { try? FileManager.default.removeItem(at: i.url.deletingLastPathComponent()) } }
 
-    private func show(error text: String) { error.text = text; error.isHidden = false; UIAccessibility.post(notification: .announcement, argument: text) }
-    private func clearError() { error.isHidden = true; error.text = nil }
+    private func show(error text: String) { error.text = text; error.isHidden = false; showPanel(); UIAccessibility.post(notification: .announcement, argument: text) }
+    private func clearError() { error.isHidden = true; error.text = nil; showPanel() }
 
     /// The store passphrase: the app's Keychain item, shared through the keychain access group (same as the notification extension).
     private static func secret(account: String) -> String? {
