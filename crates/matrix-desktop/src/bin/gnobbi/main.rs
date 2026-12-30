@@ -1146,6 +1146,8 @@ impl eframe::App for App {
             CONFIRM.call_once(|| { std::thread::spawn(matrix_desktop::update::startup::confirm_update); });
         }
         if let Some(f) = &mut self.frame_times { f.begin(); }
+        // Before any early return (share page, full screen call): a copied secret is wiped on time on every screen.
+        secret_clip::tick(ui.ctx());
         // Test hook (debug/test-hooks builds only; hooks::var is always Err in release): GNOBBI_EGUI_SLOW_FRAME_MS=<n> makes every frame take n ms longer, to reproduce slow-device bugs.
         static SLOW: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
         let slow = *SLOW.get_or_init(|| matrix_desktop::hooks::var("GNOBBI_EGUI_SLOW_FRAME_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(0));
@@ -1254,7 +1256,7 @@ impl eframe::App for App {
                 // The viewer and the popup menus are on top and close themselves: the panel behind them stays.
                 // A call in full screen takes Esc for itself (in `calls::Video`): what is under it stays.
                 #[cfg(feature = "calls")]
-                let call_has_window = session.call_video.is_full_screen();
+                let call_has_window = session.call_video.is_full_screen() || self.parked.iter().any(|p| p.session.call_video.is_full_screen());
                 #[cfg(not(feature = "calls"))]
                 let call_has_window = false;
                 if !call_has_window && ctx.input(|i| i.key_pressed(egui::Key::Escape))
@@ -3192,7 +3194,6 @@ impl App {
             // Only the shown account's shell reads it; left on, it would send the first tap on this account back to the list.
             p.session.left_open = false;
         }
-        secret_clip::tick(ui.ctx());
         let account = self.session.as_ref().and_then(|s| s.account);
         // Taken here, not inside the `if let`: with no verification service the request must not wait for a later frame.
         let reset_identity = std::mem::take(&mut self.rail.reset_identity);
@@ -4949,6 +4950,45 @@ mod tests {
 
     #[cfg(feature = "calls")]
     #[test]
+    fn escape_on_a_parked_accounts_full_screen_call_leaves_the_shown_account_as_it_was() {
+        use eframe::App as _;
+        let _only = crate::suspend::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (session, dir) = group_session("call-full-own");
+        let (parked, other) = group_session("call-full-parked");
+        let mut app = App::new(None, dir.join("root"), None, None, false);
+        app.session = Some(session);
+        app.parked.push(Parked { root: other.join("other"), session: parked, recorded: true });
+        let ctx = crate::icons::test_context();
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut pass = |app: &mut App, events| {
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280., 800.));
+            let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| { app.logic(ui.ctx(), &mut frame); app.ui(ui, &mut frame); });
+            out.textures_delta.clear();
+        };
+        pass(&mut app, vec![]);
+        app.parked[0].session.call(Some("!g:t.invalid"));
+        app.parked[0].session.call_video.test_picture(&ctx);
+        app.session.as_mut().unwrap().info_open = true;
+        for _ in 0..3 {
+            pass(&mut app, vec![]);
+        }
+        let at = ctx.read_response(egui::Id::new("call-video-full")).expect("the full screen button").rect.center();
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        for events in [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)], vec![], vec![]] {
+            pass(&mut app, events);
+        }
+        assert!(app.parked[0].session.call_video.is_full_screen());
+        pass(&mut app, vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
+        assert!(!app.parked[0].session.call_video.is_full_screen());
+        assert!(app.session.as_ref().unwrap().info_open, "Esc only left the full screen");
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+        let _ = std::fs::remove_dir_all(other);
+    }
+
+    #[cfg(feature = "calls")]
+    #[test]
     fn a_call_in_full_screen_is_alone_on_the_window_and_leaves_the_app_as_it_was() {
         use eframe::App as _;
         use matrix_desktop::call_state::Press;
@@ -4991,6 +5031,10 @@ mod tests {
         assert!(!s.call_video.is_full_screen() && s.info_open && s.calls.model.call.is_some(), "Esc only left the full screen");
         click(&mut pass, &mut app);
         assert!(app.session.as_ref().unwrap().call_video.is_full_screen());
+        // A copied recovery key is still wiped while the call has the window.
+        crate::secret_clip::test_arm();
+        pass(&mut app, vec![]);
+        assert!(!crate::secret_clip::test_armed(), "the clipboard wipe stopped in full screen");
         app.session.as_mut().unwrap().calls.press(Press::End);
         pass(&mut app, vec![]);
         let s = app.session.as_ref().unwrap();

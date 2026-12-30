@@ -277,7 +277,7 @@ impl Video {
         if !self.whole && self.share.is_none() && self.remote.is_none() && self.own.is_none() {
             return;
         }
-        // Android's Back too: in landscape the shell does not see a phone and leaves the key to us.
+        // Android's Back too: in full screen the shell returns before its back swipe, so the key comes here.
         if self.whole && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape) | i.consume_key(egui::Modifiers::NONE, egui::Key::BrowserBack)) {
             self.leave_full_screen();
         }
@@ -308,7 +308,7 @@ impl Video {
             if let Some(share) = &self.share {
                 let at = fit(area, share.size_vec2());
                 let tap = paint(ui, share, at, false, i18n::t("Shared screen"), "call-video-share", Sense::click());
-                if tap.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                if tap.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !self.whole {
                     self.full = !self.full;
                 }
             }
@@ -899,7 +899,6 @@ mod tests {
             crate::mobile::FORCE_TOUCH.set(touch);
             let ctx = context();
             let mut video = watched(&ctx);
-            // Landscape: wider than the one column where the shell takes Back itself.
             let size = vec2(860., 436.);
             press_full(&ctx, &mut video, size, was_full);
             assert!(video.is_full_screen());
@@ -946,6 +945,22 @@ mod tests {
         upload(&ctx, "s", &mut video.share, Some(Some(Picture { width: 160, height: 90, rgba: vec![255; 160 * 90 * 4] })));
         press_full(&ctx, &mut video, vec2(1280., 800.), false);
         assert!(video.is_full_screen());
+    }
+
+    #[test]
+    fn a_tap_on_the_shared_screen_in_full_screen_does_not_change_the_view_behind() {
+        let ctx = context();
+        let mut video = Video::default();
+        upload(&ctx, "s", &mut video.share, Some(Some(Picture { width: 160, height: 90, rgba: vec![255; 160 * 90 * 4] })));
+        let size = vec2(1280., 800.);
+        press_full(&ctx, &mut video, size, false);
+        for events in click(pos2(640., 400.)) {
+            video_frame(&ctx, &mut video, size, true, events);
+        }
+        video_frame(&ctx, &mut video, size, true, key(egui::Key::Escape));
+        assert!(!video.is_full_screen());
+        let left = video_frame(&ctx, &mut video, size, false, vec![]).1;
+        assert!(left >= size.y * 0.54, "back to the chat: {left}");
     }
 
     #[test]
