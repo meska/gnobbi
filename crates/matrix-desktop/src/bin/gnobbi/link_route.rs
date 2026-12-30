@@ -15,11 +15,12 @@ fn holds<'a>(rooms: impl IntoIterator<Item = RoomKey<'a>>, target: &str) -> bool
     rooms.into_iter().any(|(id, aliases)| id == target || aliases.iter().any(|a| a == target))
 }
 
-/// What a tapped link is: a `!id` link that may be a sticker pack (asked first), another room link (opens in the app), or anything else (the browser, or the user's own profile as before).
+/// What a tapped link is: a `!id` link that may be a sticker pack (asked first), another room link (opens in the app), or a user link (their DM or card), or the web.
 #[derive(Debug, PartialEq)]
 pub enum Click {
     Pack(matrix_domain::MatrixLink),
     Room(matrix_domain::MatrixLink),
+    User(matrix_domain::MatrixLink),
     Web,
 }
 
@@ -30,7 +31,8 @@ pub fn click(url: &str) -> Click {
             MatrixLink::Room { target, event: None, .. } if target.starts_with('!') && url.starts_with("https://matrix.to/") => Click::Pack(link),
             _ => Click::Room(link),
         },
-        _ => Click::Web,
+        Ok(link @ MatrixLink::User { .. }) => Click::User(link),
+        Err(_) => Click::Web,
     }
 }
 
@@ -88,7 +90,7 @@ mod tests {
         assert_eq!(click("https://matrix.to/#/!a:s.org/$e?via=s.org"), Click::Room(room("!a:s.org", Some("$e"), &["s.org"])), "with event");
         assert_eq!(click("https://matrix.to/#/#m:s.org/$e"), Click::Room(room("#m:s.org", Some("$e"), &[])));
         assert_eq!(click("matrix:roomid/a:s.org"), Click::Room(room("!a:s.org", None, &[])), "matrix: scheme is no pack candidate");
-        assert_eq!(click("https://matrix.to/#/@u:s.org"), Click::Web, "user links stay as before");
+        assert_eq!(click("https://matrix.to/#/@u:s.org"), Click::User(matrix_domain::MatrixLink::User { user_id: "@u:s.org".into() }), "user links open in the app");
         assert_eq!(click("https://example.org/x"), Click::Web);
     }
 

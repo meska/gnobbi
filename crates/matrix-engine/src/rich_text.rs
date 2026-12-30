@@ -44,8 +44,9 @@ pub enum MentionKind {
     User { sender: HistorySender, me: bool },
     /// The literal «@room», only when the event's `m.mentions.room` is set.
     AtRoom,
-    /// A `matrix.to` link to a room (`#alias` or `!id`).
-    Room,
+    /// A link to a room (or an event in it) or to a user who is not a member here: tapping it follows `url`
+    /// (always a matrix.to one); `sender` names and pictures the target.
+    Link { url: String, sender: HistorySender },
 }
 
 /// A mention in the display text, as a byte range of it.
@@ -59,6 +60,8 @@ pub struct MentionSpan {
 pub struct MentionCtx<'a> {
     /// Members (joined or invited) the body's links point at, by user id.
     pub users: &'a std::collections::HashMap<String, HistorySender>,
+    /// Rooms and non-members the client already knows, by id or alias. None: no link pills (plain text keeps the label).
+    pub linked: Option<&'a std::collections::HashMap<String, HistorySender>>,
     pub me: &'a str,
     pub at_room: bool,
 }
@@ -317,10 +320,7 @@ fn render(nodes: matrix_sdk::ruma::html::Children, verbatim: bool, ctx: &Mention
             "a" => {
                 if let Some((kind, name)) = attr("href").filter(|_| !topic).and_then(|h| mention_of(&h, ctx)) {
                     let start = out.text.len();
-                    match name {
-                        Some(name) => out.text.push_str(&name),
-                        None => out.append(inner(verbatim)),
-                    }
+                    out.text.push_str(&name);
                     if out.text.len() > start {
                         out.mentions.push(MentionSpan { range: start..out.text.len(), kind });
                     }
@@ -333,6 +333,7 @@ fn render(nodes: matrix_sdk::ruma::html::Children, verbatim: bool, ctx: &Mention
                 if let Some(href) = attr("href")
                     && out.text.len() > start
                 {
+                    let href = crate::matrix_link::matrix_to_url(&href).unwrap_or(href);
                     out.links.push(LinkSpan { range: start..out.text.len(), href });
                 }
                 // The target stays visible: a label must not hide where the link goes.
@@ -362,27 +363,31 @@ fn render(nodes: matrix_sdk::ruma::html::Children, verbatim: bool, ctx: &Mention
     out
 }
 
-/// A `matrix.to` link as a mention, with the text the pill shows instead of the sender's label
-/// (users: their bubble name). None = no pill: not parsable, an event, or not a member here.
+/// A matrix.to or `matrix:` link as a mention, with the text the pill shows instead of the sender's label:
+/// it names the target (bubble name, known name, else the id itself). None = no pill: not parsable.
 #[cfg(feature = "sdk")]
-fn mention_of(href: &str, ctx: &MentionCtx) -> Option<(MentionKind, Option<String>)> {
-    use matrix_sdk::ruma::{MatrixToUri, matrix_uri::MatrixId};
-    match MatrixToUri::parse(href).ok()?.id() {
-        MatrixId::User(id) => {
-            let sender = ctx.users.get(id.as_str())?;
-            let name = sender.name.clone().unwrap_or_else(|| sender.id.clone());
-            Some((MentionKind::User { sender: sender.clone(), me: id.as_str() == ctx.me }, Some(name)))
+fn mention_of(href: &str, ctx: &MentionCtx) -> Option<(MentionKind, String)> {
+    use crate::matrix_link::{MatrixLink, matrix_to_url, parse_matrix_link};
+    let shown = |s: &HistorySender| s.name.clone().unwrap_or_else(|| s.id.clone());
+    let target = match parse_matrix_link(href).ok()? {
+        MatrixLink::User { user_id } => {
+            if let Some(sender) = ctx.users.get(&user_id) {
+                return Some((MentionKind::User { sender: sender.clone(), me: user_id == ctx.me }, shown(sender)));
+            }
+            user_id
         }
-        MatrixId::Room(_) | MatrixId::RoomAlias(_) => Some((MentionKind::Room, None)),
-        _ => None,
-    }
+        MatrixLink::Room { target, .. } => target,
+    };
+    let sender = ctx.linked?.get(&target).cloned().unwrap_or_else(|| HistorySender::new(&target, None));
+    let name = shown(&sender);
+    Some((MentionKind::Link { url: matrix_to_url(href)?, sender }, name))
 }
 
 /// Display text and styles of an `org.matrix.custom.html` body.
 #[cfg(feature = "sdk")]
 pub fn from_html(html: &str) -> (String, Vec<StyleSpan>) {
     let users = Default::default();
-    let (text, styles, _) = from_html_mentions(html, &MentionCtx { users: &users, me: "", at_room: false });
+    let (text, styles, _) = from_html_mentions(html, &MentionCtx { users: &users, linked: None, me: "", at_room: false });
     (text, styles)
 }
 
@@ -519,7 +524,7 @@ fn markdown_html(src: &str) -> String {
 #[cfg(feature = "sdk")]
 pub fn topic(plain: &str, html: Option<&str>) -> Topic {
     let users = Default::default();
-    let ctx = MentionCtx { users: &users, me: "", at_room: false };
+    let ctx = MentionCtx { users: &users, linked: None, me: "", at_room: false };
     let rich = html
         .filter(|h| !h.trim().is_empty())
         .map(|h| flatten(h, &ctx, true))
@@ -654,7 +659,7 @@ mod tests {
         for (id, name) in [("@anna:x", "Anna"), ("@me:x", "Io"), ("@bo:x", "Bo (@bo:x)")] {
             users.insert(id.to_owned(), HistorySender::new(id, Some(name)));
         }
-        let (text, _, mentions) = from_html_mentions(html, &MentionCtx { users: &users, me: "@me:x", at_room });
+        let (text, _, mentions) = from_html_mentions(html, &MentionCtx { users: &users, linked: Some(&Default::default()), me: "@me:x", at_room });
         let shown = mentions.into_iter().map(|m| (text[m.range].to_owned(), m.kind)).collect();
         (text, shown)
     }
@@ -678,14 +683,40 @@ mod tests {
     }
 
     #[test]
-    fn rooms_are_pills_and_unknown_targets_fall_back_to_their_label() {
+    fn rooms_and_strangers_are_link_pills_and_unparsable_links_keep_their_label() {
         let (text, shown) = pills(
             "<a href=\"https://matrix.to/#/#sala:x\">#sala:x</a> <a href=\"https://matrix.to/#/@ghost:x\">@Ghost</a> \
              <a href=\"https://matrix.to/#/!r:x/$e:x\">msg</a> <a href=\"https://matrix.to/#/nonsense\">@Rotto</a>",
             false,
         );
-        assert_eq!(text, "#sala:x @Ghost msg @Rotto");
-        assert_eq!(shown, [("#sala:x".into(), MentionKind::Room)]);
+        assert_eq!(text, "#sala:x @ghost:x !r:x @Rotto");
+        let link = |url: &str, id: &str| MentionKind::Link { url: url.into(), sender: HistorySender::new(id, None) };
+        assert_eq!(
+            shown,
+            [
+                ("#sala:x".into(), link("https://matrix.to/#/#sala:x", "#sala:x")),
+                ("@ghost:x".into(), link("https://matrix.to/#/@ghost:x", "@ghost:x")),
+                ("!r:x".into(), link("https://matrix.to/#/!r:x/$e:x", "!r:x")),
+            ]
+        );
+    }
+
+    #[test]
+    fn links_to_non_members_and_matrix_uris_are_tappable_pills() {
+        // The reply of a bridge bot: the contact's ghost is not in this room, then the portal room.
+        let (text, shown) = pills(
+            "<code>lid-1</code> / <a href=\"https://matrix.to/#/@wa_lid-1:x\">+39 1</a>: <a href=\"https://matrix.to/#/!p:x?via=x\">+39 1</a>",
+            false,
+        );
+        assert_eq!(text, "lid-1 / @wa_lid-1:x: !p:x", "the pill names the target, never the sender's label");
+        assert_eq!(shown.len(), 2);
+        let (text, shown) = pills(
+            "<a href=\"matrix:u/ghost:x\">a</a> <a href=\"matrix:r/sala:x\">b</a> <a href=\"matrix:u/anna:x\">c</a> \
+             <a href=\"https://matrix.to/#/!r:x/$e:x\">msg</a>",
+            false,
+        );
+        assert_eq!(text, "@ghost:x #sala:x Anna !r:x");
+        assert_eq!(shown.len(), 4);
     }
 
     #[test]
@@ -798,7 +829,7 @@ mod tests {
     // Limits of `flatten`: HTML past them is REFUSED (empty text, no spans, no mentions), so every caller shows the plain body.
     fn refused(html: &str) -> bool {
         let users = Default::default();
-        let (text, spans, mentions) = from_html_mentions(html, &MentionCtx { users: &users, me: "", at_room: false });
+        let (text, spans, mentions) = from_html_mentions(html, &MentionCtx { users: &users, linked: None, me: "", at_room: false });
         text.trim().is_empty() && spans.is_empty() && mentions.is_empty()
     }
 

@@ -802,7 +802,7 @@ impl DemoHistory {
         self.events.iter().rev().flat_map(|e| {
             let latest = e.thread.as_ref().and_then(|t| t.latest_sender.as_ref());
             let pills = e.mentions.iter().filter_map(|m| match &m.kind {
-                matrix_engine::rich_text::MentionKind::User { sender, .. } => Some(sender),
+                matrix_engine::rich_text::MentionKind::User { sender, .. } | matrix_engine::rich_text::MentionKind::Link { sender, .. } => Some(sender),
                 _ => None,
             });
             e.sender.iter().chain(latest).chain(pills).filter_map(|s| s.avatar.as_deref())

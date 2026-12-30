@@ -62,6 +62,15 @@ pub fn parse_matrix_link(raw: &str) -> Result<MatrixLink, LinkError> {
     Ok(link)
 }
 
+/// The `https://matrix.to` form of a `matrix:` or matrix.to link that parses; None for anything else.
+pub fn matrix_to_url(raw: &str) -> Option<String> {
+    parse_matrix_link(raw).ok()?;
+    if raw.starts_with(MATRIX_TO) {
+        return Some(raw.to_owned());
+    }
+    MatrixUri::parse(raw).ok().map(|uri| MatrixToUri::from(uri).to_string())
+}
+
 fn room(target: String, via: Vec<String>, event: Option<String>) -> MatrixLink {
     MatrixLink::Room { target, via, event }
 }
