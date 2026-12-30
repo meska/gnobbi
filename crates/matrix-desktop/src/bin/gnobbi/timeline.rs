@@ -502,6 +502,39 @@ mod tests {
         (at.is_some(), acts.open_previous)
     }
 
+    /// The pill of a link (not a member, or a room) is pressable and hands its link to the app, not to the member card.
+    #[test]
+    fn a_link_pill_opens_its_link() {
+        use matrix_domain::{AccountId, RoomId, RoomScope};
+        use matrix_engine::{history::{HistoryEvent, HistorySender}, rich_text::{MentionKind, MentionSpan}};
+        let ctx = crate::icons::test_context();
+        let (text, url) = ("@ghost:t.invalid", "https://matrix.to/#/@ghost:t.invalid");
+        let row = HistoryEvent {
+            forwarded: false, poll: None, location: None, redacted: false, event_id: matrix_domain::EventId::new("$e:t.invalid"), body: text.into(),
+            outgoing: false, timestamp_ms: 0, sender: HistorySender::new("@bot:t.invalid", Some("Bot")), video: None, audio: None, styles: Vec::new(),
+            mentions: vec![MentionSpan { range: 0..text.len(), kind: MentionKind::Link { url: url.into(), sender: HistorySender::new(text, None) } }],
+            highlighted: false, thread: None, thread_root: None, reply_to: None, status: false, status_row: None,
+            reactions: Vec::new(), utd: false, attachment_name: None, attachment_size: None, media: None,
+        };
+        let mut history = matrix_desktop::DemoHistory::new(RoomScope { account_id: AccountId::new(1), room_id: RoomId::new("!bot:t.invalid") }, 0);
+        history.prepend_server(vec![row]);
+        let (mut heights, pictures, avatars, readers) = (super::Heights::default(), Default::default(), Default::default(), Default::default());
+        let mut frame = |events: Vec<egui::Event>, acts: &mut super::Acts| {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500., 600.))), events, ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| { super::show(ui, 0, history.events(), &history, &mut heights, &pictures, &avatars, acts, 2, &readers, &matrix_desktop::LIGHT, None, None); });
+            out.textures_delta.clear();
+            out.shapes.iter().find_map(|c| match &c.shape { egui::epaint::Shape::Text(t) if t.galley.text() == text => Some(t.visual_bounding_rect().center()), _ => None })
+        };
+        let mut acts = super::Acts::default();
+        let mut at = None;
+        for _ in 0..4 { at = frame(Vec::new(), &mut acts); }
+        let at = at.expect("pill painted");
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        for events in [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)], Vec::new()] { frame(events, &mut acts); }
+        assert_eq!(acts.open_link.as_ref().map(|u| u.as_str()), Some(url));
+        assert_eq!(acts.profile, None);
+    }
+
     /// Only the thread roots near the view are reported: their counts are the ones asked to the server.
     #[test]
     fn only_thread_roots_on_screen_are_reported() {
@@ -1406,6 +1439,16 @@ fn sender_link(resp: egui::Response, user: &str, name: Option<&str>, acts: &mut 
     resp
 }
 
+/// A pill: a member opens their card; a link pill follows its link (DM, card or room).
+fn pill_link(resp: egui::Response, id: &str, link: Option<&str>, acts: &mut Acts) {
+    let Some(url) = link else {
+        sender_link(resp, id, None, acts);
+        return;
+    };
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, id));
+    if crate::metrics::clickable(resp).clicked() { acts.open_link = matrix_desktop::SafeWebUrl::parse(url); }
+}
+
 /// Round avatar of `size` (see `crate::avatar::paint`).
 fn avatar(ui: &mut egui::Ui, size: f32, pic: &crate::avatar::Avatar, initials: &str, font: f32, t: &DesignTokens) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::hover());
@@ -2203,7 +2246,11 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                 } else if !e.text.is_empty() {
                     let y = ui.cursor().top();
                     let mut pills: Vec<_> = matrix_desktop::mention_gaps::fitting(&e.text, &e.mentions)
-                        .filter_map(|m| match &m.kind { matrix_engine::rich_text::MentionKind::User { sender, .. } => Some((m.range.clone(), sender)), _ => None })
+                        .filter_map(|m| match &m.kind {
+                            matrix_engine::rich_text::MentionKind::User { sender, .. } => Some((m.range.clone(), (sender, None))),
+                            matrix_engine::rich_text::MentionKind::Link { url, sender } => Some((m.range.clone(), (sender, Some(url.as_str())))),
+                            matrix_engine::rich_text::MentionKind::AtRoom => None,
+                        })
                         .collect();
                     pills.sort_by_key(|(r, _)| r.start);
                     let mut at = 0;
@@ -2211,26 +2258,26 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                     let parts = link_parts(&e.text);
                     if !pills.is_empty() || parts.iter().any(|(_, url)| url.is_some()) {
                         // Segments between pills keep their links; a pill is avatar + accent name, as in the GPUI client.
-                        let mut segs: Vec<(&str, Option<&matrix_engine::history::HistorySender>)> = Vec::new();
+                        let mut segs: Vec<(&str, Option<(&matrix_engine::history::HistorySender, Option<&str>)>)> = Vec::new();
                         let mut from = 0;
                         for (r, s) in &pills { segs.push((&e.text[from..r.start], None)); segs.push((&e.text[r.clone()], Some(*s))); from = r.end; }
                         segs.push((&e.text[from..], None));
                         let tail = crate::dir::wrapped(ui, inner_rtl, |ui| {
                             ui.spacing_mut().item_spacing.x = 0.;
                             for (seg, who) in segs {
-                                if let Some(s) = who {
+                                if let Some((s, link)) = who {
                                     let pic = crate::avatar::lookup(avatars, s.avatar.as_deref());
                                     let initials: String = s.name.as_deref().unwrap_or(&s.id).trim_start_matches('@').chars().take(2).collect::<String>().to_uppercase();
                                     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(20.), egui::Sense::click());
                                     paint_avatar(ui, rect, &pic, &initials, 9., t);
-                                    sender_link(resp, &s.id, None, acts);
+                                    pill_link(resp, &s.id, link, acts);
                                     let mut name = egui::Label::new(RichText::new(seg).size(BODY).strong().color(rgb(t.accent))).sense(egui::Sense::click());
                                     // Under 200 pt of timeline, a name longer than the line is cut: egui lets a word broken after the avatar run past it.
                                     let line = ui.max_rect().width();
                                     if line < 160. && ui.painter().layout_no_wrap(seg.to_owned(), egui::FontId::proportional(BODY), Color32::WHITE).size().x > 4. * line {
                                         name = name.truncate();
                                     }
-                                    sender_link(ui.add(name), &s.id, None, acts);
+                                    pill_link(ui.add(name), &s.id, link, acts);
                                     continue;
                                 }
                                 for (text, url) in link_parts(seg) {

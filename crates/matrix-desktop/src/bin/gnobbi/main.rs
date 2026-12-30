@@ -1460,6 +1460,7 @@ impl eframe::App for App {
         if let Some(url) = self.pending_web.take() {
             match link_route::click(url.as_str()) {
                 link_route::Click::Web => self.pending_web = Some(url),
+                link_route::Click::User(l) => self.pending_link = Some((l, std::time::Instant::now())),
                 click => {
                     let pack = matches!(click, link_route::Click::Pack(_)) && self.session.as_mut().is_some_and(|s| s.stickers.open_link(&url));
                     if let (false, link_route::Click::Pack(l) | link_route::Click::Room(l)) = (pack, click) { self.pending_link = Some((l, std::time::Instant::now())); }
@@ -1579,9 +1580,17 @@ impl App {
                 }
             }
             MatrixLink::User { user_id } => {
-                if let Some(s) = &mut self.session {
-                    s.info_open = true;
-                    s.open_profile(user_id.clone());
+                let Some(s) = &self.session else { return };
+                let dm = s.sidebar.rooms().iter()
+                    .filter(|r| !r.info.tombstoned && r.info.dm_user_id.as_deref() == Some(user_id.as_str()))
+                    .max_by_key(|r| r.info.last_event_ts)
+                    .map(|r| r.scope.room_id.as_str().to_owned());
+                if let Some(room) = dm {
+                    self.select_link_room(&room, None);
+                } else if !timed_out && !link_route::list_loaded(!s.sidebar.rooms().is_empty(), s.sync) {
+                    return; // a link given at launch: the DM may not be listed yet
+                } else if let Some(s) = &mut self.session {
+                    s.open_profile_from_chat(user_id.clone());
                 }
             }
         }
@@ -5045,6 +5054,50 @@ mod tests {
         app.session.as_mut().unwrap().answer_event(Err(matrix_engine::date_jump::DateError::NoMessage));
         let shown = texts(&mut app);
         assert!(shown.iter().any(|t| t == i18n::t("Message not available")), "the miss is silent: {shown:?}");
+    }
+
+    /// A tapped user link opens the DM with that user when there is one, else their card.
+    #[test]
+    fn a_user_link_opens_the_dm_else_the_card() {
+        use eframe::App as _;
+        use matrix_domain::{AccountId, RoomId, RoomScope};
+        use matrix_engine::{RoomInfo, RoomListDiff, RoomSummary};
+        let _only = crate::suspend::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let ghost = "@wa_lid-1:t.invalid";
+        for (dm, link) in [(true, "https://matrix.to/#/@wa_lid-1:t.invalid"), (false, "https://matrix.to/#/@wa_lid-1:t.invalid")] {
+            let dir = std::env::temp_dir().join(format!("gnobbi-user-link-{dm}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            let dirs = matrix_desktop::AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") };
+            let mut session = Session::start(&dirs, dir.join("root"), None).expect("session");
+            let _ = std::fs::remove_dir_all(&dir);
+            session.sidebar = matrix_desktop::Sidebar::connected(AccountId::new(1));
+            session.account = Some(AccountId::new(1));
+            let scope = |id: &str| RoomScope { account_id: AccountId::new(1), room_id: RoomId::new(id) };
+            for (id, peer) in [("!bot:t.invalid", None), ("!dm:t.invalid", dm.then(|| ghost.to_owned()))] {
+                session.sidebar.apply_diff(RoomListDiff::Upsert(Box::new(RoomSummary { scope: scope(id), name: id.into(), unread: 0, info: RoomInfo { joined_members: 2, dm_user_id: peer, ..Default::default() } })));
+            }
+            assert!(session.open_room(&scope("!bot:t.invalid")));
+            let mut app = App::new(None, dir.join("root"), None, None, false);
+            app.session = Some(session);
+            app.pending_web = matrix_desktop::SafeWebUrl::parse(link);
+            let ctx = crate::icons::test_context();
+            let mut frame = eframe::Frame::_new_kittest();
+            for _ in 0..3 {
+                let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280., 800.));
+                let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| app.ui(ui, &mut frame));
+                out.textures_delta.clear();
+            }
+            assert!(app.pending_web.is_none(), "no browser question");
+            let s = app.session.as_ref().unwrap();
+            let shown = s.sidebar.selected().map(|r| r.scope.room_id.as_str().to_owned());
+            let card = s.profile.as_ref().map(|(id, _)| id.as_str());
+            if dm {
+                assert_eq!((shown.as_deref(), card), (Some("!dm:t.invalid"), None));
+            } else {
+                assert_eq!((shown.as_deref(), card), (Some("!bot:t.invalid"), Some(ghost)));
+                assert!(s.card_open());
+            }
+        }
     }
 
     /// Link not found after 60 s, account shown with no list yet and no room open: the line is painted in that very frame (not left for the next room), and goes after 6 s.

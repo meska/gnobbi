@@ -68,7 +68,7 @@ async fn room_of(c: &Client, id: &OwnedRoomId) -> Room {
     }
 }
 
-/// «text» of each pill and what it stands for: me, other:<id>, @room, room.
+/// «text» of each pill and what it stands for: me, other:<id>, @room, link:<id>.
 fn pills(e: &HistoryEvent) -> Vec<(String, String)> {
     e.mentions
         .iter()
@@ -77,7 +77,7 @@ fn pills(e: &HistoryEvent) -> Vec<(String, String)> {
                 MentionKind::User { sender, me: true } => format!("me:{}", sender.id),
                 MentionKind::User { sender, me: false } => format!("other:{}", sender.id),
                 MentionKind::AtRoom => "@room".to_owned(),
-                MentionKind::Room => "room".to_owned(),
+                MentionKind::Link { sender, .. } => format!("link:{}", sender.id),
             };
             (e.body[m.range.clone()].to_owned(), kind)
         })
@@ -240,13 +240,13 @@ fn mention_pills_received_and_sent() {
         let e = find(&all, &at_room_no_html);
         check("at_room_plain_body_with_flag", pills(e) == [("@room".into(), "@room".into())], format!("{:?}", pills(e)));
         let e = find(&all, &room);
-        check("room_link", pills(e).len() == 1 && pills(e)[0].1 == "room" && !e.highlighted, format!("{:?} hl={}", pills(e), e.highlighted));
+        check("room_link", pills(e).len() == 1 && pills(e)[0].1 == format!("link:{room_link}") && !e.highlighted, format!("{:?} hl={}", pills(e), e.highlighted));
         let e = find(&all, &not_member);
-        check("user_not_in_room_is_text", pills(e).is_empty() && e.body.contains("Fantasma"), format!("{:?} body={:?}", pills(e), e.body));
+        check("user_not_in_room_is_a_link_pill_named_by_id", pills(e) == [(ghost.clone(), format!("link:{ghost}"))] && !e.body.contains("Fantasma"), format!("{:?} body={:?}", pills(e), e.body));
         let e = find(&all, &no_mentions);
         check("link_without_m_mentions_is_pill_not_highlighted", pills(e).len() == 1 && !e.highlighted, format!("{:?} hl={}", pills(e), e.highlighted));
         let e = find(&all, &event_link);
-        check("event_link_is_text", pills(e).is_empty() && e.body.contains("qui"), format!("{:?} body={:?}", pills(e), e.body));
+        check("event_link_is_a_link_pill", pills(e).len() == 1 && pills(e)[0].1 == format!("link:{room_id}") && !e.body.contains("qui"), format!("{:?} body={:?}", pills(e), e.body));
         let e = find(&all, &at_name);
         check("at_name_without_link_is_text", pills(e).is_empty() && e.body.contains("@Alice QA"), format!("{:?}", pills(e)));
         let e = find(&all, &malformed);
@@ -262,7 +262,7 @@ fn mention_pills_received_and_sent() {
         let e = find(&all, &own_at_room);
         check("composer_at_room_typed_is_text", e.outgoing && pills(e).is_empty(), format!("{:?}", pills(e)));
         let e = find(&all, &own_room_link);
-        check("composer_room_link_pill", e.outgoing && pills(e).len() == 1 && pills(e)[0].1 == "room", format!("{:?} body={:?}", pills(e), e.body));
+        check("composer_room_link_pill", e.outgoing && pills(e).len() == 1 && pills(e)[0].1 == format!("link:{room_link}"), format!("{:?} body={:?}", pills(e), e.body));
         // What went on the wire for the composer's user mention.
         let raw = ra.event(&OwnedEventId::try_from(own_other.as_str()).unwrap(), None).await.unwrap();
         let v: serde_json::Value = serde_json::from_str(raw.raw().json().get()).unwrap();
@@ -276,13 +276,13 @@ fn mention_pills_received_and_sent() {
         let started = Instant::now();
         let after = loop {
             let all = events(&sync, &mut views, &scope, &sent).await;
-            if pills(find(&all, &me_and_other)).len() == 1 || started.elapsed() > Duration::from_secs(40) {
+            if pills(find(&all, &me_and_other)).iter().any(|p| p.1.starts_with("link:")) || started.elapsed() > Duration::from_secs(40) {
                 break all;
             }
             tokio::time::sleep(Duration::from_millis(300)).await;
         };
         let e = find(&after, &me_and_other);
-        check("left_user_pill_becomes_text", pills(e).len() == 1 && matches!(e.mentions[0].kind, MentionKind::User { me: true, .. }), format!("{:?}", pills(e)));
+        check("left_user_pill_becomes_link", pills(e).len() == 2 && matches!(e.mentions[0].kind, MentionKind::User { me: true, .. }) && matches!(e.mentions[1].kind, MentionKind::Link { .. }), format!("{:?}", pills(e)));
         let name_now = find(&after, &bubble).sender.name.clone();
         let own_now = find(&after, &own_other);
         check("name_unique_after_leave_pill_equals_bubble", name_now.as_deref() == Some("Sam") && pills(own_now).first().map(|p| p.0.as_str()) == Some("Sam"), format!("bubble={name_now:?} pill={:?}", pills(own_now)));

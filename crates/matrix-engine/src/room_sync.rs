@@ -3967,27 +3967,51 @@ fn audio_info(
     }
 }
 
-/// Members (joined or invited) that the `matrix.to` user links of `html` point at, named as on their bubbles.
+/// What the links of `html` point at: members here (joined or invited), named as on their bubbles; then the
+/// rooms and other users the client already knows (a user: from a joined DM). Local store only.
 async fn mention_senders(
     room: &matrix_sdk::room::Room,
     html: &str,
-) -> std::collections::HashMap<String, crate::history::HistorySender> {
-    use matrix_sdk::ruma::{MatrixToUri, events::room::member::MembershipState, matrix_uri::MatrixId};
-    let mut out = std::collections::HashMap::new();
-    // shortcut: at most 32 links per message are looked up, the rest stay plain text.
-    for part in html.split("https://matrix.to/#/").skip(1).take(32) {
-        let raw: String = part.chars().take_while(|c| !"\"'<> ".contains(*c)).collect();
-        let Ok(uri) = MatrixToUri::parse(&format!("https://matrix.to/#/{raw}")) else { continue };
-        let MatrixId::User(id) = uri.id() else { continue };
-        if out.contains_key(id.as_str()) {
-            continue;
-        }
-        let Some(member) = room.get_member_no_sync(id).await.ok().flatten() else { continue };
-        if matches!(member.membership(), MembershipState::Join | MembershipState::Invite) {
-            out.insert(id.to_string(), history_sender(room, id).await);
+) -> (
+    std::collections::HashMap<String, crate::history::HistorySender>,
+    std::collections::HashMap<String, crate::history::HistorySender>,
+) {
+    use crate::matrix_link::{MatrixLink, parse_matrix_link};
+    use matrix_sdk::{RoomState, ruma::{RoomId, UserId, events::room::member::MembershipState}};
+    let (mut members, mut linked) = (std::collections::HashMap::new(), std::collections::HashMap::new());
+    let present = |m: &matrix_sdk::room::RoomMember| matches!(m.membership(), MembershipState::Join | MembershipState::Invite);
+    let client = room.client();
+    // shortcut: at most 32 links per message are looked up, the rest show their id.
+    for (at, _) in html.match_indices("https://matrix.to/#/").chain(html.match_indices("matrix:")).take(32) {
+        let raw: String = html[at..].chars().take_while(|c| !"\"'<> ".contains(*c)).collect();
+        let Ok(link) = parse_matrix_link(&raw.replace("&amp;", "&")) else { continue };
+        match link {
+            MatrixLink::User { user_id } => {
+                let Ok(id) = UserId::parse(&user_id) else { continue };
+                if room.get_member_no_sync(&id).await.ok().flatten().is_some_and(|m| present(&m)) {
+                    members.insert(user_id, history_sender(room, &id).await);
+                    continue;
+                }
+                for dm in client.get_dm_rooms(&id).filter(|r| r.state() == RoomState::Joined) {
+                    if dm.get_member_no_sync(&id).await.ok().flatten().is_some_and(|m| present(&m)) {
+                        linked.insert(user_id, history_sender(&dm, &id).await);
+                        break;
+                    }
+                }
+            }
+            MatrixLink::Room { target, .. } => {
+                let known = match RoomId::parse(&target) {
+                    Ok(id) => client.get_room(&id),
+                    Err(_) => client.rooms().into_iter().find(|r| r.canonical_alias().is_some_and(|a| a.as_str() == target)),
+                };
+                let Some(known) = known.filter(|r| matches!(r.state(), RoomState::Joined | RoomState::Invited)) else { continue };
+                let name = known.display_name().await.ok().map(|n| n.to_string());
+                let sender = crate::history::HistorySender::new(&target, name.as_deref()).with_avatar(room_avatar(&known).await);
+                linked.insert(target, sender);
+            }
         }
     }
-    out
+    (members, linked)
 }
 
 /// Row text, styles and mention pills of a message: its sanitized HTML body when the sender gave
@@ -4004,8 +4028,8 @@ async fn message_rich(
         _ => None,
     };
     if let Some(f) = formatted.filter(|f| f.format == MessageFormat::Html) {
-        let users = mention_senders(room, &f.body).await;
-        let ctx = crate::rich_text::MentionCtx { users: &users, me: room.own_user_id().as_str(), at_room };
+        let (users, linked) = mention_senders(room, &f.body).await;
+        let ctx = crate::rich_text::MentionCtx { users: &users, linked: Some(&linked), me: room.own_user_id().as_str(), at_room };
         let (text, styles, mentions) = crate::rich_text::from_html_mentions(&f.body, &ctx);
         if !text.trim().is_empty() {
             return (text, styles, mentions);
@@ -4079,8 +4103,8 @@ async fn caption_rich(
     use matrix_sdk::ruma::events::room::message::MessageFormat;
     let (plain, formatted) = caption_sources(msgtype);
     if let Some(f) = formatted.filter(|f| f.format == MessageFormat::Html) {
-        let users = mention_senders(room, &f.body).await;
-        let ctx = crate::rich_text::MentionCtx { users: &users, me: room.own_user_id().as_str(), at_room };
+        let (users, linked) = mention_senders(room, &f.body).await;
+        let ctx = crate::rich_text::MentionCtx { users: &users, linked: Some(&linked), me: room.own_user_id().as_str(), at_room };
         let (text, styles, mentions) = crate::rich_text::from_html_mentions(&f.body, &ctx);
         if !text.trim().is_empty() {
             return (text, styles, mentions);
