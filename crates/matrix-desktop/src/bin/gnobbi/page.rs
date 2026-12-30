@@ -47,7 +47,12 @@ pub fn show(ctx: &egui::Context, id: &'static str, t: &DesignTokens, body: impl 
         }
     } else {
         let frame = egui::Frame::popup(&ctx.style_of(ctx.theme())).fill(rgb(t.surface)).stroke(egui::Stroke::NONE).corner_radius(12).inner_margin(egui::Margin::same(margin));
-        closed |= egui::Modal::new(egui::Id::unique(id)).frame(frame).show(ctx, |ui| crate::dir::scope(ui, body)).should_close();
+        let room = ctx.content_rect().height() - 2. * f32::from(margin) - 16.;
+        closed |= egui::Modal::new(egui::Id::unique(id)).frame(frame).show(ctx, |ui| {
+            // An area offers its content the size it had last frame: a card opened on one line would keep a later list that short.
+            ui.set_max_height(room);
+            crate::dir::scope(ui, body);
+        }).should_close();
     }
     closed
 }

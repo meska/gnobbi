@@ -308,6 +308,28 @@ fn panel(ui: &mut egui::Ui, e: &mut Explore, t: &DesignTokens, no_request: bool,
     add
 }
 
+/// The shell around the panel: a full page in one column, a card on a wide window. True when the user closed it.
+fn window(ctx: &egui::Context, t: &DesignTokens, body: impl FnOnce(&mut egui::Ui)) -> bool {
+    let mut closed = false;
+    let dismissed = crate::page::show(ctx, "explore", t, |ui| {
+        let mut content = |ui: &mut egui::Ui| {
+            closed = crate::page::head(ui, i18n::t("Explore public rooms"), i18n::t("Close"), t, |_| {});
+            ui.add_space(8.);
+            body(ui);
+        };
+        if crate::layout::compact(ui.ctx()) {
+            content(ui);
+            return;
+        }
+        // It opens in proportion to the app window; the corner resizes it.
+        let screen = ui.ctx().content_rect().size();
+        let max = screen - Vec2::splat(2. * f32::from(crate::metrics::PAGE_MARGIN) + 16.);
+        let size = Vec2::new((screen.x * 0.55).clamp(460., 720.), screen.y * 0.8).min(max);
+        egui::Resize::default().id_salt("explore-size").default_size(size).min_size(Vec2::new(360., 320.).min(max)).max_size(max).with_stroke(false).show(ui, content);
+    });
+    closed || dismissed
+}
+
 pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens, dirs: Option<&matrix_desktop::AppDirs>) {
     let Some(mut e) = s.explore.take() else { return };
     if e.fresh && let (Some(d), Some(a)) = (dirs, e.account) {
@@ -323,11 +345,7 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens, dirs: Option
     let mut click: Option<(DirectoryRoom, Action)> = None;
     let mut more = false;
     let mut add = false;
-    let mut closed = false;
-    let dismissed = crate::page::show(ctx, "explore", t, |ui| {
-        if !crate::layout::compact(ui.ctx()) { ui.set_width(crate::dir::fit(ui, 460.)); }
-        closed = crate::page::head(ui, i18n::t("Explore public rooms"), i18n::t("Close"), t, |_| {});
-        ui.add_space(8.);
+    let closed = window(ctx, t, |ui| {
         add = panel(ui, &mut e, t, request.is_none(), |ui, e| {
             let line = |ui: &mut egui::Ui, text: &str, color: u32| {
                 ui.label(egui::RichText::new(text).color(rgb(color)));
@@ -360,7 +378,7 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens, dirs: Option
             }
         });
     });
-    open &= !closed && !dismissed;
+    open &= !closed;
     if let Some((room, act)) = click {
         let scope = s.sidebar.rooms().iter().find(|r| r.scope.room_id.as_str() == room.room_id).map(|r| r.scope.clone());
         match (act, scope) {
@@ -398,9 +416,7 @@ fn scroll_rows(ui: &mut egui::Ui, len: usize, more: More, asked: &mut Option<usi
         *asked = None; // loading, failed or last page: the request is answered or none is wanted
     }
     let mut retry = false;
-    // a phone gives the list the rest of the panel; a desktop window keeps its 380 pt cap
-    let height = if crate::mobile::phone(ui.ctx()) { ui.available_height() } else { 380. };
-    let out = egui::ScrollArea::vertical().max_height(height).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible).show(ui, |ui| {
+    let out = egui::ScrollArea::vertical().max_height(ui.available_height()).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible).show(ui, |ui| {
         body(ui);
         match more {
             More::Loading => {
@@ -1060,10 +1076,81 @@ mod tests {
             } else {
                 assert!((star.center().y - combo.center().y).abs() < 1., "{w}x{h}: star {star:?} not on the picker's row {combo:?}");
                 assert!((rooms.center().y - combo.center().y).abs() < 1. && (spaces.center().y - combo.center().y).abs() < 1., "{w}x{h}: tabs {rooms:?} {spaces:?} not on the picker's row {combo:?}");
-                assert!((list - 380.).abs() < 1., "{w}x{h}: a desktop list keeps its 380 pt, got {list}");
+                assert!(bottom >= h - 100. && list > 380., "{w}x{h}: a desktop list takes the rest too, it stops at {bottom} with {list}");
             }
             assert!(list > 0. && bottom <= h, "{w}x{h}: list height {list}, ends at {bottom}");
         }
+    }
+
+    /// The real shell and panel on a wide window: (card, visible list height). `rows` = 0 is the «Searching» line.
+    fn card(ctx: &egui::Context, screen: egui::Vec2, rows: usize, events: Vec<egui::Event>) -> (egui::Rect, f32) {
+        let mut e = typed(Some(1), "x.org");
+        e.fresh = false;
+        let (mut list, mut asked) = (0., None);
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)), events, ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| {
+            window(ui.ctx(), &matrix_desktop::DARK, |ui| {
+                panel(ui, &mut e, &matrix_desktop::DARK, false, |ui, _| {
+                    if rows == 0 {
+                        ui.label("Searching");
+                        return;
+                    }
+                    scroll_rows(ui, rows, More::None, &mut asked, &matrix_desktop::DARK, |ui| {
+                        list = ui.clip_rect().height();
+                        for _ in 0..rows {
+                            ui.allocate_exact_size(egui::vec2(100., ROW), Sense::hover());
+                        }
+                    });
+                });
+            });
+        });
+        out.textures_delta.clear();
+        (ctx.memory(|m| m.area_rect(egui::Id::unique("explore"))).unwrap_or(egui::Rect::NOTHING), list)
+    }
+
+    /// The card opens on the «Searching» line, then the rows arrive: it must be as tall as the app window allows, not as that first line.
+    #[test]
+    fn a_desktop_card_is_tall_when_the_rows_arrive_after_it_opened() {
+        for screen in [egui::vec2(1280., 800.), egui::vec2(1600., 1000.), egui::vec2(900., 600.)] {
+            let ctx = crate::icons::test_context();
+            for _ in 0..4 {
+                card(&ctx, screen, 0, vec![]);
+            }
+            let mut got = (egui::Rect::NOTHING, 0.);
+            for _ in 0..8 {
+                got = card(&ctx, screen, 30, vec![]);
+            }
+            let (rect, list) = got;
+            assert!(list >= screen.y * 0.5, "{screen:?}: the list is {list} pt in {rect:?}");
+            assert!(rect.width() >= (screen.x * 0.45).min(700.), "{screen:?}: the card is narrow: {rect:?}");
+            assert!(egui::Rect::from_min_size(egui::Pos2::ZERO, screen).contains_rect(rect), "{screen:?}: {rect:?} leaves the window");
+        }
+    }
+
+    #[test]
+    fn a_desktop_card_is_resized_by_its_corner() {
+        let screen = egui::vec2(1280., 900.);
+        let ctx = crate::icons::test_context();
+        let mut got = (egui::Rect::NOTHING, 0.);
+        for _ in 0..8 {
+            got = card(&ctx, screen, 30, vec![]);
+        }
+        let (before, list) = got;
+        let grip = before.max - egui::Vec2::splat(f32::from(crate::metrics::PAGE_MARGIN) + 4.);
+        let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        card(&ctx, screen, 30, vec![egui::Event::PointerMoved(grip)]);
+        card(&ctx, screen, 30, vec![button(grip, true)]);
+        let to = grip + egui::vec2(80., 40.);
+        for _ in 0..30 {
+            card(&ctx, screen, 30, vec![egui::Event::PointerMoved(to)]);
+        }
+        card(&ctx, screen, 30, vec![button(to, false)]);
+        for _ in 0..4 {
+            got = card(&ctx, screen, 30, vec![]);
+        }
+        let (after, taller) = got;
+        assert!(after.width() >= before.width() + 100. && after.height() >= before.height() + 50., "{before:?} -> {after:?}");
+        assert!(taller >= list + 50., "the list does not follow: {list} -> {taller}");
     }
 
     #[test]
@@ -1184,7 +1271,7 @@ mod tests {
             let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 600.))), events: std::mem::take(&mut self.events), ..Default::default() };
             let mut ask = false;
             let mut out = self.ctx.run_ui(input, |ui| {
-                ui.set_max_height(380.); // the bound `panel` gives a desktop dialog
+                ui.set_max_height(380.); // the height left in a short desktop dialog
                 ask = scroll_rows(ui, rows, more, &mut asked, &matrix_desktop::DARK, |ui| {
                     for _ in 0..rows {
                         ui.allocate_exact_size(egui::vec2(100., ROW), Sense::hover());

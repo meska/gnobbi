@@ -1,6 +1,7 @@
 # Changelog
 
 ## Non ancora rilasciato
+- «Esplora stanze pubbliche» su computer: la finestra si apre grande in proporzione a quella dell’app, si ridimensiona dall’angolo e l’elenco la riempie; prima restava alta una sola stanza. Anche la ricerca rapida cresce con i risultati.
 - Foto e video a tutta finestra: sono centrati rispetto a tutta la finestra, senza la fascia in alto; i tasti stanno sopra il contenuto e spariscono con gli altri controlli.
 - Video a schermo grande: parte muto anche su computer; chi attiva l'audio lo ritrova attivo in ogni apertura, dalla chat o dalla galleria, anche dopo il riavvio.
 - Trascrizione su Linux e Windows: il modello predefinito è Small (190 MB) al posto di Base. Chi ha già scaricato Base e non ha scelto un modello continua con Base; per passare a Small lo si sceglie in «Modello» e si preme «Scarica». Nessun download automatico.
