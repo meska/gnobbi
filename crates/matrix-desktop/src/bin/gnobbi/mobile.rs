@@ -202,7 +202,7 @@ pub fn observe_lifecycle(ctx: &egui::Context) {
     use objc2::MainThreadMarker;
     use objc2_foundation::{NSNotification, NSNotificationCenter, NSString};
     use objc2_ui_kit::{UIApplication, UIApplicationDidEnterBackgroundNotification, UIApplicationWillEnterForegroundNotification, UIBackgroundTaskInvalid};
-    use crate::suspend::{Action, Event, State, transition};
+    use crate::suspend::{Action, Event, State, Wait, grace, transition, wait_release};
     use std::cell::RefCell;
     use std::ffi::c_void;
     use std::time::{Duration, Instant};
@@ -230,29 +230,39 @@ pub fn observe_lifecycle(ctx: &egui::Context) {
         if !do_release { return; }
         matrix_domain::qeprintln!("Gnobbi lifecycle: release");
         crate::suspend::stop_all();
-        released(generation, Instant::now() + Duration::from_secs(8), mtm);
+        released(generation, Instant::now(), mtm);
     }
     // Never sleep on the main thread (a late timer or the expiration handler runs here, and a block of 10 s is a watchdog kill):
     // look again every 50 ms until every worker has dropped its stores.
-    fn released(generation: usize, deadline: Instant, mtm: MainThreadMarker) {
-        if crate::suspend::all_released() {
-            return end(mtm);
-        }
-        if Instant::now() < deadline {
-            let again = Box::into_raw(Box::new((generation, deadline))) as *mut c_void;
-            unsafe { dispatch_after_f(dispatch_time(0, 50_000_000), &raw const _dispatch_main_q as *const c_void, again, poll); }
-            return;
-        }
-        // Keeping the task open lets iOS terminate rather than suspend with a shared-store lock.
-        matrix_domain::qeprintln!("Gnobbi lifecycle: worker did not release its lock");
-        if LIFE.with(|l| l.borrow().2 == Some(unsafe { UIBackgroundTaskInvalid })) {
-            std::process::abort();
+    fn released(generation: usize, since: Instant, mtm: MainThreadMarker) {
+        let (current, task) = LIFE.with(|l| {
+            let l = l.borrow();
+            (l.1 == generation && l.0 == State::Released, l.2)
+        });
+        match wait_release(current, crate::suspend::all_released()) {
+            Wait::Stale => {}
+            Wait::End => {
+                // In the error log («Copy log»): a slow close is what gets the app killed on a phone.
+                if since.elapsed() > Duration::from_secs(5) {
+                    tracing::warn!("background: stores closed after {} s", since.elapsed().as_secs());
+                }
+                end(mtm);
+            }
+            Wait::Again => {
+                // No background task to hold the app: it would be suspended with a shared-store lock.
+                if task == Some(unsafe { UIBackgroundTaskInvalid }) && since.elapsed() > Duration::from_secs(8) {
+                    matrix_domain::qeprintln!("Gnobbi lifecycle: worker did not release its lock");
+                    std::process::abort();
+                }
+                let again = Box::into_raw(Box::new((generation, since))) as *mut c_void;
+                unsafe { dispatch_after_f(dispatch_time(0, 50_000_000), &raw const _dispatch_main_q as *const c_void, again, poll); }
+            }
         }
     }
     extern "C" fn poll(context: *mut c_void) {
         // SAFETY: `context` is the Box leaked by `released` for exactly this call.
-        let (generation, deadline) = *unsafe { Box::from_raw(context as *mut (usize, Instant)) };
-        if let Some(mtm) = MainThreadMarker::new() { released(generation, deadline, mtm); }
+        let (generation, since) = *unsafe { Box::from_raw(context as *mut (usize, Instant)) };
+        if let Some(mtm) = MainThreadMarker::new() { released(generation, since, mtm); }
     }
     extern "C" fn timer(context: *mut c_void) {
         if let Some(mtm) = MainThreadMarker::new() { release(context as usize, mtm); }
@@ -279,7 +289,7 @@ pub fn observe_lifecycle(ctx: &egui::Context) {
             release(generation, mtm);
             return;
         }
-        let delay = (app.backgroundTimeRemaining() - 10.0).clamp(0.0, 20.0);
+        let delay = grace(app.backgroundTimeRemaining());
         matrix_domain::qeprintln!("Gnobbi lifecycle: grace {delay:.1}s");
         unsafe { dispatch_after_f(dispatch_time(0, (delay * 1_000_000_000.0) as i64), &raw const _dispatch_main_q as *const c_void, generation as *mut c_void, timer); }
     });

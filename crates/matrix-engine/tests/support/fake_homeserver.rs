@@ -36,6 +36,8 @@ struct State {
     reject_encryption: Option<&'static str>,
     pos: u64,
     rate_limited_join: bool,
+    /// Presence requests are never answered.
+    presence_held: bool,
     /// Classic `/v3/sync` hands out a `s…` token; sliding sync refuses it as `to_device.since`
     /// with this message.
     bad_to_device: Option<&'static str>,
@@ -66,6 +68,7 @@ impl Fake {
                 reject_encryption: None,
                 pos: 0,
                 rate_limited_join: false,
+                presence_held: false,
                 bad_to_device: None,
                 room: None,
                 members: None,
@@ -87,6 +90,9 @@ impl Fake {
         self.state.lock().unwrap().rate_limited_join = true;
     }
 
+    pub fn hold_presence(&self) {
+        self.state.lock().unwrap().presence_held = true;
+    }
     pub fn refuse_classic_token(&self, message: &'static str) {
         self.state.lock().unwrap().bad_to_device = Some(message);
     }
@@ -196,6 +202,11 @@ impl Fake {
                         None
                     }
                 }
+            }
+            "presence" if self.state.lock().unwrap().presence_held => {
+                self.note(format!("{method} presence -> held"));
+                sleep(Duration::from_secs(86400)).await;
+                None
             }
             "profile" => Some((200, r#"{"displayname":"Bob"}"#.to_owned())),
             "join" if self.state.lock().unwrap().rate_limited_join => Some((
@@ -319,6 +330,8 @@ fn kind(path: &str) -> &'static str {
         "whoami"
     } else if path.contains("/members") {
         "members"
+    } else if path.contains("/presence/") {
+        "presence"
     } else if path.contains("/profile/") {
         "profile"
     } else if path.contains("/join/") {

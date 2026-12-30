@@ -24,6 +24,25 @@ pub fn transition(state: State, event: Event) -> (State, Action) {
     }
 }
 
+/// Seconds left to the quick app switches before the workers are stopped.
+pub fn grace(remaining: f64) -> f64 {
+    // A release takes ~9 s on a dead network and more on a slowed phone: keep 20 s of iOS's ~30 for it.
+    (remaining - 20.0).clamp(0.0, 10.0)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wait { End, Again, Stale }
+
+/// Next step while the workers close. `current`: still the same stay in the background. No deadline: a background
+/// task left open gets the app killed, so end it as soon as the stores are free, however late.
+pub fn wait_release(current: bool, released: bool) -> Wait {
+    match (current, released) {
+        (false, _) => Wait::Stale,
+        (true, true) => Wait::End,
+        (true, false) => Wait::Again,
+    }
+}
+
 static CONTROLS: Mutex<Vec<WorkerControl>> = Mutex::new(Vec::new());
 static SUSPENDED: AtomicBool = AtomicBool::new(false);
 static RESUMED: AtomicBool = AtomicBool::new(false);
@@ -109,6 +128,22 @@ mod tests {
         assert_eq!(transition(Released, Foregrounded), (Foreground, Action::Restart));
         assert_eq!(transition(Foreground, Deadline), (Foreground, Action::None));
         assert_eq!(transition(Released, Deadline), (Released, Action::None));
+    }
+
+    #[test]
+    fn the_stores_get_most_of_the_background_time_to_close() {
+        // ~30 s from iOS; a release on a dead network takes ~9 s on a fast machine.
+        assert!(30.0 - grace(30.0) >= 20.0, "grace {}", grace(30.0));
+        assert_eq!(grace(5.0), 0.0);
+        assert!(grace(f64::MAX) <= 10.0);
+    }
+
+    #[test]
+    fn a_slow_release_still_ends_the_background_task() {
+        // Giving up left the task open for good: iOS then kills the app.
+        assert_eq!(wait_release(true, false), Wait::Again);
+        assert_eq!(wait_release(true, true), Wait::End);
+        assert_eq!(wait_release(false, true), Wait::Stale, "an old wait never ends a newer task");
     }
 
     // One test: the registry and flags are process-wide.

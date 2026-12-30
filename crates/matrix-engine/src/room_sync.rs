@@ -999,7 +999,9 @@ impl RoomListWorker {
                                     OperationResult::PresenceRead { user, presence, status }
                                 }
                                 OperationCommand::PublishPresence { state } => {
-                                    presence.publish(&operation_client, state).await;
+                                    // Queued as the app leaves: on a dead network it must not hold the store open
+                                    // (the shutdown publishes «offline» again, bounded).
+                                    until_stopped(&operation_stop, presence.publish(&operation_client, state)).await;
                                     OperationResult::PresencePublished
                                 }
                                 OperationCommand::SetStatus { status } => {

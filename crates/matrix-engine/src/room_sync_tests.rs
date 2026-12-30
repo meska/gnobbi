@@ -821,6 +821,30 @@ async fn members_room(fake: &fake_homeserver::Fake, account: u64, store: Option<
     (worker, commands, results, RoomScope { account_id: account, room_id: RoomId::new("!r:fake.test") })
 }
 
+/// The app publishes «offline» as it goes to the background: on a dead network that request must not keep the
+/// account's store open, or iOS kills the app before it can be suspended.
+#[test]
+fn a_presence_request_nobody_answers_does_not_delay_the_stop() {
+    use crate::operations::OperationCommand;
+    runtime().block_on(async {
+        let fake = fake_homeserver::Fake::start().await;
+        let (worker, mut commands, _results, _scope) = members_room(&fake, 58, None).await;
+        fake.hold_presence();
+        assert!(commands.send(OperationCommand::PublishPresence { state: matrix_sdk::ruma::presence::PresenceState::Unavailable }).await.is_ok());
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while fake.count("presence -> held") == 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("presence asked");
+        let start = std::time::Instant::now();
+        tokio::task::spawn_blocking(move || worker.shutdown()).await.unwrap().unwrap();
+        // 1 s for the bounded «offline» of the shutdown itself; the drain deadline is 6 s.
+        assert!(start.elapsed() < Duration::from_secs(4), "stop took {:?}", start.elapsed());
+    });
+}
+
 /// (milliseconds, members) of every `Members` answer, up to the full list or the error that ends the read.
 async fn member_answers(joined: usize, status: u16, delay: Duration, account: u64) -> Vec<(u128, Result<usize, crate::operations::OperationError>)> {
     use crate::operations::{OperationCommand, OperationResult};
