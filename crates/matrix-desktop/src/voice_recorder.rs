@@ -98,12 +98,13 @@ pub fn mic_permission(repaint: impl Fn() + Send + 'static) -> Result<(), &'stati
 /// The session must be PlayAndRecord and active or the input unit stays silent.
 #[cfg(target_os = "ios")]
 fn record_session() -> Result<(), &'static str> {
-    use objc2_avf_audio::{AVAudioSession, AVAudioSessionCategoryPlayAndRecord};
+    use objc2_avf_audio::{AVAudioSession, AVAudioSessionCategoryOptions, AVAudioSessionCategoryPlayAndRecord};
     // SAFETY: plain AVAudioSession calls on the shared session.
     unsafe {
         let session = AVAudioSession::sharedInstance();
         let category = AVAudioSessionCategoryPlayAndRecord.ok_or(no_mic())?;
-        session.setCategory_error(category).map_err(|_| no_mic())?;
+        let options = AVAudioSessionCategoryOptions(crate::audio_session::record_options() as _);
+        session.setCategory_withOptions_error(category, options).map_err(|_| no_mic())?;
         session.setActive_error(true).map_err(|_| no_mic())
     }
 }
@@ -111,12 +112,18 @@ fn record_session() -> Result<(), &'static str> {
 /// The session of a call, until dropped: voice notes and videos leave it alone. WebRTC's VPIO unit adds the
 /// voice-chat mode itself.
 #[cfg(target_os = "ios")]
-pub fn call_session() -> Hold {
+pub fn call_session() -> Result<Hold, &'static str> {
     let hold = Hold::call();
+    record_session().inspect_err(|error| log::warn!("gnobbi call audio session: {error}"))?;
+    Ok(hold)
+}
+
+/// Again once the media runs: WebRTC may have set the category with its own options.
+#[cfg(target_os = "ios")]
+pub fn call_route() {
     if let Err(error) = record_session() {
-        log::warn!("gnobbi call audio session: {error}");
+        log::warn!("gnobbi call audio route: {error}");
     }
-    hold
 }
 
 #[cfg(any(target_os = "ios", target_os = "android"))]

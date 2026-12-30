@@ -821,6 +821,7 @@ emoji	Pin	ピン
 	Only {from} → {to}	{from} → {to} のみ
 	Status phrase	ステータスメッセージ
 	Audio unavailable	音声を使用できません
+	Microphone access denied	マイクへのアクセスが拒否されました
 	Call server unreachable	通話サーバーに接続できません
 	Model	モデル
 	From file	ファイル

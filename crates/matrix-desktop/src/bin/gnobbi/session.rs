@@ -1213,12 +1213,20 @@ impl Session {
             Err(matrix_desktop::voice_recorder::PERMISSION_PENDING) => {
                 return self.call_pending = Some(room.map(str::to_owned)); // the prompt is up; poll() answers
             }
-            Err(error) => return self.notice = Some(error.to_owned()),
+            Err(_) => return self.calls.refuse(room, matrix_domain::call::CallError::MicrophoneDenied),
         }
         match room {
             Some(room) => self.calls.start(room),
             None => self.calls.answer(),
         }
+    }
+
+    /// «Retry» of the bar: through `call`, which asks for the microphone.
+    #[cfg(feature = "calls")]
+    pub fn retry_call(&mut self) {
+        let Some(room) = self.calls.model.call.as_ref().map(|c| c.room.clone()) else { return };
+        self.calls.press(matrix_desktop::call_state::Press::Dismiss);
+        self.call(Some(&room));
     }
 
     /// Who is in the call of the open group, and of the group we are in a call with.
@@ -1309,9 +1317,10 @@ impl Session {
                     self.call(room.as_deref());
                     changed = true;
                 }
-            } else if let Some(error) = matrix_desktop::voice_recorder::permission_denied() {
-                self.call_pending = None;
-                self.notice = Some(error.to_owned());
+            } else if matrix_desktop::voice_recorder::permission_denied().is_some() {
+                if let Some(room) = self.call_pending.take() {
+                    self.calls.refuse(room.as_deref(), matrix_domain::call::CallError::MicrophoneDenied);
+                }
                 changed = true;
             }
         }

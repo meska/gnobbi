@@ -756,6 +756,7 @@ tab	Join	הצטרפות
 	Only {from} → {to}	רק {from} ← {to}
 	Status phrase	הודעת סטטוס
 	Audio unavailable	השמע אינו זמין
+	Microphone access denied	הגישה למיקרופון נדחתה
 	Call server unreachable	אין גישה לשרת השיחות
 	Model	מודל
 	From file	מקובץ

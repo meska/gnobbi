@@ -756,6 +756,7 @@ tab	Join	참여
 	Only {from} → {to}	{from} → {to}만
 	Status phrase	상태 메시지
 	Audio unavailable	오디오를 사용할 수 없음
+	Microphone access denied	마이크 접근이 거부되었습니다
 	Call server unreachable	통화 서버에 연결할 수 없음
 	Model	모델
 	From file	파일에서

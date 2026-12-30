@@ -821,6 +821,7 @@ emoji	Pin	Špendlík
 	Only {from} → {to}	Pouze {from} → {to}
 	Status phrase	Stavová zpráva
 	Audio unavailable	Zvuk není dostupný
+	Microphone access denied	Přístup k mikrofonu zamítnut
 	Call server unreachable	Server pro hovory je nedostupný
 	Model	Model
 	From file	Ze souboru

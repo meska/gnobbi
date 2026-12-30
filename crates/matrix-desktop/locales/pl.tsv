@@ -821,6 +821,7 @@ emoji	Pin	Pinezka
 	Only {from} → {to}	Tylko {from} → {to}
 	Status phrase	Opis statusu
 	Audio unavailable	Dźwięk niedostępny
+	Microphone access denied	Brak dostępu do mikrofonu
 	Call server unreachable	Serwer połączeń nieosiągalny
 	Model	Model
 	From file	Z pliku

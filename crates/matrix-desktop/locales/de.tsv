@@ -1197,6 +1197,7 @@ emoji	Pin	Stecknadel
 	End call	Anruf beenden
 	Call failed	Anruf fehlgeschlagen
 	Audio unavailable	Audio nicht verfügbar
+	Microphone access denied	Mikrofonzugriff verweigert
 	Call server unreachable	Anrufserver nicht erreichbar
 	Someone can't be reached	Jemand ist nicht erreichbar
 	Calls are not available on this server	Anrufe sind auf diesem Server nicht verfügbar

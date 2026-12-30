@@ -153,6 +153,8 @@ pub enum CallError {
     Keys,
     /// The microphone and speakers could not be opened.
     Audio,
+    /// The system does not let the app use the microphone.
+    MicrophoneDenied,
     /// Our SFU did not answer.
     Unreachable,
     Media,

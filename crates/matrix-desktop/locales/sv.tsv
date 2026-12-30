@@ -907,6 +907,7 @@ emoji	Pin	Häftstift
 	Only {from} → {to}	Endast {from} → {to}
 	Status phrase	Statusmeddelande
 	Audio unavailable	Ljudet är inte tillgängligt
+	Microphone access denied	Åtkomst till mikrofonen nekades
 	Call server unreachable	Samtalsservern kan inte nås
 	Model	Modell
 	From file	Från fil

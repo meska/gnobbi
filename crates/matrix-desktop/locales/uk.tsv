@@ -907,6 +907,7 @@ emoji	Pin	Кнопка
 	Only {from} → {to}	Лише {from} → {to}
 	Status phrase	Текст статусу
 	Audio unavailable	Звук недоступний
+	Microphone access denied	Немає доступу до мікрофона
 	Call server unreachable	Сервер викликів недоступний
 	Model	Модель
 	From file	З файлу

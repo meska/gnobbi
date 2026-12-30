@@ -756,6 +756,7 @@ tab	Join	Pridruži
 	Only {from} → {to}	Samo {from} → {to}
 	Status phrase	Statusna poruka
 	Audio unavailable	Zvuk nije dostupan
+	Microphone access denied	Pristup mikrofonu je odbijen
 	Call server unreachable	Server za pozive nije dostupan
 	Model	Model
 	From file	Iz datoteke

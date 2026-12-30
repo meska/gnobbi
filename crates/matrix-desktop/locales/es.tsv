@@ -882,6 +882,7 @@ emoji	Pin	Alfiler
 	Only {from} → {to}	Solo {from} → {to}
 	Status phrase	Frase de estado
 	Audio unavailable	Audio no disponible
+	Microphone access denied	Acceso al micrófono denegado
 	Call server unreachable	No se puede contactar con el servidor de llamadas
 	Model	Modelo
 	From file	De archivo

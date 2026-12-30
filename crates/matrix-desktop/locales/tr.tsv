@@ -756,6 +756,7 @@ tab	Join	Katıl
 	Only {from} → {to}	Yalnızca {from} → {to}
 	Status phrase	Durum mesajı
 	Audio unavailable	Ses kullanılamıyor
+	Microphone access denied	Mikrofon erişimi reddedildi
 	Call server unreachable	Arama sunucusuna ulaşılamıyor
 	Model	Model
 	From file	Dosyadan

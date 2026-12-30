@@ -3,6 +3,7 @@
 ## Non ancora rilasciato
 - Chi non ha un avatar riceve, una sola volta per account, la proposta di uno gnomo sotto l’elenco delle chat: un altro, usa o chiudi.
 - «Test chiamata»: c'è anche «Fotocamera», con anteprima dal vivo solo sul dispositivo (niente viene inviato o salvato) e scelta della fotocamera (elenco su computer, anteriore/posteriore su telefono); si spegne con «Interrompi» o uscendo dalla pagina.
+- iPhone: in chiamata l'audio esce dal vivavoce (cuffie e Bluetooth hanno la precedenza); prima usciva solo dall'auricolare. Se il microfono è negato o non parte, la barra chiamata lo dice, anche con «Riprova» e rispondendo.
 - iPhone e iPad: rientrando dopo un po' in secondo piano l'app non riparte più dallo sblocco, anche con la rete lenta o assente; restano chat, posizione e bozza.
 - iPhone e iPad: i campi di testo si comportano come quelli di iOS. Il tocco porta il cursore al bordo della parola senza aprire il menu; il tocco sul cursore o sulla selezione, il doppio tocco (parola) e il triplo (paragrafo) aprono il menu di sistema; tenendo premuto compare la lente per spostare il cursore; lo scorrimento sul campo scorre la pagina.
 - Chiamate: se il collegamento non riesce entro 30 secondi la chiamata si chiude con «Chiamata non riuscita» invece di restare su «Connessione…»; riagganciare durante il collegamento ha effetto subito e libera il microfono.

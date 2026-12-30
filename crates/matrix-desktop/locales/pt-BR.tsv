@@ -822,6 +822,7 @@ emoji	Pin	Alfinete
 	Only {from} → {to}	Somente {from} → {to}
 	Status phrase	Frase de status
 	Audio unavailable	Áudio indisponível
+	Microphone access denied	Acesso ao microfone negado
 	Call server unreachable	Servidor de chamadas inacessível
 	Model	Modelo
 	From file	De arquivo

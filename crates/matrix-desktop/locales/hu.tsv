@@ -822,6 +822,7 @@ emoji	Pin	Rajszeg
 	Only {from} → {to}	Csak {from} → {to}
 	Status phrase	Állapotüzenet
 	Audio unavailable	A hang nem érhető el
+	Microphone access denied	Mikrofon-hozzáférés megtagadva
 	Call server unreachable	A hívásszerver nem érhető el
 	Model	Modell
 	From file	Fájlból

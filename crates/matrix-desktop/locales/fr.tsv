@@ -882,6 +882,7 @@ emoji	Pin	Punaise
 	Only {from} → {to}	{from} → {to} uniquement
 	Status phrase	Message de statut
 	Audio unavailable	Audio indisponible
+	Microphone access denied	Accès au micro refusé
 	Call server unreachable	Serveur d'appels injoignable
 	Model	Modèle
 	From file	Depuis un fichier
