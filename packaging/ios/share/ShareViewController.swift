@@ -221,13 +221,11 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
             ?? types.first { $0.conforms(to: .data) && !$0.conforms(to: .url) && !$0.conforms(to: .text) || $0.conforms(to: .plainText) }
     }
 
-    /// A photo above the cap goes out as a JPEG of at most 4096 px. The source is subsampled while decoding: a 48 MP picture never sits whole in memory.
+    /// A photo above the cap goes out as a JPEG of at most 2016 px (half of a 12 MP side, a quarter of a 48 MP one), so ImageIO scales while
+    /// decoding. Measured on a 48 MP JPEG: 82 MB peak; at 4096 px it was 350-420 MB, far over what iOS grants a share extension.
     private static func reduce(_ url: URL, to dst: URL) -> Bool {
         guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
-              let w = props[kCGImagePropertyPixelWidth] as? Int, let h = props[kCGImagePropertyPixelHeight] as? Int,
-              let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
-                                                                    kCGImageSourceSubsampleFactor: max(w, h) > 6000 ? 2 : 1, kCGImageSourceThumbnailMaxPixelSize: 4096] as CFDictionary),
+              let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 2016] as CFDictionary),
               let out = CGImageDestinationCreateWithURL(dst as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else { return false }
         CGImageDestinationAddImage(out, cg, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
         return CGImageDestinationFinalize(out) && ((try? dst.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? Int.max) <= maxBytes
