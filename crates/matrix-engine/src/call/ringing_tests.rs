@@ -469,3 +469,30 @@ async fn a_group_rings_once_until_its_call_is_empty() {
         .await;
     assert!(rang().await, "a new call");
 }
+
+/// An app opened by the call's notification: the sync brings the ring before the room key, which comes on another connection.
+#[tokio::test]
+async fn a_ring_whose_key_comes_after_it_still_rings() {
+    use matrix_sdk_crypto::{OlmMachine, encrypt_room_key_export};
+
+    let (server, room) = Server::new(group_of(3)).await;
+    let mut incoming = super::watch(&server.client);
+    let caller = OlmMachine::new(matrix_sdk::ruma::user_id!("@a:x"), matrix_sdk::ruma::device_id!("CALLER")).await;
+    let nobody = std::iter::empty::<&matrix_sdk::ruma::UserId>();
+    caller.share_room_key(room.room_id(), nobody, matrix_sdk_crypto::EncryptionSettings::default()).await.unwrap();
+    let mut event = ring("@a:x", "$sealed");
+    let content: matrix_sdk::ruma::serde::Raw<matrix_sdk::ruma::events::AnyMessageLikeEventContent> = matrix_sdk::ruma::serde::Raw::new(&event["content"]).unwrap().cast_unchecked();
+    let sealed = caller.encrypt_room_event_raw(room.room_id(), super::RING_TYPE, &content).await.unwrap();
+    event["type"] = "m.room.encrypted".into();
+    event["content"] = serde_json::to_value(sealed.content).unwrap();
+
+    server.send(&[membership("@a:x", true), event]).await;
+    assert!(tokio::time::timeout(Duration::from_secs(2), incoming.recv()).await.is_err(), "no key yet");
+
+    let keys = caller.store().export_room_keys(|_| true).await.unwrap();
+    let file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(file.path(), encrypt_room_key_export(&keys, "p", 1).unwrap()).unwrap();
+    server.client.encryption().import_room_keys(file.path().to_owned(), "p").await.unwrap();
+    let rang = tokio::time::timeout(Duration::from_secs(4), incoming.recv()).await.ok().flatten().expect("rings once the key is here");
+    assert_eq!(rang.event_id.as_str(), "$sealed");
+}

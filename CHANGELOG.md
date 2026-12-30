@@ -1,6 +1,7 @@
 # Changelog
 
 ## Non ancora rilasciato
+- Chiamata in arrivo con l'app chiusa: se la chiave di cifratura arriva dopo la chiamata, la scheda «Rispondi» compare lo stesso; prima a volte mancava.
 - iPhone e iPad: bloccare lo schermo o cambiare app non chiude più la chiamata in corso; se il collegamento non era ancora pronto, al rientro si legge «Chiamata non riuscita». Se l’altro chiude mentre l’app è in secondo piano, il microfono si spegne subito.
 - Chi non ha un avatar riceve, una sola volta per account, la proposta di uno gnomo sotto l’elenco delle chat: un altro, usa o chiudi.
 - «Test chiamata»: c'è anche «Fotocamera», con anteprima dal vivo solo sul dispositivo (niente viene inviato o salvato) e scelta della fotocamera (elenco su computer, anteriore/posteriore su telefono); si spegne con «Interrompi» o uscendo dalla pagina.

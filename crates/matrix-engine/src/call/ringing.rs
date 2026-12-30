@@ -5,12 +5,15 @@ use std::collections::{BTreeSet, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use matrix_sdk::event_handler::RawEvent;
 use matrix_sdk::notification_settings::RoomNotificationMode;
 use matrix_domain::call::TestFailure;
 use matrix_sdk::ruma::api::FeatureFlag;
 use matrix_sdk::ruma::api::client::rtc::RtcTransport;
 use matrix_sdk::ruma::events::rtc::notification::NotificationType;
-use matrix_sdk::ruma::events::{AnySyncMessageLikeEvent, SyncMessageLikeEvent};
+use matrix_sdk::ruma::events::room::encrypted::OriginalSyncRoomEncryptedEvent;
+use matrix_sdk::ruma::events::{AnySyncMessageLikeEvent, AnySyncTimelineEvent, SyncMessageLikeEvent};
+use matrix_sdk::ruma::serde::Raw;
 use matrix_sdk::ruma::{
     EventId, MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedRoomId, OwnedUserId,
 };
@@ -273,25 +276,54 @@ async fn forget_when_over(room: Room, rung: Rung, rings: mpsc::Sender<Incoming>)
     }
 }
 
+/// The event inside an encrypted one whose key is still on its way: keys travel on a sync connection of their own, so
+/// an app just opened by a call's push often has the ring first. Given up when a ring of that age would be over.
+async fn opened(sealed: Raw<OriginalSyncRoomEncryptedEvent>, room: &Room, rings: &mpsc::Sender<Incoming>) -> Option<AnySyncMessageLikeEvent> {
+    let sent = u64::from(sealed.deserialize().ok()?.origin_server_ts.0);
+    let age = || Duration::from_millis(u64::from(MilliSecondsSinceUnixEpoch::now().0).saturating_sub(sent));
+    while age() < RING && !rings.is_closed() {
+        let event = room.decrypt_event(&sealed, None).await.ok()?;
+        if !event.kind.is_utd() {
+            return match event.raw().deserialize() {
+                Ok(AnySyncTimelineEvent::MessageLike(event)) => Some(event),
+                _ => None,
+            };
+        }
+        sleep(POLL).await;
+    }
+    None
+}
+
+async fn offer(event: AnySyncMessageLikeEvent, room: Room, rung: Rung, rings: mpsc::Sender<Incoming>) {
+    let Some(ring) = incoming(event, room).await else { return };
+    if group(&ring.room) {
+        let room_id = ring.room.room_id().to_owned();
+        if !rung.lock().is_ok_and(|mut r| r.insert(room_id)) {
+            return;
+        }
+        tokio::spawn(forget_when_over(ring.room.clone(), rung, rings.clone()));
+    }
+    let _ = rings.try_send(ring);
+}
+
 /// Every ring for this account while the receiver lives. A group rings once per call: after a
 /// refusal or the end of the ring, not again until the call is empty. Needs a running sync.
 pub fn watch(client: &Client) -> mpsc::Receiver<Incoming> {
     let (rings, out) = mpsc::channel(8);
     let rung = Rung::default();
-    let handle = client.add_event_handler(move |event: AnySyncMessageLikeEvent, room: Room| {
+    let handle = client.add_event_handler(move |event: AnySyncMessageLikeEvent, raw: RawEvent, room: Room| {
         let rings = rings.clone();
         let rung = rung.clone();
         async move {
-            if let Some(ring) = incoming(event, room).await {
-                if group(&ring.room) {
-                    let room_id = ring.room.room_id().to_owned();
-                    if !rung.lock().is_ok_and(|mut r| r.insert(room_id)) {
-                        return;
-                    }
-                    tokio::spawn(forget_when_over(ring.room.clone(), rung, rings.clone()));
-                }
-                let _ = rings.try_send(ring);
+            if !matches!(event, AnySyncMessageLikeEvent::RoomEncrypted(_)) {
+                return offer(event, room, rung, rings).await;
             }
+            // The wait must not hold up the sync.
+            tokio::spawn(async move {
+                if let Some(event) = opened(Raw::from_json(raw.0), &room, &rings).await {
+                    offer(event, room, rung, rings).await;
+                }
+            });
         }
     });
     // shortcut: the handler lives as long as the client, which ends with the account.
