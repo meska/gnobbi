@@ -23,7 +23,7 @@ impl Drop for Dir {
     fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
 }
 
-struct Helper { child: Child, input: ChildStdin, output: mpsc::Receiver<Response> }
+struct Helper { child: Child, input: ChildStdin, output: mpsc::Receiver<(Instant, Response)> }
 impl Drop for Helper {
     fn drop(&mut self) { let _ = self.child.kill(); let _ = self.child.wait(); }
 }
@@ -32,13 +32,14 @@ impl Helper {
         Self::start(runtime, Request::Open(video), env)
     }
     fn start(runtime: &Path, open: Request<'_>, env: &[(&str, &str)]) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_gnobbi-video-gst"))
+        let binary = std::env::var_os("GNOBBI_TEST_HELPER").unwrap_or_else(|| env!("CARGO_BIN_EXE_gnobbi-video-gst").into());
+        let mut child = Command::new(binary)
             .env_clear().env("XDG_RUNTIME_DIR", runtime).envs(env.iter().copied())
             .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
         let mut input = child.stdin.take().unwrap();
         let mut stdout = child.stdout.take().unwrap();
         let (tx, output) = mpsc::channel();
-        std::thread::spawn(move || while let Ok(response) = read_response(&mut stdout) { if tx.send(response).is_err() { break; } });
+        std::thread::spawn(move || while let Ok(response) = read_response(&mut stdout) { if tx.send((Instant::now(), response)).is_err() { break; } });
         write_request(&mut input, Request::Hello).unwrap();
         write_request(&mut input, open).unwrap();
         let helper = Self { child, input, output };
@@ -46,7 +47,9 @@ impl Helper {
         helper
     }
     fn send(&mut self, request: Request<'_>) { write_request(&mut self.input, request).unwrap(); }
-    fn next(&self) -> Response { self.output.recv_timeout(Duration::from_secs(20)).expect("the helper answers") }
+    fn next(&self) -> Response { self.next_at().1 }
+    /// With the moment it left the helper.
+    fn next_at(&self) -> (Instant, Response) { self.output.recv_timeout(Duration::from_secs(20)).expect("the helper answers") }
     /// What it says about the sound before `Ready`.
     fn sound(&self) -> Option<bool> {
         match self.next() {
@@ -108,7 +111,8 @@ impl Server {
     /// A private PulseAudio with a silent output whose monitor records what would be heard.
     fn start(name: &str) -> Self {
         let dir = Dir::new(name);
-        let child = Command::new("pulseaudio").env_clear().env("XDG_RUNTIME_DIR", &dir.0).env("HOME", &dir.0)
+        let program = std::env::var_os("GNOBBI_TEST_PULSE").unwrap_or_else(|| "pulseaudio".into());
+        let child = Command::new(program).env_clear().env("XDG_RUNTIME_DIR", &dir.0).env("HOME", &dir.0)
             .args(["-n", "--daemonize=no", "--exit-idle-time=-1", "-L", "module-native-protocol-unix", "-L", "module-null-sink sink_name=out"])
             .stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
         let socket = dir.0.join("pulse/native");
@@ -229,4 +233,74 @@ fn a_codec_left_out_or_without_decoder_is_reported_and_another_track_still_plays
         assert_eq!(helper.sound(), Some(true));
         helper.plays_to_the_end();
     }
+}
+
+struct Monitor(Child);
+impl Drop for Monitor {
+    fn drop(&mut self) { let _ = self.0.kill(); let _ = self.0.wait(); }
+}
+
+/// Black and silent for three seconds, then white and a tone: both must still arrive together after a few pauses.
+#[test]
+#[ignore = "requires pulseaudio and parec"]
+fn sound_and_pictures_stay_together_across_pauses() { check_av("pauses", 5, false); }
+
+#[test]
+#[ignore = "requires pulseaudio and parec"]
+fn sound_and_pictures_start_together() { check_av("start", 0, false); }
+
+#[test]
+#[ignore = "requires pulseaudio and parec"]
+fn sound_and_pictures_stay_together_after_one_pause() { check_av("one-pause", 1, false); }
+
+#[test]
+#[ignore = "requires pulseaudio and parec"]
+fn sound_and_pictures_stay_together_after_ten_pauses() { check_av("ten-pauses", 10, false); }
+
+#[test]
+#[ignore = "requires pulseaudio and parec"]
+fn sound_and_pictures_stay_together_after_pauses_and_seek() { check_av("pauses-seek", 5, true); }
+
+fn check_av(case: &str, pauses: usize, seek: bool) {
+    let server = Server::start(case);
+    let mut record = Command::new("parec").env_clear().env("XDG_RUNTIME_DIR", &server.dir.0).env("HOME", &server.dir.0)
+        .args(["-d", "out.monitor", "--raw", "--format=s16le", "--rate=8000", "--channels=1", "--latency-msec=10"])
+        .stdout(Stdio::piped()).spawn().unwrap();
+    let mut recorded = record.stdout.take().unwrap();
+    let _record = Monitor(record);
+    let (tx, heard) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut piece = [0u8; 160];
+        while recorded.read_exact(&mut piece).is_ok() {
+            let loud = piece.chunks_exact(2).any(|s| i16::from_le_bytes([s[0], s[1]]).unsigned_abs() > 500);
+            if loud { let _ = tx.send(Instant::now()); break; }
+        }
+    });
+    // A server and recorder just started lag by about a second.
+    std::thread::sleep(Duration::from_secs(6));
+    let mut helper = Helper::open(&server.dir.0, include_bytes!("fixtures/flash.webm"), &[]);
+    assert_eq!(helper.sound(), Some(true));
+    helper.send(Request::Mute(false));
+    helper.send(Request::Play);
+    for _ in 0..pauses {
+        std::thread::sleep(Duration::from_millis(200));
+        helper.send(Request::Pause);
+        std::thread::sleep(Duration::from_millis(300));
+        helper.send(Request::Play);
+    }
+    if seek {
+        std::thread::sleep(Duration::from_millis(200));
+        helper.send(Request::Seek(2000));
+    }
+    // Pictures queue up while the pauses are sent: stamp them on their way out of the helper, not after.
+    let white = loop {
+        match helper.next_at() {
+            (at, Response::Frame { rgba, .. }) => if rgba[0] > 128 { break at },
+            (_, other) => panic!("{other:?}"),
+        }
+    };
+    let tone = heard.recv_timeout(Duration::from_secs(5)).expect("the tone is heard");
+    let apart = if tone > white { tone - white } else { white - tone };
+    println!("{case}: sound vs. picture: {apart:?} apart, sound first: {}", tone < white);
+    assert!(apart <= Duration::from_millis(60), "{apart:?} apart, sound first: {}", tone < white);
 }

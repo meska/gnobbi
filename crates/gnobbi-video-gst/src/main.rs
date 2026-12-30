@@ -226,6 +226,12 @@ mod linux {
         best.map(|(_, frame)| frame).ok_or(VideoError::InvalidMedia)
     }
 
+    /// The sound is not tied to the pipeline clock (see `audio_output`), so every pause moves it ahead of the pictures.
+    /// A flushing seek to the picture on screen, made while paused, puts them back together.
+    fn realign(pipeline: &gst::Pipeline, at: u64) -> bool {
+        pipeline.seek_simple(gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE, gst::ClockTime::from_mseconds(at)).is_ok()
+    }
+
     struct Player { pipeline: Pipeline, sink: gst_app::AppSink, bus: gst::Bus, speaker: Option<gst::Element>, found: bool }
 
     /// A paused pipeline with its first picture ready.
@@ -298,7 +304,10 @@ mod linux {
                     }
                     OwnedRequest::Pause => {
                         if seeking { pause_after_seek = true; seek_preroll = true; }
-                        else { pipeline.0.set_state(gst::State::Paused).map_err(|_| VideoError::BackendFault)?; }
+                        else {
+                            pipeline.0.set_state(gst::State::Paused).map_err(|_| VideoError::BackendFault)?;
+                            if playing && !ended && speaker.is_some() && duration != 0 { seeking = realign(&pipeline.0, at); }
+                        }
                         playing = false;
                     }
                     OwnedRequest::Seek(ms) => {
@@ -354,6 +363,7 @@ mod linux {
                         if pause_after_seek {
                             pipeline.0.set_state(gst::State::Paused).map_err(|_| VideoError::BackendFault)?;
                             pause_after_seek = false;
+                            if speaker.is_some() && duration != 0 { seeking = realign(&pipeline.0, at); }
                         }
                     }
                     gst::MessageView::Eos(_) => { playing = false; ended = true; protocol::write_response(output, &Response::Ended)?; output.flush().map_err(|_| VideoError::BackendFault)?; }
