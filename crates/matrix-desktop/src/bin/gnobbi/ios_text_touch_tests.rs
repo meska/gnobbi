@@ -170,6 +170,18 @@ fn a_tap_on_the_selection_hides_and_shows_the_menu_and_keeps_it() {
 }
 
 #[test]
+fn a_tap_in_the_blank_after_fully_selected_text_drops_the_selection() {
+    let mut field = Field::new("proissimo", false);
+    field.tap(field.at(3));
+    field.tap_after(0.1, field.at(3));
+    assert_eq!(field.cursor(), (0, 9));
+    // As a UITextField: the blank right of the highlight is outside the selection.
+    let blank = field.at(8) + vec2(150., 0.);
+    let out = field.tap(blank);
+    assert_eq!((field.cursor(), menu(&out)), ((9, 9), None));
+}
+
+#[test]
 fn a_triple_tap_selects_the_paragraph_and_shows_the_menu() {
     let mut field = Field::new("casa bella\nseconda riga", true);
     field.tap(field.at(2));
