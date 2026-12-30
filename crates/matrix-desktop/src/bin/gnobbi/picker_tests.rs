@@ -50,14 +50,18 @@ impl Screen {
     }
 }
 
-fn run(size: Vec2, touch: bool, mut draw: impl FnMut(&egui::Context)) -> Screen {
+fn run(size: Vec2, touch: bool, draw: impl FnMut(&egui::Context)) -> Screen {
+    run_with(size, touch, None, draw)
+}
+
+fn run_with(size: Vec2, touch: bool, safe: Option<egui::SafeAreaInsets>, mut draw: impl FnMut(&egui::Context)) -> Screen {
     crate::mobile::FORCE_TOUCH.set(touch);
     let ctx = crate::icons::test_context();
     ctx.enable_accesskit();
     crate::metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
     let mut out = egui::FullOutput::default();
     for frame in 0..8 {
-        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, size)), time: Some(f64::from(frame)), ..Default::default() };
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, size)), time: Some(f64::from(frame)), safe_area_insets: safe, ..Default::default() };
         out = ctx.run_ui(input, |ui| draw(ui.ctx()));
         out.textures_delta.clear();
     }
@@ -155,4 +159,37 @@ fn people_to_invite_fill_a_phone() {
         });
     });
     assert_eq!(screen.shown.len(), 14, "the list is not cut at 260 pt, each row with its initials");
+}
+
+/// Phone 436×900 with the keyboard up: «New chat» → «Direct» opens on an empty search, then the results arrive. The keyboard is
+/// already out of the safe area, so the list takes everything down to the keys and no row is cut with room to spare.
+#[test]
+fn search_results_that_arrive_late_fill_the_room_above_the_keyboard() {
+    const KEYS: f32 = 336.;
+    let _one = crate::mobile::KEYBOARD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    for (size, touch, count) in [(PHONE, true, 1), (PHONE, true, 14), (Vec2::new(1280., 800.), false, 14)] {
+        let keys = if touch { KEYS } else { 0. };
+        let bottom = size.y - keys;
+        let mut s = session(false, 0);
+        let mut form = crate::newchat::Form::default();
+        let insets = egui::SafeAreaInsets(egui::epaint::MarginF32 { top: 59., bottom: keys, ..Default::default() });
+        crate::mobile::set_keyboard(keys);
+        let screen = run_with(size, touch, touch.then_some(insets), |ctx| {
+            if ctx.cumulative_frame_nr() == 4 {
+                let hits = (0..count).map(|i| UserHit { user_id: format!("@{i}:x"), display_name: Some(name(i)), avatar_url: None }).collect();
+                s.users = SearchState::Results { hits, direct: None };
+            }
+            crate::newchat::show(ctx, &mut s, &mut form, &DARK);
+        });
+        crate::mobile::set_keyboard(0.);
+        let shown: Vec<_> = screen.shown.iter().filter(|r| r.bottom() <= bottom).collect();
+        let last = shown.iter().fold(0f32, |m, r| m.max(r.bottom()));
+        if count == 1 {
+            assert_eq!(shown.len(), 1, "{size:?}: the one result is whole: {:?}", screen.rows());
+        } else if touch {
+            assert!(last >= bottom - 80., "{size:?}: {} rows, the list stops at {last}, the keys start at {bottom}", shown.len());
+        } else {
+            assert!(shown.len() >= 7, "{size:?}: a late list makes a tall card, {} rows", shown.len());
+        }
+    }
 }

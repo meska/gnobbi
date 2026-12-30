@@ -34,7 +34,8 @@ fn window(ctx: &egui::Context, id: &str, title: &str, account: Option<(&crate::l
         let now = ctx.cumulative_frame_nr();
         ctx.data_mut(|d| d.insert_temp(egui::Id::new(PAGE), now));
     }
-    let height = (safe.height() - crate::mobile::keyboard_egui(ctx)).max(120.);
+    // The keyboard is already out of the safe area (`mobile::Insets`): taking it off again cut the lists in half.
+    let height = safe.height().max(120.);
     let (area, frame) = if page {
         (egui::Area::new(id).kind(egui::UiKind::Modal).sense(Sense::hover()).fixed_pos(safe.min), egui::Frame::NONE)
     } else {

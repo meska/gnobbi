@@ -1,6 +1,7 @@
 # Changelog
 
 ## Non ancora rilasciato
+- Su telefono, con la tastiera aperta, i risultati di ricerca in «Nuova chat», inviti e scelta di stanze riempiono lo spazio fino alla tastiera; prima la riga restava tagliata a metà.
 - Nuova chat, Esplora stanze pubbliche, Cerca, inviti e scheda utente: accanto al titolo si vede l’avatar dell’account che entrerà o scriverà.
 - «Esplora stanze pubbliche»: matrixrooms.info, tchncs.de e mozilla.org sono sempre tra i server, insieme a matrix.org.
 - Personalizza: «Dimensione anteprime» regola la grandezza di foto, video, GIF e album in chat (Piccolo, Normale, Grande, Molto grande).
