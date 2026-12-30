@@ -52,6 +52,17 @@ pub fn copy(_ctx: &eframe::egui::Context, text: &str) {
     }
 }
 
+/// Leaves a wipe that is already due, without touching the real clipboard.
+#[cfg(all(test, feature = "calls"))]
+pub fn test_arm() {
+    *PENDING.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), 0));
+}
+
+#[cfg(all(test, feature = "calls"))]
+pub fn test_armed() -> bool {
+    PENDING.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+}
+
 /// Every frame: wipes the clipboard once the delay is over and the text is still ours.
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub fn tick(ctx: &eframe::egui::Context) {

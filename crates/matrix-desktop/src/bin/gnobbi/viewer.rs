@@ -253,10 +253,20 @@ pub enum Control {
     Fill(bool),
 }
 
-#[cfg(target_os = "macos")]
-struct FullscreenRestore(egui::Context, bool);
+/// The window in full screen; dropping it puts the window back as it was.
+#[cfg(any(target_os = "macos", feature = "calls"))]
+pub(crate) struct FullscreenRestore(egui::Context, bool);
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", feature = "calls"))]
+impl FullscreenRestore {
+    pub(crate) fn enter(ctx: &egui::Context) -> Self {
+        let prior = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+        Self(ctx.clone(), prior)
+    }
+}
+
+#[cfg(any(target_os = "macos", feature = "calls"))]
 impl Drop for FullscreenRestore {
     fn drop(&mut self) {
         self.0.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.1));
@@ -522,15 +532,11 @@ impl Viewer {
         if !self.no_sound && mute_button(ui, mute, view.muted) {
             self.controls.push(Control::ToggleMute);
         }
-        if self.apple_controls() && fullscreen_button(ui, expand, self.fullscreen) {
+        if self.apple_controls() && fullscreen_button(ui, expand, ui.id().with("video-fullscreen"), self.fullscreen) {
             self.fullscreen_pressed(cfg!(target_os = "ios"));
             #[cfg(target_os = "macos")]
-            if self.fullscreen {
-                let prior = ui.input(|i| i.viewport().fullscreen.unwrap_or(false));
-                self.fullscreen_restore = Some(FullscreenRestore(ui.ctx().clone(), prior));
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
-            } else {
-                self.fullscreen_restore = None;
+            {
+                self.fullscreen_restore = self.fullscreen.then(|| FullscreenRestore::enter(ui.ctx()));
             }
         }
         if pressed || (!full && resp.clicked() && !bar_resp.hovered() && resp.interact_pointer_pos().is_some_and(|p| !button.contains(p) && !bar.contains(p) && !fill.contains(p) && !mute.contains(p) && (!self.apple_controls() || !expand.contains(p)))) {
@@ -950,9 +956,9 @@ fn autoplay_switch(ui: &mut egui::Ui, corner: egui::Pos2, room: f32, on: bool, n
     resp.clicked()
 }
 
-fn fullscreen_button(ui: &mut egui::Ui, rect: egui::Rect, fullscreen: bool) -> bool {
+pub(crate) fn fullscreen_button(ui: &mut egui::Ui, rect: egui::Rect, id: egui::Id, fullscreen: bool) -> bool {
     let (icon, label) = if fullscreen { (crate::icons::Icon::CornersIn, i18n::t("Exit fullscreen")) } else { (crate::icons::Icon::CornersOut, i18n::t("Fullscreen")) };
-    disc_button(ui, rect, ui.id().with("video-fullscreen"), icon, false, label).clicked()
+    disc_button(ui, rect, id, icon, false, label).clicked()
 }
 
 fn fill_button(ui: &mut egui::Ui, rect: egui::Rect, fill: bool) -> bool {

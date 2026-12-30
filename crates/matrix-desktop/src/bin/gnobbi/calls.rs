@@ -212,6 +212,10 @@ pub struct Video {
     own: Option<egui::TextureHandle>,
     /// The shared screen has the whole area under the bar.
     full: bool,
+    /// Full screen: only the call on the window.
+    whole: bool,
+    /// Desktop: what puts the window back; a phone's window has the screen already.
+    restore: Option<crate::viewer::FullscreenRestore>,
 }
 
 /// The largest rectangle of the shape of `size` in the middle of `outer`.
@@ -239,6 +243,29 @@ impl Video {
         self.draw(ui, name, t);
     }
 
+    pub fn is_full_screen(&self) -> bool {
+        self.whole
+    }
+
+    /// Full screen lasts as long as the call: `false` once it is over or has failed, with the window put back.
+    pub fn keeps_full_screen(&mut self, phase: Option<Phase>) -> bool {
+        if matches!(phase, None | Some(Phase::Failed(_))) {
+            self.full = false;
+            self.leave_full_screen();
+        }
+        self.whole
+    }
+
+    fn leave_full_screen(&mut self) {
+        self.whole = false;
+        self.restore = None;
+    }
+
+    #[cfg(test)]
+    pub fn test_picture(&mut self, ctx: &egui::Context) {
+        upload(ctx, "r", &mut self.remote, Some(Some(Picture { width: 64, height: 48, rgba: vec![255; 64 * 48 * 4] })));
+    }
+
     /// The Back of a phone leaves the large view first; `true` if it did.
     pub fn close_full(&mut self) -> bool {
         std::mem::take(&mut self.full)
@@ -246,14 +273,19 @@ impl Video {
 
     fn draw(&mut self, ui: &mut egui::Ui, name: &str, t: &DesignTokens) {
         self.full &= self.share.is_some();
-        if self.share.is_none() && self.remote.is_none() && self.own.is_none() {
+        // In full screen the panel stays without pictures too: its button is the way out.
+        if !self.whole && self.share.is_none() && self.remote.is_none() && self.own.is_none() {
             return;
+        }
+        // Android's Back too: in full screen the shell returns before its back swipe, so the key comes here.
+        if self.whole && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape) | i.consume_key(egui::Modifiers::NONE, egui::Key::BrowserBack)) {
+            self.leave_full_screen();
         }
         if self.full && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
             self.full = false;
         }
         // The chat and its composer keep the larger part, also with a keyboard up.
-        let high = if self.full { ui.available_height() } else { (ui.available_height() * 0.45).min(ui.available_width() * 0.75) };
+        let high = if self.full || self.whole { ui.available_height() } else { (ui.available_height() * 0.45).min(ui.available_width() * 0.75) };
         egui::Panel::top("call-video").exact_size(high).show_separator_line(false).frame(egui::Frame::NONE.fill(Color32::BLACK)).show(ui, |ui| {
             let area = ui.max_rect();
             let paint = |ui: &mut egui::Ui, texture: &egui::TextureHandle, at: Rect, mirrored: bool, label: &str, id: &str, sense: Sense| {
@@ -276,7 +308,7 @@ impl Video {
             if let Some(share) = &self.share {
                 let at = fit(area, share.size_vec2());
                 let tap = paint(ui, share, at, false, i18n::t("Shared screen"), "call-video-share", Sense::click());
-                if tap.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                if tap.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !self.whole {
                     self.full = !self.full;
                 }
             }
@@ -296,6 +328,18 @@ impl Video {
                 if small {
                     framed(ui, at);
                 }
+            }
+            // Over the pictures, in the corner ours leaves free.
+            let side = crate::metrics::button();
+            let slot = crate::dir::flip(area, Rect::from_min_size(pos2(area.left() + 8., area.bottom() - 8. - side), egui::Vec2::splat(side)));
+            if crate::viewer::fullscreen_button(ui, slot, egui::Id::new("call-video-full"), self.whole) {
+                if self.whole {
+                    self.leave_full_screen();
+                } else {
+                    self.whole = true;
+                    self.restore = (!crate::mobile::touch()).then(|| crate::viewer::FullscreenRestore::enter(ui.ctx()));
+                }
+                ui.ctx().request_repaint();
             }
         });
     }
@@ -359,7 +403,25 @@ pub fn ring(ctx: &egui::Context, r: &Ring, t: &DesignTokens) -> Drawn {
     drawn
 }
 
-/// Debug builds, `GNOBBI_EGUI_VIEW=call[-out|-connecting|-sharing|-muted|-failed|-unsupported|-in|-long|-in-long]`: a made-up direct chat
+#[cfg(debug_assertions)]
+thread_local! { static DEMO: std::cell::RefCell<Option<Video>> = const { std::cell::RefCell::new(None) }; }
+
+#[cfg(debug_assertions)]
+impl Video {
+    /// Flat pictures for the demo view.
+    fn made_up(ctx: &egui::Context, state: &str) -> Self {
+        let flat = |w: usize, h: usize, rgb: [u8; 3]| Some(Some(Picture { width: w, height: h, rgba: [rgb[0], rgb[1], rgb[2], 255].repeat(w * h) }));
+        let mut video = Self { whole: state.ends_with("-full"), ..Self::default() };
+        upload(ctx, "demo-remote", &mut video.remote, flat(640, 480, [58, 92, 128]));
+        upload(ctx, "demo-own", &mut video.own, flat(640, 480, [128, 96, 72]));
+        if state.contains("-share") {
+            upload(ctx, "demo-share", &mut video.share, flat(1600, 900, [210, 214, 220]));
+        }
+        video
+    }
+}
+
+/// Debug builds, `GNOBBI_EGUI_VIEW=call[-out|-connecting|-sharing|-muted|-failed|-unsupported|-in|-long|-in-long|-video[-share][-full]]`: a made-up direct chat
 /// with the header button, the bar in every state and the card of an incoming call, for screenshots without an account.
 #[cfg(debug_assertions)]
 pub fn demo(ctx: &egui::Context, t: &DesignTokens) {
@@ -377,6 +439,7 @@ pub fn demo(ctx: &egui::Context, t: &DesignTokens) {
         "-unsupported" => Some(Phase::Failed(CallError::ServerUnsupported)),
         "-in" | "-in-long" => None,
         "-rows" | "-rows-live" | "-rows-group" => None,
+        "-video" | "-video-full" | "-video-share" | "-video-share-full" => Some(Phase::Talking { secs: 312, muted: false, unreachable: false }),
         _ => return,
     };
     let name = if state.ends_with("-long") { "Maria Antonietta Degli Esposti Venturini (parrocchia di San Giovanni)" } else { "Anna Bianchi" };
@@ -386,6 +449,9 @@ pub fn demo(ctx: &egui::Context, t: &DesignTokens) {
         egui::Painter::new(ctx.clone(), ui.layer_id(), all).rect_filled(all, 0., crate::chat_background(t));
         ui.allocate_rect(all, Sense::hover());
         let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(safe));
+        let pictured = state.starts_with("-video");
+        let whole = pictured && DEMO.with_borrow(|v| v.as_ref().map_or(state.ends_with("-full"), Video::is_full_screen));
+        if !whole {
         egui::Panel::top("call-demo-header").exact_size(t.header).show_separator_line(false).frame(crate::bar(t)).show(&mut ui, |ui| crate::dir::scope(ui, |ui| {
             ui.horizontal_centered(|ui| {
                 ui.add_space(16.);
@@ -402,8 +468,15 @@ pub fn demo(ctx: &egui::Context, t: &DesignTokens) {
                 });
             });
         }));
+        }
         if let Some(phase) = phase {
             bar(&mut ui, &Bar { name, phase, camera: Some(Camera::On), flip: cfg!(any(target_os = "ios", target_os = "android")), group: false, share: Some(if state == "-sharing" { Share::On } else { Share::Off }) }, t);
+        }
+        if pictured {
+            DEMO.with_borrow_mut(|video| video.get_or_insert_with(|| Video::made_up(ctx, state)).draw(&mut ui, name, t));
+            if whole {
+                return;
+            }
         }
         egui::CentralPanel::default().frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(12, 10))).show(&mut ui, |ui| {
             ui.spacing_mut().item_spacing.y = 8.;
@@ -756,6 +829,137 @@ mod tests {
         assert!(left < 1. && full.width() >= size.x - 1., "{left} {full:?}");
         let escape = Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
         let (left, _) = draw(vec![escape]);
+        assert!(left >= size.y * 0.54, "back to the chat: {left}");
+    }
+
+    const FULL: &str = "call-video-full";
+
+    /// One frame of the video in a window that says it is (not) in full screen; what was asked of the window.
+    fn video_frame(ctx: &egui::Context, video: &mut Video, size: egui::Vec2, window_full: bool, events: Vec<Event>) -> (Vec<egui::ViewportCommand>, f32) {
+        let mut input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, size)), events, ..Default::default() };
+        input.viewports.entry(egui::ViewportId::ROOT).or_default().fullscreen = Some(window_full);
+        let mut left = 0.;
+        let mut out = ctx.run_ui(input, |ui| {
+            video.draw(ui, "Anna", &matrix_desktop::DARK);
+            left = ui.available_height();
+        });
+        out.textures_delta.clear();
+        let asked = out.viewport_output.remove(&egui::ViewportId::ROOT).map_or_else(Vec::new, |v| v.commands);
+        (asked.into_iter().filter(|c| matches!(c, egui::ViewportCommand::Fullscreen(_))).collect(), left)
+    }
+
+    /// Clicks the full screen button of the video.
+    fn press_full(ctx: &egui::Context, video: &mut Video, size: egui::Vec2, window_full: bool) -> Vec<egui::ViewportCommand> {
+        let mut asked = vec![];
+        for _ in 0..2 {
+            asked.extend(video_frame(ctx, video, size, window_full, vec![]).0);
+        }
+        let at = ctx.read_response(egui::Id::new(FULL)).expect("the full screen button").rect;
+        assert!(at.width() >= crate::metrics::button() && Rect::from_min_size(egui::Pos2::ZERO, size).contains_rect(at), "{at:?}");
+        for events in click(at.center()) {
+            asked.extend(video_frame(ctx, video, size, window_full, events).0);
+        }
+        asked
+    }
+
+    fn key(key: egui::Key) -> Vec<Event> {
+        vec![Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }]
+    }
+
+    fn watched(ctx: &egui::Context) -> Video {
+        let mut video = Video::default();
+        video.test_picture(ctx);
+        video
+    }
+
+    #[test]
+    fn the_button_takes_the_whole_screen_and_gives_it_back() {
+        use egui::ViewportCommand::Fullscreen;
+        for (touch, size) in [(false, vec2(1280., 800.)), (true, vec2(436., 860.)), (true, vec2(860., 436.)), (true, vec2(291., 420.))] {
+            crate::mobile::FORCE_TOUCH.set(touch);
+            let ctx = context();
+            let mut video = watched(&ctx);
+            let asked = press_full(&ctx, &mut video, size, false);
+            assert!(video.is_full_screen(), "{size:?}");
+            // A phone's window has the screen already.
+            assert_eq!(asked, if touch { vec![] } else { vec![Fullscreen(true)] });
+            assert!(video_frame(&ctx, &mut video, size, true, vec![]).1 < 1., "the video has all the area");
+            let asked = press_full(&ctx, &mut video, size, true);
+            assert!(!video.is_full_screen(), "{size:?}");
+            assert_eq!(asked, if touch { vec![] } else { vec![Fullscreen(false)] });
+            assert!(video_frame(&ctx, &mut video, size, false, vec![]).1 >= size.y * 0.54);
+        }
+        crate::mobile::FORCE_TOUCH.set(false);
+    }
+
+    #[test]
+    fn escape_and_back_leave_the_full_screen_and_the_window_is_as_before() {
+        use egui::ViewportCommand::Fullscreen;
+        for (touch, out, was_full) in [(false, egui::Key::Escape, false), (false, egui::Key::Escape, true), (true, egui::Key::BrowserBack, false)] {
+            crate::mobile::FORCE_TOUCH.set(touch);
+            let ctx = context();
+            let mut video = watched(&ctx);
+            let size = vec2(860., 436.);
+            press_full(&ctx, &mut video, size, was_full);
+            assert!(video.is_full_screen());
+            let (asked, _) = video_frame(&ctx, &mut video, size, true, key(out));
+            assert!(!video.is_full_screen(), "{out:?}");
+            assert_eq!(asked, if touch { vec![] } else { vec![Fullscreen(was_full)] });
+        }
+        crate::mobile::FORCE_TOUCH.set(false);
+    }
+
+    #[test]
+    fn the_end_of_the_call_puts_the_window_back() {
+        use egui::ViewportCommand::Fullscreen;
+        let talking = Phase::Talking { secs: 5, muted: false, unreachable: false };
+        for ended in [None, Some(Phase::Failed(CallError::Media))] {
+            let ctx = context();
+            let mut video = watched(&ctx);
+            let size = vec2(1280., 800.);
+            press_full(&ctx, &mut video, size, false);
+            for live in [Phase::Calling, Phase::Connecting, talking] {
+                assert!(video.keeps_full_screen(Some(live)), "{live:?}");
+            }
+            assert!(!video.keeps_full_screen(ended), "{ended:?}");
+            assert!(!video.is_full_screen());
+            assert_eq!(video_frame(&ctx, &mut video, size, true, vec![]).0, [Fullscreen(false)]);
+        }
+    }
+
+    #[test]
+    fn in_full_screen_the_button_stays_when_the_pictures_stop() {
+        let ctx = context();
+        let mut video = watched(&ctx);
+        let size = vec2(1280., 800.);
+        press_full(&ctx, &mut video, size, false);
+        upload(&ctx, "r", &mut video.remote, Some(None));
+        press_full(&ctx, &mut video, size, true);
+        assert!(!video.is_full_screen());
+    }
+
+    #[test]
+    fn a_shared_screen_goes_full_screen_too() {
+        let ctx = context();
+        let mut video = Video::default();
+        upload(&ctx, "s", &mut video.share, Some(Some(Picture { width: 160, height: 90, rgba: vec![255; 160 * 90 * 4] })));
+        press_full(&ctx, &mut video, vec2(1280., 800.), false);
+        assert!(video.is_full_screen());
+    }
+
+    #[test]
+    fn a_tap_on_the_shared_screen_in_full_screen_does_not_change_the_view_behind() {
+        let ctx = context();
+        let mut video = Video::default();
+        upload(&ctx, "s", &mut video.share, Some(Some(Picture { width: 160, height: 90, rgba: vec![255; 160 * 90 * 4] })));
+        let size = vec2(1280., 800.);
+        press_full(&ctx, &mut video, size, false);
+        for events in click(pos2(640., 400.)) {
+            video_frame(&ctx, &mut video, size, true, events);
+        }
+        video_frame(&ctx, &mut video, size, true, key(egui::Key::Escape));
+        assert!(!video.is_full_screen());
+        let left = video_frame(&ctx, &mut video, size, false, vec![]).1;
         assert!(left >= size.y * 0.54, "back to the chat: {left}");
     }
 
