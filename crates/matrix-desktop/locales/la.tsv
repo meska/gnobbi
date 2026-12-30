@@ -730,6 +730,7 @@ room_access	Invite only	Solo invitatu
 	Update ready to install	Renovatio ad installandum parata
 	Upgrade	Renova
 	Upgrade room version	Versionem cubiculi renova
+	Room version	Versio cubiculi
 	Use the recovery key	Clavem recuperationis adhibe
 	Username or Matrix ID	Nomen usoris vel Matrix ID
 	Voice message cannot be played	Nuntius vocalis reddi non potest

@@ -1052,6 +1052,7 @@ message	Unpin	Lösen
 	at {when}	um {when}
 	Push not available	Push nicht verfügbar
 	Upgrade room version	Raumversion aktualisieren
+	Room version	Raumversion
 	Upgrade	Aktualisieren
 	Room upgraded	Raum aktualisiert
 	This server does not offer a newer room version	Dieser Server bietet keine neuere Raumversion

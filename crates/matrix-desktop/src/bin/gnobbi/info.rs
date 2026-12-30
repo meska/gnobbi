@@ -68,6 +68,12 @@ pub fn show(ui: &mut egui::Ui, room: &SidebarRoom, members: Option<&crate::membe
                 if room.info.encrypted == Some(true) {
                     ui.label(RichText::new(i18n::t("Encrypted")).color(rgb(t.secondary)));
                 }
+                if let Some(version) = &room.info.room_version {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(i18n::t("Room version")).color(rgb(t.secondary)));
+                        ui.label(RichText::new(version).color(rgb(t.secondary)));
+                    });
+                }
             });
         });
         ui.add_space(12.);

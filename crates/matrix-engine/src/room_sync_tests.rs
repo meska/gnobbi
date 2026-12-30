@@ -821,6 +821,29 @@ async fn members_room(fake: &fake_homeserver::Fake, account: u64, store: Option<
     (worker, commands, results, RoomScope { account_id: account, room_id: RoomId::new("!r:fake.test") })
 }
 
+#[test]
+fn a_listed_room_carries_its_version() {
+    runtime().block_on(async {
+        let fake = fake_homeserver::Fake::start().await;
+        fake.join_room("!r:fake.test");
+        let client = matrix_sdk::Client::builder().homeserver_url(&fake.url).sliding_sync_version_builder(matrix_sdk::sliding_sync::VersionBuilder::None).build().await.unwrap();
+        client.matrix_auth().login_username("a", "x").send().await.unwrap();
+        client.set_sliding_sync_version(matrix_sdk::sliding_sync::Version::Unstable);
+        let session = AccountSession { account_id: matrix_domain::AccountId::new(58), client: Some(client), store: None };
+        let (mut worker, mut rooms) = RoomListWorker::spawn(move || async move { Ok(session) }).unwrap();
+        let version = tokio::time::timeout(Duration::from_secs(20), async {
+            loop {
+                if let RoomListEvent::Diff(crate::RoomListDiff::Upsert(room)) = rooms.recv().await.unwrap() && room.info.room_version.is_some() {
+                    break room.info.room_version;
+                }
+            }
+        })
+        .await;
+        worker.shutdown().unwrap();
+        assert_eq!(version.ok().flatten().as_deref(), Some("10"));
+    });
+}
+
 /// The app publishes «offline» as it goes to the background: on a dead network that request must not keep the
 /// account's store open, or iOS kills the app before it can be suspended.
 #[test]
