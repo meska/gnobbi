@@ -52,6 +52,28 @@ public class ImeViewTest {
         assertNotEquals(0, ei.imeOptions & EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING); // secret fields share this view
     }
 
+    @Test public void secretFieldsAreDeclaredAsPasswordsAndPasteStaysUnchanged() {
+        String pasted = " Zz-Test--\"Aa\" 'bB'  ... -- x ";
+        ImeView v = new ImeView(ApplicationProvider.getApplicationContext(), new ImeView.Sink() {
+            public void text(String s) {}
+            public void paste(String s) { got.add(s); }
+            public void key(int code) {}
+            public void autofill(String u, String p) {}
+        });
+        ((android.content.ClipboardManager) v.getContext().getSystemService(android.content.Context.CLIPBOARD_SERVICE))
+                .setPrimaryClip(android.content.ClipData.newPlainText("", pasted));
+        for (boolean secret : new boolean[] {true, false}) {
+            v.setSecret(secret);
+            EditorInfo ei = new EditorInfo();
+            v.onCreateInputConnection(ei).performContextMenuAction(android.R.id.paste);
+            assertEquals(secret ? android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD : 0, ei.inputType & android.text.InputType.TYPE_MASK_VARIATION);
+            assertNotEquals(0, ei.inputType & android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+            assertEquals(0, ei.inputType & (android.text.InputType.TYPE_TEXT_FLAG_AUTO_CORRECT | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+                    | android.text.InputType.TYPE_TEXT_FLAG_CAP_WORDS | android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS));
+        }
+        assertEquals(List.of(pasted, pasted), got);
+    }
+
     /** The keyboard's own «Paste» button: the text of the system clipboard must reach the engine. */
     @Test public void theKeyboardPasteActionDeliversTheSystemClipboard() {
         android.content.Context app = ApplicationProvider.getApplicationContext();

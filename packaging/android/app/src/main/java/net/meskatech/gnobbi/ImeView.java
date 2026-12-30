@@ -14,6 +14,7 @@ import android.view.autofill.AutofillValue;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
+import android.view.inputmethod.InputMethodManager;
 import androidx.core.view.inputmethod.InputContentInfoCompat;
 import androidx.core.view.inputmethod.EditorInfoCompat;
 import androidx.core.view.inputmethod.InputConnectionCompat;
@@ -62,6 +63,7 @@ final class ImeView extends View {
     private final Sink sink;
     private final Rect[] bounds = {null, new Rect(), new Rect()}; // window coordinates, by virtual id
     private int entered;
+    private boolean secret; // the focused engine field is a password, passphrase or recovery key
     private final AtomicBoolean reading = new AtomicBoolean(); // one file in memory at a time
 
     ImeView(Context c, Sink sink) {
@@ -138,6 +140,14 @@ final class ImeView extends View {
         if (commit) m.commit(); else m.cancel();
     }
 
+    /** A new input type needs a new connection: the keyboard stays up and reads it. */
+    void setSecret(boolean value) {
+        if (secret == value) return;
+        secret = value;
+        InputMethodManager imm = getContext().getSystemService(InputMethodManager.class);
+        if (imm != null) imm.restartInput(this);
+    }
+
     @Override
     public boolean onCheckIsTextEditor() {
         return true;
@@ -151,7 +161,9 @@ final class ImeView extends View {
 
     @Override
     public InputConnection onCreateInputConnection(EditorInfo out) {
-        out.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+        // Neither type asks for auto-caps or autocorrect. Secrets are also declared as passwords (no emoji key there).
+        out.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                | (secret ? InputType.TYPE_TEXT_VARIATION_PASSWORD : InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         out.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN | EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_ENTER_ACTION
                 | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
         EditorInfoCompat.setContentMimeTypes(out, CONTENT_MIMES);

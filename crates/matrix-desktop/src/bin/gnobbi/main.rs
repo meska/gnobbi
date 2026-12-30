@@ -99,6 +99,8 @@ mod focus_tests;
 #[cfg(test)]
 mod signin_tests;
 #[cfg(test)]
+mod exact_fields_tests;
+#[cfg(test)]
 mod nav_opacity_tests;
 #[cfg(test)]
 mod stacked_page_tests;
@@ -1522,6 +1524,8 @@ impl eframe::App for App {
         #[cfg(feature = "calls")]
         self.call_ring(&ctx, &t);
         secret_clip::forward_copies(&ctx);
+        // Android: the keyboard must know the focused field is a secret (iOS gets the purpose through winit).
+        autofill::secret_field(ctx.output(|o| o.ime.as_ref().map(|ime| ime.purpose.is_secret())));
         self.keep_awake();
         if matrix_desktop::hooks::menu_trace_on() && let Some(t) = UI_BEGAN.with(|b| b.get()) && t.elapsed() > Duration::from_millis(500) { matrix_desktop::menu_trace!("ui() itself took {:.3}s", t.elapsed().as_secs_f64()); }
         if let Some(f) = &mut self.frame_times { f.end(); f.show(&ctx, &self.tokens); }

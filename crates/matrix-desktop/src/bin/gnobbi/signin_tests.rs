@@ -107,3 +107,34 @@ fn typing_after_autofill_goes_to_the_end_of_both_fields() {
     assert_eq!(form(&mut app).password, "segretaz");
     crate::mobile::FORCE_TOUCH.set(false);
 }
+
+/// Sign-in: the purpose of each field with the password hidden and shown, and a paste (menu) or typed run (iOS keyboard) kept as is.
+#[test]
+fn sign_in_fields_keep_their_purpose_when_shown_and_take_pasted_text_unchanged() {
+    use crate::exact_fields_tests::PASTED;
+    use egui::IMEPurpose::{LoginPassword, Url, Username};
+    let ctx = crate::icons::test_context();
+    let mut app = app();
+    for _ in 0..200 {
+        frame(&ctx, &mut app, vec![]);
+        if matches!(form(&mut app).status(), FormStatus::Prompt(_)) { break; }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    for _ in 0..4 { frame(&ctx, &mut app, vec![]); }
+    for shown in [false, true] {
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new(("signin-eye", i18n::t("Password"))), shown));
+        for (label, purpose) in [("Username or Matrix ID", Username), ("Server", Url), ("Password", LoginPassword)] {
+            settle(&ctx, &mut app, tap(&ctx, field(label)));
+            let t = app.tokens.clone();
+            let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 900.))), ..Default::default() }, |ui| { app.sign_in(ui, &t); });
+            out.textures_delta.clear();
+            assert_eq!(out.platform_output.ime.map(|i| i.purpose), Some(purpose), "{label}, shown {shown}");
+        }
+        for events in [vec![egui::Event::Paste(PASTED.into())], PASTED.chars().map(|c| egui::Event::Text(c.into())).collect()] {
+            form(&mut app).password.clear();
+            settle(&ctx, &mut app, tap(&ctx, field("Password")));
+            settle(&ctx, &mut app, events);
+            assert!(form(&mut app).password == PASTED, "pasted password changed, shown {shown}");
+        }
+    }
+}

@@ -16,6 +16,8 @@ pub enum Call {
     Field(i32, Rects),
     Values(String, String),
     End(bool),
+    /// The focused field holds a secret, or not: the keyboard gets a password input type.
+    Secret(bool),
 }
 
 #[derive(Default)]
@@ -64,6 +66,18 @@ fn state() -> std::sync::MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// What changed for the keyboard: `None` (no field) sends nothing and forgets, so the next focus is always told.
+fn secret_change(last: &mut Option<bool>, now: Option<bool>) -> Option<Call> {
+    (std::mem::replace(last, now) != now).then_some(now).flatten().map(Call::Secret)
+}
+
+/// Each frame: whether the focused text field is a secret.
+pub fn secret_field(now: Option<bool>) {
+    static LAST: Mutex<Option<bool>> = Mutex::new(None);
+    let call = secret_change(&mut LAST.lock().unwrap_or_else(|e| e.into_inner()), now);
+    call.map(send);
+}
+
 pub fn frame(field: i32, rects: Rects) {
     let call = state().frame(field, rects);
     call.map(send);
@@ -105,6 +119,9 @@ fn send(call: Call) {
                 let (user, password) = (env.new_string(user)?, env.new_string(password)?);
                 env.call_method(&activity, jni_str!("autofillValues"), jni_sig!("(Ljava/lang/String;Ljava/lang/String;)V"), &[JValue::from(&user), JValue::from(&password)])?;
             }
+            Call::Secret(secret) => {
+                env.call_method(&activity, jni_str!("imeSecret"), jni_sig!("(Z)V"), &[JValue::Bool(secret)])?;
+            }
             Call::End(commit) => {
                 env.call_method(&activity, jni_str!("autofillEnd"), jni_sig!("(Z)V"), &[JValue::Bool(commit)])?;
             }
@@ -121,6 +138,17 @@ mod tests {
     use super::*;
 
     const R: Rects = [10, 100, 300, 160, 10, 200, 300, 260];
+
+    #[test]
+    fn the_keyboard_hears_about_secret_fields_on_focus_and_change() {
+        let mut last = None;
+        assert_eq!(secret_change(&mut last, None), None);
+        assert_eq!(secret_change(&mut last, Some(true)), Some(Call::Secret(true)));
+        assert_eq!(secret_change(&mut last, Some(true)), None);
+        assert_eq!(secret_change(&mut last, Some(false)), Some(Call::Secret(false)));
+        assert_eq!(secret_change(&mut last, None), None);
+        assert_eq!(secret_change(&mut last, Some(false)), Some(Call::Secret(false)), "told again after a focus loss");
+    }
 
     #[test]
     fn a_session_starts_with_the_first_focus_and_follows_changes_only() {

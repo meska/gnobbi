@@ -210,7 +210,7 @@ pub fn demo(ctx: &egui::Context, t: &DesignTokens) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Fields, State};
+    use super::{Fields, State, field_id};
     use eframe::egui::{self, Event, Modifiers, PointerButton};
 
     /// Every text the frame painted, with where.
@@ -386,6 +386,22 @@ mod tests {
         assert!(failed.len() == idle.len() + 1 && failed.iter().any(|t| t.contains("zz-wrong")), "one more line, the error: {failed:?}");
         let (empty, done) = (run(1280., false, false, State::Idle).3, run(1280., false, false, State::Done).3);
         assert_eq!(done.len(), empty.len() + 1, "one more line, the outcome: {done:?}");
+    }
+
+    /// All three fields are secrets for the keyboard, with «show password» on or off.
+    #[test]
+    fn change_password_fields_stay_secret_when_shown() {
+        use egui::IMEPurpose::{LoginPassword, Password};
+        crate::mobile::FORCE_TOUCH.set(true); // no field focused on open: Tab starts from the first
+        for shown in [false, true] {
+            let ctx = crate::exact_fields_tests::context();
+            for i in 0..3 { ctx.data_mut(|d| d.insert_temp(field_id(i).with("eye"), shown)); }
+            let mut f = Fields::default();
+            let panel = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(72., 900.)));
+            let found = crate::exact_fields_tests::purposes(&ctx, |ui| { super::show(ui.ctx(), panel, true, &mut f, State::Idle, &matrix_desktop::DARK); });
+            assert_eq!(found, [LoginPassword, Password, Password], "shown {shown}");
+        }
+        crate::mobile::FORCE_TOUCH.set(false);
     }
 
     /// Opened from Account → Active account (the row is in `accounts`, which needs a session): «‹» returns to the account page.

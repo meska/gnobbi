@@ -71,7 +71,7 @@ fn field(ui: &mut egui::Ui, text: &mut String, label: &str, secret: bool, enable
     }
     let title = ui.label(RichText::new(label).size(m.secondary).color(rgb(t.secondary)));
     ui.add_space(m.gap / 2.);
-    let purpose = if secret { egui::IMEPurpose::Password } else { egui::IMEPurpose::Normal };
+    let purpose = if secret { egui::IMEPurpose::Password } else { egui::IMEPurpose::Terminal };
     let r = ui.add_enabled_ui(enabled, |ui| ui.add_sized([ui.available_width(), crate::metrics::button()], crate::metrics::line(text).password(secret).ime_purpose(purpose))).inner.labelled_by(title.id);
     ui.add_space(m.gap);
     r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
@@ -145,6 +145,18 @@ mod tests {
         let mut out = ctx.run_ui(input, |ui| command = body(ui, f, view, false, &matrix_desktop::LIGHT));
         out.textures_delta.clear();
         command
+    }
+
+    /// The address is typed exactly; the account password is a secret.
+    #[test]
+    fn keyboard_purposes_of_the_email_page() {
+        use egui::IMEPurpose::{Password, Terminal};
+        for (pending, expected) in [(None, Terminal), (Some("a@x.test".to_owned()), Password)] {
+            let ctx = crate::exact_fields_tests::context();
+            let (mut f, view) = (Fields::default(), EmailView { pending, ..Default::default() });
+            let found = crate::exact_fields_tests::purposes(&ctx, |ui| { body(ui, &mut f, &view, false, &matrix_desktop::LIGHT); });
+            assert_eq!(found, [expected]);
+        }
     }
 
     /// No command without input; a pending address hides the address field and wipes what was typed.

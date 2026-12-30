@@ -55,5 +55,8 @@ Files: `src/platform_impl/linux/wayland/window/mod.rs`, `window/state.rs`, `even
 - Limits: maximized/fullscreen state is not restored after a remap; `unset_maximized` is sent so that wlroots < 0.17 sends the configure. Tried only on sway 1.7 (headless); Hyprland, KDE, GNOME and a real GPU were not tried.
 - Upstream: no PR; propose it only if Marco asks. Drop it when a winit release has a real hidden state on Wayland.
 
+## Local patch: iOS exact fields
+- Every `raw` purpose (secrets, server, user name, search, terminal) turns off smart quotes, smart dashes, smart insert/delete and inline predictions besides autocorrection, spell checking and autocapitalisation; the hidden sign-in fields (`WinitAutofillField`) turn them all off too, so text from the keyboard's own «Paste» is not rewritten.
+
 ## Patches
 Our changes are also kept as one patch per function in `../winit-a517b38.patches/`, applied in file-name order on the pinned upstream revision. A change to these sources updates the matching patch (or adds one); `scripts/check-vendor-patches.sh` proves that they rebuild this directory.

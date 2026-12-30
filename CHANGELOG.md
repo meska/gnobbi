@@ -1,6 +1,7 @@
 # Changelog
 
 ## Non ancora rilasciato
+- iPhone e Android: password, passphrase e chiave di recupero arrivano identiche come scritte o incollate, anche con «Mostra password»; niente autocorrezione né maiuscole automatiche anche per e-mail, server, indirizzi e identificativi.
 - Link a utenti e stanze: nella descrizione della stanza si legge la destinazione, non il testo scelto da chi scrive; i nomi molto lunghi sono tagliati, le stanze a cui si è solo invitati compaiono con l’identificativo e l’avatar della pill resta sulla riga del nome.
 - Nuova chat, Esplora stanze pubbliche, Cerca, inviti e scheda utente: accanto al titolo si vede l’avatar dell’account che entrerà o scriverà.
 - «Esplora stanze pubbliche»: matrixrooms.info, tchncs.de e mozilla.org sono sempre tra i server, insieme a matrix.org.

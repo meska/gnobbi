@@ -171,7 +171,7 @@ pub fn page(ui: &mut egui::Ui, t: &DesignTokens) {
     let mut field = |ui: &mut egui::Ui, text: &mut String, label: &str, secret: bool| -> bool {
         ui.label(RichText::new(label).size(m.secondary).color(rgb(t.secondary)));
         ui.add_space(m.gap / 2.);
-        let r = ui.add_enabled_ui(!busy, |ui| ui.add_sized([width, height], crate::metrics::line(text).id(egui::Id::new(("forgot-field", label))).password(secret).margin(egui::Margin::symmetric(14, 0)))).inner;
+        let r = ui.add_enabled_ui(!busy, |ui| ui.add_sized([width, height], crate::metrics::line(text).id(egui::Id::new(("forgot-field", label))).password(secret).raw_input(!secret).margin(egui::Margin::symmetric(14, 0)))).inner;
         ui.add_space(m.gap * 1.5);
         // Consumed: the next field must not see the same Enter and give its focus up.
         r.lost_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter))
@@ -225,6 +225,24 @@ fn close(ctx: &egui::Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The email address is typed exactly (no autocorrect or capitals); the two new passwords are secrets.
+    #[test]
+    fn keyboard_purposes_of_the_reset_steps() {
+        use egui::IMEPurpose::{Password, Terminal};
+        for (passwords, expected) in [(false, vec![Terminal]), (true, vec![Password, Password])] {
+            let ctx = crate::exact_fields_tests::context();
+            let mut machine = PasswordReset::new();
+            if passwords {
+                machine.submit_email("a@example.org");
+                machine.apply(ResetEvent::TokenSent("sid".into()));
+                machine.link_opened();
+            }
+            let page_state = Page { machine, server: String::new(), trust: None, email: String::new(), new: String::new(), again: String::new(), inbox: mpsc::channel() };
+            ctx.data_mut(|d| d.insert_temp::<Shared>(egui::Id::new(PAGE), Arc::new(Mutex::new(page_state))));
+            assert_eq!(crate::exact_fields_tests::purposes(&ctx, |ui| page(ui, &matrix_desktop::LIGHT)), expected);
+        }
+    }
 
     #[test]
     fn enter_on_the_new_password_goes_on_to_the_confirmation() {

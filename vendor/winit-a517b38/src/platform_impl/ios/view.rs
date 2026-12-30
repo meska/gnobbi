@@ -117,6 +117,32 @@ declare_class!(
             UITextAutocorrectionType::No
         }
 
+        // Passwords and user names go in exactly as typed or pasted, also from the keyboard's own «Paste».
+        #[method(spellCheckingType)]
+        fn spell_checking_type(&self) -> UITextSpellCheckingType {
+            UITextSpellCheckingType::No
+        }
+
+        #[method(smartQuotesType)]
+        fn smart_quotes_type(&self) -> UITextSmartQuotesType {
+            UITextSmartQuotesType::No
+        }
+
+        #[method(smartDashesType)]
+        fn smart_dashes_type(&self) -> UITextSmartDashesType {
+            UITextSmartDashesType::No
+        }
+
+        #[method(smartInsertDeleteType)]
+        fn smart_insert_delete_type(&self) -> UITextSmartInsertDeleteType {
+            UITextSmartInsertDeleteType::No
+        }
+
+        #[method(inlinePredictionType)]
+        fn inline_prediction_type(&self) -> isize {
+            1 // UITextInlinePredictionType::No
+        }
+
         #[method(keyboardType)]
         fn keyboard_type(&self) -> UIKeyboardType {
             if field_traits(*self.ivars()).email_keyboard { UIKeyboardType::EmailAddress } else { UIKeyboardType::Default }
@@ -834,17 +860,23 @@ declare_class!(
 
         #[method(smartQuotesType)]
         fn smart_quotes_type(&self) -> UITextSmartQuotesType {
-            if self.ivars().ime_traits.get().search { UITextSmartQuotesType::No } else { UITextSmartQuotesType::Default }
+            if self.ivars().ime_traits.get().raw { UITextSmartQuotesType::No } else { UITextSmartQuotesType::Default }
         }
 
         #[method(smartDashesType)]
         fn smart_dashes_type(&self) -> UITextSmartDashesType {
-            if self.ivars().ime_traits.get().search { UITextSmartDashesType::No } else { UITextSmartDashesType::Default }
+            if self.ivars().ime_traits.get().raw { UITextSmartDashesType::No } else { UITextSmartDashesType::Default }
         }
 
         #[method(smartInsertDeleteType)]
         fn smart_insert_delete_type(&self) -> UITextSmartInsertDeleteType {
-            if self.ivars().ime_traits.get().search { UITextSmartInsertDeleteType::No } else { UITextSmartInsertDeleteType::Default }
+            if self.ivars().ime_traits.get().raw { UITextSmartInsertDeleteType::No } else { UITextSmartInsertDeleteType::Default }
+        }
+
+        // iOS 17 inline predictions: UITextInlinePredictionType default = 0, no = 1.
+        #[method(inlinePredictionType)]
+        fn inline_prediction_type(&self) -> isize {
+            isize::from(self.ivars().ime_traits.get().raw)
         }
 
         #[method(returnKeyType)]
