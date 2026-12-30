@@ -62,16 +62,18 @@ impl VideoUi {
 
     pub fn system() -> Self {
         if matrix_desktop::hooks::var_os("GNOBBI_EGUI_FAKE_VIDEO").is_some() {
-            return Self::with(true, |_| Box::new(|_| Some(Box::new(qa::Pattern::new()) as Box<dyn matrix_desktop::video_backend::Playback>)));
+            return Self::with(true, |_| Box::new(|_, _| Some(Box::new(qa::Pattern::new()) as Box<dyn matrix_desktop::video_backend::Playback>)));
         }
         #[cfg(target_os = "linux")]
         {
             let result = Arc::new(std::sync::Mutex::new(None::<Result<matrix_desktop::linux_video_helper::Backend, matrix_desktop::linux_video_protocol::VideoError>>));
             let shared = result.clone();
-            let mut ui = Self::with(false, move |bytes| Box::new(move |key| {
+            let mut ui = Self::with(false, move |bytes| Box::new(move |surface, key| {
                 let backend = shared.try_lock().ok()?.as_ref()?.as_ref().ok()?.clone();
                 let data = bytes.borrow().get(key).cloned()?;
-                Some(Box::new(matrix_desktop::linux_video_playback::LinuxPlayback::open(backend, data)))
+                use matrix_desktop::linux_video_playback::LinuxPlayback;
+                // A bubble is always muted: only the viewer asks for the sound.
+                Some(Box::new(if surface == Surface::Fullscreen { LinuxPlayback::open(backend, data) } else { LinuxPlayback::open_pictures(backend, data) }))
             }));
             ui.logic.remember_errors(true);
             ui.probe = Some(LinuxProbe { result, started: false, settled: false });
@@ -370,7 +372,7 @@ mod tests {
     fn rig() -> (VideoUi, Rc<RefCell<State>>) {
         let state = Rc::new(RefCell::new(State::default()));
         let shared = state.clone();
-        let ui = VideoUi::with(true, move |bytes| Box::new(move |key| bytes.borrow().contains_key(key).then(|| { shared.borrow_mut().opened += 1; Box::new(Fake(shared.clone())) as Box<dyn Playback> })));
+        let ui = VideoUi::with(true, move |bytes| Box::new(move |_, key| bytes.borrow().contains_key(key).then(|| { shared.borrow_mut().opened += 1; Box::new(Fake(shared.clone())) as Box<dyn Playback> })));
         (ui, state)
     }
 
@@ -399,7 +401,7 @@ mod tests {
     #[test]
     fn unavailable_probe_keeps_the_video_backend_disabled() {
         let ctx = crate::icons::test_context();
-        let mut ui = VideoUi::with(false, |_| Box::new(|_| panic!("unavailable backend opened")));
+        let mut ui = VideoUi::with(false, |_| Box::new(|_, _| panic!("unavailable backend opened")));
         ui.probe = Some(LinuxProbe {
             result: Arc::new(std::sync::Mutex::new(Some(Ok(matrix_desktop::linux_video_helper::Backend::Unavailable)))),
             started: true,
@@ -565,7 +567,7 @@ mod tests {
     #[test]
     fn a_video_not_supported_here_keeps_its_thumbnail() {
         let ctx = crate::icons::test_context();
-        let mut ui = VideoUi::with(false, |_| Box::new(|_| panic!("no player is ever opened")));
+        let mut ui = VideoUi::with(false, |_| Box::new(|_, _| panic!("no player is ever opened")));
         ui.put("a", vec![1u8].into());
         frames(&mut ui, &ctx, &["a"], 3);
         assert!(ui.inline("a").is_none());

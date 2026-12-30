@@ -14,11 +14,13 @@ pub enum Request<'a> {
     Loop(bool),
     Close,
     Mute(bool),
+    /// `Open` without the file's sound: a bubble, always muted, leaves the sound server alone.
+    OpenPictures(&'a [u8]),
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum OwnedRequest {
-    Hello, Poster(Vec<u8>), Open(Vec<u8>), Play, Pause, Seek(u64), Loop(bool), Close, Mute(bool),
+    Hello, Poster(Vec<u8>), Open(Vec<u8>), Play, Pause, Seek(u64), Loop(bool), Close, Mute(bool), OpenPictures(Vec<u8>),
 }
 
 pub fn read_request(input: &mut impl Read) -> Result<OwnedRequest, VideoError> {
@@ -31,17 +33,17 @@ pub fn read_request(input: &mut impl Read) -> Result<OwnedRequest, VideoError> {
             input.read_exact(&mut version).map_err(|_| VideoError::BackendFault)?;
             if u16::from_le_bytes(version) == 1 { Ok(OwnedRequest::Hello) } else { Err(VideoError::Unavailable) }
         }
-        (2 | 3, 0..=MAX_VIDEO_BYTES) => {
+        (2 | 3 | 10, 0..=MAX_VIDEO_BYTES) => {
             let mut bytes = vec![0; len];
             input.read_exact(&mut bytes).map_err(|_| VideoError::BackendFault)?;
-            if header[0] == 2 { Ok(OwnedRequest::Poster(bytes)) } else { Ok(OwnedRequest::Open(bytes)) }
+            Ok(match header[0] { 2 => OwnedRequest::Poster(bytes), 3 => OwnedRequest::Open(bytes), _ => OwnedRequest::OpenPictures(bytes) })
         }
         (4, 0) => Ok(OwnedRequest::Play), (5, 0) => Ok(OwnedRequest::Pause),
         (6, 8) => { let mut b = [0; 8]; input.read_exact(&mut b).map_err(|_| VideoError::BackendFault)?; Ok(OwnedRequest::Seek(u64::from_le_bytes(b))) },
         (7, 1) => { let mut b = [0]; input.read_exact(&mut b).map_err(|_| VideoError::BackendFault)?; match b[0] { 0 => Ok(OwnedRequest::Loop(false)), 1 => Ok(OwnedRequest::Loop(true)), _ => Err(VideoError::BackendFault) } },
         (8, 0) => Ok(OwnedRequest::Close),
         (9, 1) => { let mut b = [0]; input.read_exact(&mut b).map_err(|_| VideoError::BackendFault)?; match b[0] { 0 => Ok(OwnedRequest::Mute(false)), 1 => Ok(OwnedRequest::Mute(true)), _ => Err(VideoError::BackendFault) } },
-        (2 | 3, _) => Err(VideoError::InvalidMedia),
+        (2 | 3 | 10, _) => Err(VideoError::InvalidMedia),
         _ => Err(VideoError::BackendFault),
     }
 }
@@ -49,9 +51,10 @@ pub fn read_request(input: &mut impl Read) -> Result<OwnedRequest, VideoError> {
 pub fn write_request(output: &mut impl Write, request: Request<'_>) -> Result<(), VideoError> {
     let (tag, len) = match &request {
         Request::Hello => (1, 2),
-        Request::Poster(b) | Request::Open(b) if b.len() > MAX_VIDEO_BYTES => return Err(VideoError::InvalidMedia),
+        Request::Poster(b) | Request::Open(b) | Request::OpenPictures(b) if b.len() > MAX_VIDEO_BYTES => return Err(VideoError::InvalidMedia),
         Request::Poster(b) => (2, b.len()),
         Request::Open(b) => (3, b.len()),
+        Request::OpenPictures(b) => (10, b.len()),
         Request::Play => (4, 0), Request::Pause => (5, 0), Request::Seek(_) => (6, 8),
         Request::Loop(_) => (7, 1), Request::Close => (8, 0), Request::Mute(_) => (9, 1),
     };
@@ -60,7 +63,7 @@ pub fn write_request(output: &mut impl Write, request: Request<'_>) -> Result<()
     header[1..].copy_from_slice(&(len as u32).to_le_bytes());
     let result = output.write_all(&header).and_then(|_| match request {
         Request::Hello => output.write_all(&1u16.to_le_bytes()),
-        Request::Poster(bytes) | Request::Open(bytes) => output.write_all(bytes),
+        Request::Poster(bytes) | Request::Open(bytes) | Request::OpenPictures(bytes) => output.write_all(bytes),
         Request::Seek(ms) => output.write_all(&ms.to_le_bytes()),
         Request::Loop(on) | Request::Mute(on) => output.write_all(&[u8::from(on)]),
         _ => Ok(()),

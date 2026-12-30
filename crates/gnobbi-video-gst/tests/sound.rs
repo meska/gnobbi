@@ -29,6 +29,9 @@ impl Drop for Helper {
 }
 impl Helper {
     fn open(runtime: &Path, video: &[u8], env: &[(&str, &str)]) -> Self {
+        Self::start(runtime, Request::Open(video), env)
+    }
+    fn start(runtime: &Path, open: Request<'_>, env: &[(&str, &str)]) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_gnobbi-video-gst"))
             .env_clear().env("XDG_RUNTIME_DIR", runtime).envs(env.iter().copied())
             .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
@@ -37,7 +40,7 @@ impl Helper {
         let (tx, output) = mpsc::channel();
         std::thread::spawn(move || while let Ok(response) = read_response(&mut stdout) { if tx.send(response).is_err() { break; } });
         write_request(&mut input, Request::Hello).unwrap();
-        write_request(&mut input, Request::Open(video)).unwrap();
+        write_request(&mut input, open).unwrap();
         let helper = Self { child, input, output };
         assert_eq!(helper.next(), Response::Available);
         helper
@@ -80,6 +83,20 @@ fn without_a_sound_server_the_pictures_play_and_the_sound_is_reported_missing() 
     let mut helper = Helper::open(&dir.0, TONE, &[]);
     assert_eq!(helper.sound(), Some(false));
     helper.send(Request::Mute(false));
+    helper.plays_to_the_end();
+}
+
+#[test]
+fn a_server_that_never_answers_does_not_keep_the_video_from_starting() {
+    let dir = Dir::new("mute-server");
+    std::fs::create_dir_all(dir.0.join("pulse")).unwrap();
+    let listener = std::os::unix::net::UnixListener::bind(dir.0.join("pulse/native")).unwrap();
+    std::thread::spawn(move || { let mut held = Vec::new(); for connection in listener.incoming() { held.push(connection); } });
+    let start = Instant::now();
+    let mut helper = Helper::open(&dir.0, TONE, &[]);
+    assert_eq!(helper.sound(), Some(false));
+    // The app gives up after fifteen seconds.
+    assert!(start.elapsed() < Duration::from_secs(10), "{:?}", start.elapsed());
     helper.plays_to_the_end();
 }
 
@@ -151,7 +168,16 @@ fn a_server_that_goes_away_leaves_the_pictures_playing() {
     for _ in 0..30 { assert!(matches!(helper.next(), Response::Frame { .. })); }
 }
 
-/// The bubbles' playback, muted and looping.
+#[test]
+#[ignore = "requires pulseaudio"]
+fn a_bubble_opened_for_its_pictures_says_nothing_about_sound() {
+    let server = Server::start("pictures");
+    let mut helper = Helper::start(&server.dir.0, Request::OpenPictures(TONE), &[]);
+    assert_eq!(helper.sound(), None);
+    helper.plays_to_the_end();
+}
+
+/// Looping with sound, muted and not.
 #[test]
 #[ignore = "requires pulseaudio"]
 fn a_looping_video_with_sound_keeps_looping() {

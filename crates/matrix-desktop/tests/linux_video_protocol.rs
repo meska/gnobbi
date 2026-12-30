@@ -26,6 +26,9 @@ fn sound_messages_roundtrip() {
         assert_eq!(read_request(&mut &wire[..]), Ok(OwnedRequest::Mute(on)));
     }
     assert_eq!(read_response(&mut &[6, 1, 0, 0, 0, 2][..]), Err(VideoError::BackendFault));
+    let mut wire = Vec::new();
+    write_request(&mut wire, Request::OpenPictures(b"abc")).unwrap();
+    assert_eq!(read_request(&mut &wire[..]), Ok(OwnedRequest::OpenPictures(b"abc".to_vec())));
 }
 
 #[test]
@@ -521,6 +524,17 @@ fn the_player_passes_the_mute_on_and_follows_what_the_helper_says_about_the_soun
     player.mute(false);
     wait_until(|| player.silent());
     assert!(!player.has_sound() && !player.failed());
+}
+
+#[test]
+fn a_player_for_pictures_alone_asks_the_helper_for_no_sound() {
+    use matrix_desktop::linux_video_playback::LinuxPlayback;
+    use matrix_desktop::video_backend::Playback;
+    let (_tmp, path) = fake_helper();
+    let backend = Backend::detect(path.clone(), pin_file(&path), Duration::from_secs(3));
+    let player = LinuxPlayback::open_pictures(backend, std::sync::Arc::from(&b"sound"[..]));
+    wait_until(|| player.ready());
+    assert!(!player.has_sound() && !player.silent() && !player.failed());
 }
 
 #[test]

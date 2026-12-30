@@ -45,7 +45,7 @@ impl Drop for Fake {
 fn rig() -> (Backend, Players, Rc<RefCell<State>>) {
     let st = Rc::new(RefCell::new(State { duration: 5., ..Default::default() }));
     let shared = st.clone();
-    let open: Open = Box::new(move |key| (key != "nope").then(|| Box::new(Fake(shared.clone())) as Box<dyn Playback>));
+    let open: Open = Box::new(move |_, key| (key != "nope").then(|| Box::new(Fake(shared.clone())) as Box<dyn Playback>));
     (Backend::new(open), Players::new(), st)
 }
 
@@ -93,7 +93,7 @@ fn frames_come_out_once_and_an_idle_backend_asks_for_no_repaint() {
     assert_eq!(polled.frames[0].0, Surface::Inline);
     assert_eq!(polled.frames[0].1, "a");
     assert!(b.poll(&mut p).frames.is_empty());
-    let none = Backend::new(Box::new(|_| None)).poll(&mut p);
+    let none = Backend::new(Box::new(|_, _| None)).poll(&mut p);
     assert!(none.frames.is_empty() && none.repaint_after.is_none());
 }
 

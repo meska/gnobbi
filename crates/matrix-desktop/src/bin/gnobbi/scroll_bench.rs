@@ -280,9 +280,9 @@ impl Bench {
         let shared = probe.clone();
         let video = VideoUi::with(true, move |bytes| {
             let mut real = apple_open(move |key| bytes.borrow().get(key).cloned());
-            Box::new(move |key| {
+            Box::new(move |surface, key| {
                 let at = Instant::now();
-                let player = real(key)?;
+                let player = real(surface, key)?;
                 shared.borrow_mut().open.push(ms(at));
                 Some(Box::new(Timed(player, shared.clone())) as Box<dyn Playback>)
             })

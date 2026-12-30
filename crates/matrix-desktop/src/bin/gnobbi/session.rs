@@ -6698,7 +6698,7 @@ mod leave_tests {
             let mut s = session();
             s.developer = developer;
             s.draft_scope = Some(scope("a"));
-            s.video = crate::video_ui::VideoUi::with(false, |_| Box::new(|_| panic!("no in-app player is opened")));
+            s.video = crate::video_ui::VideoUi::with(false, |_| Box::new(|_, _| panic!("no in-app player is opened")));
             s.open_viewer(EventId::new("$video"), true, "clip.mp4".into());
             let (mut tx, mut rx) = matrix_engine::bounded(std::num::NonZeroUsize::new(4).unwrap());
             s.media.flush(&mut tx);
@@ -6792,7 +6792,7 @@ mod leave_tests {
             s.draft_scope = Some(scope("a"));
             let log = Rc::new(RefCell::new(Vec::new()));
             let track = log.clone();
-            s.video = crate::video_ui::VideoUi::with(true, move |bytes| Box::new(move |key| {
+            s.video = crate::video_ui::VideoUi::with(true, move |bytes| Box::new(move |_, key| {
                 bytes.borrow().contains_key(key).then(|| Box::new(Player(track.clone())) as Box<dyn Playback>)
             }));
             let event = EventId::new("$video");
@@ -6820,8 +6820,8 @@ mod leave_tests {
     #[test]
     fn a_tap_goes_to_the_system_player_only_when_the_preference_says_so() {
         let ctx = crate::icons::test_context();
-        let no_player = || crate::video_ui::VideoUi::with(false, |_| Box::new(|_| panic!("no in-app player is opened")));
-        let preference = || { let mut ui = crate::video_ui::VideoUi::with(true, |_| Box::new(|_| panic!("no in-app player is opened"))); ui.set_system(true); ui };
+        let no_player = || crate::video_ui::VideoUi::with(false, |_| Box::new(|_, _| panic!("no in-app player is opened")));
+        let preference = || { let mut ui = crate::video_ui::VideoUi::with(true, |_| Box::new(|_, _| panic!("no in-app player is opened"))); ui.set_system(true); ui };
         for (name, video, external) in [("no backend", no_player as fn() -> crate::video_ui::VideoUi, false), ("preference", preference, true)] {
             let mut s = session();
             s.draft_scope = Some(scope("a"));
@@ -6842,7 +6842,7 @@ mod leave_tests {
         let ctx = crate::icons::test_context();
         let mut s = session();
         s.draft_scope = Some(scope("a"));
-        s.video = crate::video_ui::VideoUi::with(false, |_| Box::new(|_| panic!("no in-app player is opened")));
+        s.video = crate::video_ui::VideoUi::with(false, |_| Box::new(|_, _| panic!("no in-app player is opened")));
         s.video.settle_probe_unavailable();
         s.open_viewer(EventId::new("$clip"), true, "clip.webm".into());
         assert!(s.viewer.as_ref().unwrap().opening && s.file_request().is_none(), "waiting for the probe, nothing opened");
@@ -6875,7 +6875,7 @@ mod leave_tests {
             s.draft_scope = Some(scope("a"));
             let fail = Rc::new(Cell::new(!played_first));
             let flag = fail.clone();
-            s.video = crate::video_ui::VideoUi::with(true, move |bytes| Box::new(move |key| {
+            s.video = crate::video_ui::VideoUi::with(true, move |bytes| Box::new(move |_, key| {
                 bytes.borrow().contains_key(key).then(|| Box::new(Player(flag.clone())) as Box<dyn Playback>)
             }));
             let event = EventId::new("$clip");
@@ -6904,7 +6904,7 @@ mod leave_tests {
         }
         let mut s = session();
         s.draft_scope = Some(scope("a"));
-        s.video = crate::video_ui::VideoUi::with(true, |bytes| Box::new(move |key| bytes.borrow().contains_key(key).then(|| Box::new(Blind) as Box<dyn Playback>)));
+        s.video = crate::video_ui::VideoUi::with(true, |bytes| Box::new(move |_, key| bytes.borrow().contains_key(key).then(|| Box::new(Blind) as Box<dyn Playback>)));
         let event = EventId::new("$clip");
         s.video.put(event.as_str(), vec![1u8].into());
         s.open_viewer(event, true, "clip.mkv".into());
@@ -6939,7 +6939,7 @@ mod leave_tests {
             let mut s = session();
             s.draft_scope = Some(bots());
             let (end, mute) = (ended.clone(), muted.clone());
-            s.video = crate::video_ui::VideoUi::with(true, move |bytes| Box::new(move |key| {
+            s.video = crate::video_ui::VideoUi::with(true, move |bytes| Box::new(move |_, key| {
                 end.set(false);
                 let fails = unplayable.borrow().iter().any(|k| k == key);
                 bytes.borrow().contains_key(key).then(|| Box::new(Player(end.clone(), mute.clone(), fails)) as Box<dyn Playback>)
@@ -7536,7 +7536,7 @@ mod leave_tests {
     fn closing_slow_video_allows_next_video_and_rejects_late_answer() {
         let mut s = session();
         s.draft_scope = Some(scope("a"));
-        s.video = crate::video_ui::VideoUi::with(true, |_| Box::new(|_| None));
+        s.video = crate::video_ui::VideoUi::with(true, |_| Box::new(|_, _| None));
         let ctx = crate::icons::test_context();
         let a = EventId::new("$a");
         let b = EventId::new("$b");
@@ -7573,7 +7573,7 @@ mod leave_tests {
             s.drive_history();
             let released = Rc::new(RefCell::new(0));
             let track = released.clone();
-            s.video = crate::video_ui::VideoUi::with(true, move |bytes| Box::new(move |key| {
+            s.video = crate::video_ui::VideoUi::with(true, move |bytes| Box::new(move |_, key| {
                 bytes.borrow().contains_key(key).then(|| Box::new(Player(track.clone())) as Box<dyn Playback>)
             }));
             let id = EventId::new("$old");

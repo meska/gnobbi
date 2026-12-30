@@ -61,11 +61,11 @@ impl Playback for VideoPlayer {
 }
 
 /// Player over the (already decrypted, in-memory) bytes of the video `key`; `None` when the system cannot play here.
-pub type Open = Box<dyn FnMut(&str) -> Option<Box<dyn Playback>>>;
+pub type Open = Box<dyn FnMut(Surface, &str) -> Option<Box<dyn Playback>>>;
 
 /// The real opener: `bytes` finds the video in memory, nothing touches the disk.
 pub fn apple_open(mut bytes: impl FnMut(&str) -> Option<Arc<[u8]>> + 'static) -> Open {
-    Box::new(move |key| VideoPlayer::open_memory(bytes(key)?).map(|p| Box::new(p) as Box<dyn Playback>))
+    Box::new(move |_, key| VideoPlayer::open_memory(bytes(key)?).map(|p| Box::new(p) as Box<dyn Playback>))
 }
 
 /// Pause between two polls while something plays or loads: one video frame at 60 Hz. Idle means no repaint at all.
@@ -120,7 +120,7 @@ impl Backend {
         while let Some(Cmd { surface, key, op }) = todo.pop_front() {
             let id = (surface, key);
             match op {
-                Op::Prepare { muted, looping } => match (self.open)(&id.1) {
+                Op::Prepare { muted, looping } => match (self.open)(id.0, &id.1) {
                     Some(player) => {
                         if id.0 == Surface::Inline && self.inline_side > 0 { player.limit(self.inline_side); }
                         player.mute(muted);

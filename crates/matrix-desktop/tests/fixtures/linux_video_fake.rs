@@ -30,6 +30,13 @@ fn main() -> std::io::Result<()> {
         },
         _ => {},
     }
+    if data == b"sound" && head[0] == 10 {
+        output.write_all(&[2, 8, 0, 0, 0])?;
+        output.write_all(&1000u64.to_le_bytes())?;
+        output.flush()?;
+        input.read_exact(&mut [0])?;
+        std::thread::park();
+    }
     if data == b"sound" {
         // Sound plays; an unmute reaching the helper is answered with its loss, so the test can see it arrive.
         output.write_all(&[6, 1, 0, 0, 0, 1])?;

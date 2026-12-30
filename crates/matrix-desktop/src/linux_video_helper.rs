@@ -207,7 +207,7 @@ impl Session {
         use crate::linux_video_protocol::Request;
         let next = match (self.state, request) {
             (SessionState::Waiting, Request::Poster(_)) => SessionState::Poster,
-            (SessionState::Waiting, Request::Open(_)) => SessionState::Opening,
+            (SessionState::Waiting, Request::Open(_) | Request::OpenPictures(_)) => SessionState::Opening,
             (SessionState::Paused | SessionState::Ended, Request::Play) => SessionState::Playing,
             (SessionState::Playing, Request::Pause) => SessionState::Paused,
             (SessionState::Ended, Request::Seek(_)) if self.seekable => SessionState::Paused,
@@ -217,7 +217,7 @@ impl Session {
             _ => return Err(VideoError::BackendFault),
         };
         let now = std::time::Instant::now();
-        let starts_deadline = matches!(request, Request::Open(_) | Request::Poster(_) | Request::Play);
+        let starts_deadline = matches!(request, Request::Open(_) | Request::OpenPictures(_) | Request::Poster(_) | Request::Play);
         let deadline = if starts_deadline { now + self.timeout } else { self.deadline.unwrap_or(now + self.timeout) };
         let write_deadline = if matches!(request, Request::Play | Request::Pause | Request::Seek(_) | Request::Loop(_) | Request::Mute(_) | Request::Close) {
             deadline.min(now + std::time::Duration::from_millis(100))
@@ -348,12 +348,19 @@ mod thread_failure_tests {
     // so it loads the system GStreamer. Only the sound server's address goes through.
     #[test]
     fn helper_child_inherits_only_the_runtime_dir() {
-        assert!(std::env::vars_os().next().is_some(), "the parent has an environment to leak");
+        // Without the variable there is nothing to see pass: run again with it, in a process of its own.
+        if std::env::var_os("XDG_RUNTIME_DIR").is_none() {
+            let again = std::process::Command::new(std::env::current_exe().unwrap()).env("XDG_RUNTIME_DIR", "/run/user/0")
+                .args(["--exact", "linux_video_helper::thread_failure_tests::helper_child_inherits_only_the_runtime_dir"])
+                .output().unwrap();
+            assert!(String::from_utf8_lossy(&again.stdout).contains("1 passed"), "{again:?}");
+            return;
+        }
         let path = Path::new("/usr/bin/cat");
         let bytes = std::fs::read(path).unwrap();
         let pin = Pin { len: bytes.len() as u64, sha256: Sha256::digest(&bytes).into() };
         let session = Session::start(path, &pin, std::time::Duration::from_secs(3)).unwrap();
-        let expected = std::env::var("XDG_RUNTIME_DIR").map(|v| format!("XDG_RUNTIME_DIR={v}\0")).unwrap_or_default();
+        let expected = format!("XDG_RUNTIME_DIR={}\0", std::env::var("XDG_RUNTIME_DIR").unwrap());
         assert_eq!(std::fs::read(format!("/proc/{}/environ", session.child.id())).unwrap(), expected.into_bytes());
     }
 

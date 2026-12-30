@@ -17,9 +17,13 @@ pub struct LinuxPlayback {
 
 impl LinuxPlayback {
     pub fn open(backend: Backend, bytes: Arc<[u8]>) -> Self {
-        Self::open_with(backend, bytes, |work| std::thread::Builder::new().spawn(work))
+        Self::open_with(backend, bytes, true, |work| std::thread::Builder::new().spawn(work))
     }
-    fn open_with(backend: Backend, bytes: Arc<[u8]>, spawn: impl FnOnce(Box<dyn FnOnce() + Send>) -> std::io::Result<std::thread::JoinHandle<()>>) -> Self {
+    /// For a player that stays muted: the helper neither decodes the sound nor reaches the sound server.
+    pub fn open_pictures(backend: Backend, bytes: Arc<[u8]>) -> Self {
+        Self::open_with(backend, bytes, false, |work| std::thread::Builder::new().spawn(work))
+    }
+    fn open_with(backend: Backend, bytes: Arc<[u8]>, sound: bool, spawn: impl FnOnce(Box<dyn FnOnce() + Send>) -> std::io::Result<std::thread::JoinHandle<()>>) -> Self {
         let (commands, rx) = mpsc::sync_channel(32);
         let (tx, frames) = mpsc::sync_channel(1);
         let frames = Arc::new(Mutex::new(frames));
@@ -30,7 +34,7 @@ impl LinuxPlayback {
         if spawn(Box::new(move || {
             let run = || -> Result<(), VideoError> {
                 let mut session = backend.start()?;
-                session.send(Request::Open(&bytes))?;
+                session.send(if sound { Request::Open(&bytes) } else { Request::OpenPictures(&bytes) })?;
                 drop(bytes);
                 session.start_playback_reader()?;
                 let mut looping = false;
@@ -126,7 +130,7 @@ mod thread_failure_tests {
     #[test]
     fn playback_thread_failure_is_reported_without_retry() {
         let mut attempts = 0;
-        let player = LinuxPlayback::open_with(Backend::Unavailable, Arc::from(&b"video"[..]), |_| {
+        let player = LinuxPlayback::open_with(Backend::Unavailable, Arc::from(&b"video"[..]), true, |_| {
             attempts += 1;
             Err(std::io::Error::other("injected"))
         });

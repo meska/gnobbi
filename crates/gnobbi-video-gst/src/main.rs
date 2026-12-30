@@ -35,8 +35,8 @@ mod linux {
         found: AtomicBool,
         /// The connected sound server output, until an audio track takes it.
         spare: Mutex<Option<gst::Element>>,
-        /// The mute switch of the linked audio branch.
-        volume: Mutex<Option<gst::Element>>,
+        /// The output of the linked audio branch: its `mute` is the stream's own, at the server.
+        output: Mutex<Option<gst::Element>>,
     }
 
     struct Pipeline(gst::Pipeline, Arc<Audio>);
@@ -47,25 +47,40 @@ mod linux {
         }
     }
 
-    // shortcut: a server that accepts the connection and never answers stalls the open until the app's timeout.
+    /// Longest wait for the sound server: the app gives up on a video after fifteen seconds.
+    const CONNECT: Duration = Duration::from_secs(3);
+
     /// PulseAudio or PipeWire, or nothing. Not `autoaudiosink`: without a server it silently swallows the sound.
     fn audio_output() -> Option<gst::Element> {
-        let sink = gst::ElementFactory::make("pulsesink").property("client-name", "Gnobbi").build().ok()?;
-        if sink.set_state(gst::State::Ready).is_err() { let _ = sink.set_state(gst::State::Null); return None; }
-        Some(sink)
+        // `sync=false`: the server paces the sound. Synced to the pipeline clock, `pulsesink` reads its own stream time,
+        // which after a flushing seek can come out as centuries: it then writes past the server's buffer and blocks for good.
+        // The key of its own keeps the server's memory of this stream's mute away from the app's other sounds.
+        let properties = gst::Structure::builder("props").field("module-stream-restore.id", "gnobbi-video").build();
+        // shortcut: the sound starts with the pictures whatever the track's first timestamp says; re-sync if a file needs it.
+        let sink = gst::ElementFactory::make("pulsesink").property("client-name", "Gnobbi")
+            .property("sync", false).property("mute", true).property("stream-properties", &properties).build().ok()?;
+        let (done, connected) = std::sync::mpsc::sync_channel(1);
+        let connecting = sink.clone();
+        std::thread::Builder::new().spawn(move || { let _ = done.send(connecting.set_state(gst::State::Ready).is_ok()); }).ok()?;
+        match connected.recv_timeout(CONNECT) {
+            Ok(true) => Some(sink),
+            Ok(false) => { let _ = sink.set_state(gst::State::Null); None }
+            // Still connecting: the element stays with its thread until the process ends, touching it would block too.
+            Err(_) => { std::mem::forget(sink); None }
+        }
     }
 
     fn attach_audio(pipeline: &gst::Pipeline, pad: &gst::Pad, sink: gst::Element) -> Option<gst::Element> {
         let make = |name| gst::ElementFactory::make(name).build().ok();
-        let (Some(queue), Some(convert), Some(resample), Some(volume)) =
-            (make("queue"), make("audioconvert"), make("audioresample"), make("volume")) else { let _ = sink.set_state(gst::State::Null); return None };
-        volume.set_property("mute", true);
-        let chain = [&queue, &convert, &resample, &volume, &sink];
+        let (Some(queue), Some(convert), Some(resample)) =
+            (make("queue"), make("audioconvert"), make("audioresample")) else { let _ = sink.set_state(gst::State::Null); return None };
+        // No `volume` element: what it mutes it flags as a gap, which an unsynced sink skips without waiting.
+        let chain = [&queue, &convert, &resample, &sink];
         pipeline.add_many(chain).ok()?;
         gst::Element::link_many(chain).ok()?;
         for element in chain.iter().rev() { element.sync_state_with_parent().ok()?; }
         pad.link(&queue.static_pad("sink")?).ok()?;
-        Some(volume)
+        Some(sink)
     }
 
     fn compact(data: &[u8], offset: usize, stride: usize, width: usize, height: usize) -> Result<Vec<u8>, VideoError> {
@@ -96,7 +111,7 @@ mod linux {
         let decode_audio = output.is_some();
         if let Ok(mut spare) = audio.spare.lock() { *spare = output; }
         let pipeline = Pipeline(gst::Pipeline::new(), audio.clone());
-        // Muted sound is dropped before the output, whose own clock then freezes the pictures after some seeks.
+        // The pictures keep time without the sound output, whose clock can jump (see `audio_output`).
         pipeline.0.use_clock(Some(&gst::SystemClock::obtain()));
         pipeline.0.add_many([source.upcast_ref(), &decoder, &convert, sink.upcast_ref()]).map_err(|_| VideoError::BackendFault)?;
         source.link(&decoder).map_err(|_| VideoError::BackendFault)?;
@@ -126,7 +141,7 @@ mod linux {
                 // The first track only: the output is taken once.
                 let Some(sink) = audio.spare.lock().ok().and_then(|mut spare| spare.take()) else { return };
                 let Some(bin) = bin.upgrade() else { return };
-                if let Ok(mut volume) = audio.volume.lock() { *volume = attach_audio(&bin, pad, sink); }
+                if let Ok(mut output) = audio.output.lock() { *output = attach_audio(&bin, pad, sink); }
                 return;
             }
             if name != "video/x-raw" { return; }
@@ -211,7 +226,7 @@ mod linux {
         best.map(|(_, frame)| frame).ok_or(VideoError::InvalidMedia)
     }
 
-    struct Player { pipeline: Pipeline, sink: gst_app::AppSink, bus: gst::Bus, volume: Option<gst::Element>, found: bool }
+    struct Player { pipeline: Pipeline, sink: gst_app::AppSink, bus: gst::Bus, speaker: Option<gst::Element>, found: bool }
 
     /// A paused pipeline with its first picture ready.
     fn preroll(bytes: Arc<Vec<u8>>, sound: bool, limit: Duration) -> Result<Player, VideoError> {
@@ -237,24 +252,24 @@ mod linux {
             }
             if Instant::now() >= deadline { return Err(VideoError::Timeout); }
         }
-        let volume = pipeline.1.volume.lock().map_err(|_| VideoError::BackendFault)?.clone();
+        let speaker = pipeline.1.output.lock().map_err(|_| VideoError::BackendFault)?.clone();
         let found = pipeline.1.found.load(Ordering::Relaxed);
-        Ok(Player { pipeline, sink, bus, volume, found })
+        Ok(Player { pipeline, sink, bus, speaker, found })
     }
 
-    fn playback(bytes: Vec<u8>, input: std::io::Stdin, output: &mut impl Write) -> Result<(), VideoError> {
-        playback_with(bytes, input, output, |work| std::thread::Builder::new().spawn(work))
+    fn playback(bytes: Vec<u8>, sound: bool, input: std::io::Stdin, output: &mut impl Write) -> Result<(), VideoError> {
+        playback_with(bytes, sound, input, output, |work| std::thread::Builder::new().spawn(work))
     }
 
-    fn playback_with(bytes: Vec<u8>, mut input: std::io::Stdin, output: &mut impl Write, spawn: impl FnOnce(Box<dyn FnOnce() + Send>) -> std::io::Result<std::thread::JoinHandle<()>>) -> Result<(), VideoError> {
+    fn playback_with(bytes: Vec<u8>, sound: bool, mut input: std::io::Stdin, output: &mut impl Write, spawn: impl FnOnce(Box<dyn FnOnce() + Send>) -> std::io::Result<std::thread::JoinHandle<()>>) -> Result<(), VideoError> {
         let how = orientation(&bytes);
         let bytes = Arc::new(bytes);
         // Sound that cannot start (server, decoder) must not take the pictures with it.
-        let player = preroll(bytes.clone(), true, Duration::from_secs(6))
+        let player = preroll(bytes.clone(), sound, Duration::from_secs(6))
             .or_else(|_| preroll(bytes.clone(), false, Duration::from_secs(8)))?;
-        let Player { mut pipeline, mut sink, mut bus, mut volume, found } = player;
+        let Player { mut pipeline, mut sink, mut bus, mut speaker, found } = player;
         let duration = pipeline.0.query_duration::<gst::ClockTime>().map(|t| t.mseconds()).unwrap_or(0);
-        if found { protocol::write_response(output, &Response::Sound(volume.is_some()))?; }
+        if sound && found { protocol::write_response(output, &Response::Sound(speaker.is_some()))?; }
         protocol::write_response(output, &Response::Ready(duration))?;
         output.flush().map_err(|_| VideoError::BackendFault)?;
         let (tx, rx) = std::sync::mpsc::sync_channel(8);
@@ -293,7 +308,7 @@ mod linux {
                         if ended { pipeline.0.set_state(gst::State::Paused).map_err(|_| VideoError::BackendFault)?; }
                         while let Some(message) = bus.pop() {
                             if matches!(message.view(), gst::MessageView::Error(_)) {
-                                if volume.is_none() { return Err(VideoError::BackendFault); }
+                                if speaker.is_none() { return Err(VideoError::BackendFault); }
                                 broken = true;
                             }
                         }
@@ -306,7 +321,7 @@ mod linux {
                         seeking = true;
                     }
                     OwnedRequest::Loop(on) => looping = on,
-                    OwnedRequest::Mute(on) => if let Some(volume) = &volume { volume.set_property("mute", on); },
+                    OwnedRequest::Mute(on) => if let Some(speaker) = &speaker { speaker.set_property("mute", on); },
                     OwnedRequest::Close => return Ok(()),
                     _ => return Err(VideoError::BackendFault),
                 }
@@ -342,7 +357,7 @@ mod linux {
                         }
                     }
                     gst::MessageView::Eos(_) => { playing = false; ended = true; protocol::write_response(output, &Response::Ended)?; output.flush().map_err(|_| VideoError::BackendFault)?; }
-                    gst::MessageView::Error(_) if volume.is_some() => broken = true,
+                    gst::MessageView::Error(_) if speaker.is_some() => broken = true,
                     gst::MessageView::Error(_) => return Err(VideoError::BackendFault),
                     _ => (),
                 }
@@ -351,7 +366,7 @@ mod linux {
                 // The sound server went away (or the audio decoder failed): go on from here without sound.
                 broken = false;
                 drop(pipeline);
-                Player { pipeline, sink, bus, volume, found: _ } = preroll(bytes.clone(), false, Duration::from_secs(8))?;
+                Player { pipeline, sink, bus, speaker, found: _ } = preroll(bytes.clone(), false, Duration::from_secs(8))?;
                 protocol::write_response(output, &Response::Sound(false))?;
                 output.flush().map_err(|_| VideoError::BackendFault)?;
                 if !ended {
@@ -396,7 +411,8 @@ mod linux {
                     protocol::write_response(&mut output, &frame)?;
                     output.flush().map_err(|_| VideoError::BackendFault)
                 }
-                OwnedRequest::Open(bytes) => playback(bytes, input, &mut output),
+                OwnedRequest::Open(bytes) => playback(bytes, true, input, &mut output),
+                OwnedRequest::OpenPictures(bytes) => playback(bytes, false, input, &mut output),
                 OwnedRequest::Close => Ok(()),
                 _ => Err(VideoError::Unavailable),
             }
@@ -414,7 +430,7 @@ mod linux {
             let video = include_bytes!("../../matrix-engine/tests/fixtures/red.mp4").to_vec();
             let mut output = Vec::new();
             let mut attempts = 0;
-            let result = playback_with(video, std::io::stdin(), &mut output, |_| {
+            let result = playback_with(video, false, std::io::stdin(), &mut output, |_| {
                 attempts += 1;
                 Err(std::io::Error::other("injected"))
             });

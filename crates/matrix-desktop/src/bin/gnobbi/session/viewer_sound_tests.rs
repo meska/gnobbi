@@ -26,7 +26,7 @@ fn grid_of_videos(s: &mut Session) -> Rc<Cell<Option<bool>>> {
     s.draft_scope = Some(scope.clone());
     let muted = Rc::new(Cell::new(None));
     let told = muted.clone();
-    s.video = crate::video_ui::VideoUi::with(true, move |bytes| Box::new(move |key| {
+    s.video = crate::video_ui::VideoUi::with(true, move |bytes| Box::new(move |_, key| {
         bytes.borrow().contains_key(key).then(|| Box::new(Player(told.clone())) as Box<dyn Playback>)
     }));
     let mut grid = crate::shared::State::new(scope, Tab::Videos);
