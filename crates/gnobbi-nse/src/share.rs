@@ -3,7 +3,7 @@
 //! `Room::send_attachment` then does what the app does: member list, keys query, Megolm session sharing, encrypted upload, event.
 use crate::{Fail, lite_client};
 use matrix_sdk::{
-    attachment::AttachmentConfig,
+    attachment::{AttachmentConfig, AttachmentInfo, BaseFileInfo, BaseImageInfo, BaseVideoInfo},
     ruma::{
         RoomId,
         events::room::message::TextMessageEventContent,
@@ -49,11 +49,12 @@ pub fn send_image(
                 let phase = |what: &str| if std::env::var_os("GNOBBI_SHARE_TIMING").is_some() { eprintln!("{what}: {} ms", t0.elapsed().as_millis()) };
                 crate::with_room(dir, pass, HOLDER, rid, async |room| {
                     phase("synced");
+                    let info = info(&mime, data.len());
                     let caption = caption
                         .filter(|c| !c.is_empty())
                         .map(TextMessageEventContent::plain);
                     let sent = room
-                        .send_attachment(filename, &mime, data, AttachmentConfig::new().caption(caption))
+                        .send_attachment(filename, &mime, data, AttachmentConfig::new().caption(caption).info(info))
                         .await
                         .map_err(|_| Fail::Net)?;
                     phase("sent");
@@ -64,6 +65,16 @@ pub fn send_image(
             .await
             .unwrap_or(Err(Fail::Net))
         })
+}
+
+/// Declared size: without it a receiver (Gnobbi too) shows a download button instead of the picture.
+fn info(mime: &mime::Mime, len: usize) -> AttachmentInfo {
+    let size = matrix_sdk::ruma::UInt::new(len as u64);
+    match mime.type_() {
+        mime::IMAGE => AttachmentInfo::Image(BaseImageInfo { size, ..Default::default() }),
+        mime::VIDEO => AttachmentInfo::Video(BaseVideoInfo { size, ..Default::default() }),
+        _ => AttachmentInfo::File(BaseFileInfo { size }),
+    }
 }
 
 /// C ABI. 0 = `*out` is a malloc'd JSON `{"event_id": ...}`; else `*out` is NULL: 1 = bad input, 2 = network or server, 3 = account store (missing session, lock held too long). `caption` may be NULL. Free with `gnobbi_nse_free`.
@@ -129,6 +140,20 @@ pub fn hold_lock(dir: &Path, pass: &str, holder: &str, secs: u64) -> Result<(), 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_attachment_declares_its_size() {
+        let size = |m: &str| match info(&m.parse().unwrap(), 7) {
+            AttachmentInfo::Image(i) => ("image", i.size),
+            AttachmentInfo::Video(v) => ("video", v.size),
+            AttachmentInfo::File(f) => ("file", f.size),
+            _ => ("other", None),
+        };
+        let seven = matrix_sdk::ruma::UInt::new(7);
+        assert_eq!(size("image/jpeg"), ("image", seven));
+        assert_eq!(size("video/mp4"), ("video", seven));
+        assert_eq!(size("application/pdf"), ("file", seven));
+    }
 
     #[test]
     fn refuses_file_over_cap_before_any_network() {
