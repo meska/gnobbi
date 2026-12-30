@@ -515,6 +515,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - objc2-encode 4.1.0 — MIT — https://github.com/madsmtm/objc2
 - objc2-foundation 0.2.2 — MIT — https://github.com/madsmtm/objc2
 - objc2-foundation 0.3.2 — MIT — https://github.com/madsmtm/objc2
+- objc2-intents 0.3.2 — Zlib OR Apache-2.0 OR MIT — https://github.com/madsmtm/objc2
 - objc2-io-surface 0.3.2 — Zlib OR Apache-2.0 OR MIT — https://github.com/madsmtm/objc2
 - objc2-link-presentation 0.2.2 — MIT — https://github.com/madsmtm/objc2
 - objc2-metal 0.2.2 — MIT — https://github.com/madsmtm/objc2

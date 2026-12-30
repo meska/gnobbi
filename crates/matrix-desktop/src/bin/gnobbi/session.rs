@@ -404,6 +404,10 @@ pub struct Session {
     pub uploads: Vec<Upload>,
     /// Requests the send route had no room for yet: they go out in order as it frees up.
     outgoing: std::collections::VecDeque<matrix_engine::sending::SendRequest>,
+    /// The room of the last send, until the app takes it (iOS donates it to the share sheet).
+    pub sent_to: Option<matrix_domain::RoomScope>,
+    /// A leave went through: an empty room list is then the truth, not a list still to arrive.
+    pub left_any: bool,
     /// Files being read off the UI thread: batches (`thread`, files) arrive here; `reads` counts the batches on their way.
     shelf: crate::attach::Shelf<matrix_domain::RoomScope>,
     files_in: (std::sync::mpsc::Sender<FileBatch>, std::sync::mpsc::Receiver<FileBatch>),
@@ -870,6 +874,8 @@ impl Session {
             audio_wave: Vec::new(),
             uploads: Vec::new(),
             outgoing: Default::default(),
+            sent_to: None,
+            left_any: false,
             shelf: Default::default(),
             files_in: std::sync::mpsc::channel(),
             reads: 0,
@@ -1145,6 +1151,14 @@ impl Session {
         let _ = message;
         matrix_desktop::notifications::reading(self.reading.0, self.sidebar.selected().map(|r| &r.scope), scope)
             || self.windows.iter().any(|(s, w)| s == scope && w.reading.0)
+    }
+
+    /// The small picture of `mxc` from the avatar source (cache first); None without one.
+    #[cfg(target_os = "ios")]
+    pub fn picture_of(&self, mxc: &str) -> Option<std::sync::mpsc::Receiver<matrix_engine::avatar::AvatarPicture>> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.avatar_slot.try_lock().ok()?.as_ref()?.request(mxc.to_owned(), tx);
+        Some(rx)
     }
 
     /// The OS notification of something in `scope`, if the account's settings let it through.
@@ -1598,6 +1612,7 @@ impl Session {
         let transaction_id = matrix_engine::sending::fresh_transaction_id();
         self.stickers.queued(transaction_id.clone(), &sticker.url);
         self.history.activity(&scope);
+        self.sent_to = Some(scope.clone());
         self.outgoing.push_back(matrix_engine::sending::SendRequest {
             scope,
             transaction_id,
@@ -1631,6 +1646,7 @@ impl Session {
         if let Some(scope) = self.draft_scope.clone() {
             self.leave_date_view();
             self.location_pending = true;
+            self.sent_to = Some(scope.clone());
             self.room_error = None;
             self.op_queue.push(OperationCommand::SendLocation { scope, fix, moved });
         }
@@ -3155,7 +3171,7 @@ impl Session {
         match result {
             OperationResult::TagsEdited { result } => { self.sidebar.tag_done(result.clone()); self.room_error = self.sidebar.tag_error().map(str::to_owned); return Some(true); }
             OperationResult::NotificationModeSet { result, .. } => { self.sidebar.mode_done(result.clone()); self.room_error = self.sidebar.mode_error().map(str::to_owned); return Some(true); }
-            OperationResult::RoomLeft { scope, result } => { if result.is_ok() { self.shared_cache.retain(|(sc, _), _| sc != scope); } self.left_open |= self.sidebar.room_left(scope, result.clone()); self.room_error = self.sidebar.leave_error(scope).map(str::to_owned); return Some(true); }
+            OperationResult::RoomLeft { scope, result } => { self.left_any |= result.is_ok(); if result.is_ok() { self.shared_cache.retain(|(sc, _), _| sc != scope); } self.left_open |= self.sidebar.room_left(scope, result.clone()); self.room_error = self.sidebar.leave_error(scope).map(str::to_owned); return Some(true); }
             OperationResult::SpaceLeft { scope, result, .. } => { self.sidebar.space_left(scope, result.clone().map(drop)); self.room_error = self.sidebar.leave_error(scope).map(str::to_owned); return Some(true); }
             OperationResult::SpaceDeleted { scope, result } => {
                 let name = self.sidebar.spaces().find(|r| &r.scope == scope).map_or_else(String::new, |r| r.name.clone());
@@ -4241,6 +4257,7 @@ impl Session {
         if files.is_empty() { files.push(None); }
         let last = files.len() - 1;
         let reply_to = th.reply_to.take().map(|(id, _)| id);
+        self.sent_to = Some(scope.clone());
         for (i, attachment) in files.into_iter().enumerate() {
             let body = if i == last { std::mem::take(&mut body) } else { String::new() };
             self.op_queue.push(OperationCommand::ThreadSend { scope: scope.clone(), root: th.root.clone(), reply_to: reply_to.clone(), body, attachment });
@@ -4282,6 +4299,7 @@ impl Session {
         if self.draft_scope.as_ref() == Some(&scope) { self.leave_date_view(); }
         let Some((tx, _)) = &mut self.send else { return };
         tx.hold(true);
+        self.sent_to = Some(scope.clone());
         let request = matrix_engine::sending::SendRequest {
             sticker: None,
             scope,
@@ -5781,6 +5799,7 @@ impl Session {
             };
             let card = request.attachment.as_ref().filter(|a| a.voice.is_none()).map(|a| Upload { id: request.transaction_id.clone(), name: a.filename.clone(), sent: 0, total: a.data.len() as u64, room: Some(scope.clone()) });
             self.history.activity(&scope);
+            self.sent_to = Some(scope.clone());
             self.uploads.extend(card);
             self.outgoing.push_back(request);
         }
@@ -6300,6 +6319,12 @@ const TAP_SYNC_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 /// A tapped notification and the check of a link's event give up after this.
 const LINK_LIMIT: std::time::Duration = std::time::Duration::from_secs(45);
 impl Session {
+    /// The room list is the truth, also when empty: the share index may drop what it no longer lists (main.rs).
+    #[cfg(any(test, target_os = "ios"))]
+    pub(crate) fn room_list_arrived(&self) -> bool {
+        !self.sidebar.rooms().is_empty() || self.left_any || self.sync == Some(RoomSyncStatus::Ready)
+    }
+
     /// Time left until the link's jump hits `LINK_LIMIT` (the repaint that lets the error line out on an idle UI).
     pub(crate) fn link_wake(&self) -> Option<std::time::Duration> {
         self.link_started.map(|t| LINK_LIMIT.saturating_sub(t.elapsed()))
@@ -9321,6 +9346,39 @@ mod leave_tests {
         let request = rx.try_recv().expect("sent");
         assert_eq!((request.scope, request.body.as_str()), (bots(), "hi"));
         assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn every_send_names_its_room_for_the_share_suggestions_and_a_leave_is_remembered() {
+        use std::num::NonZeroUsize;
+        let mut s = session();
+        s.sidebar.select_outside_view(&other());
+        s.drive_history();
+        let (tx, _rx) = matrix_engine::bounded_writes::<matrix_engine::sending::SendRequest>(NonZeroUsize::new(8).unwrap(), |_| true);
+        let (_tx_events, rx_events) = matrix_engine::bounded::<matrix_engine::sending::SendEvent>(NonZeroUsize::new(4).unwrap());
+        s.send = Some((tx, rx_events));
+        assert_eq!(s.sent_to, None);
+        s.send_to(bots(), "hi".into(), None, Vec::new());
+        assert_eq!(s.sent_to.take(), Some(bots()));
+        s.send_poll(bots(), matrix_domain::PollDraft { question: "Q".into(), answers: vec!["a".into(), "b".into()], multiple: false, disclosed: false });
+        assert_eq!(s.sent_to.take(), Some(bots()));
+        assert!(!s.left_any);
+        s.handle_result(OperationResult::RoomLeft { scope: bots(), result: Ok(()) });
+        assert!(s.left_any);
+    }
+
+    #[test]
+    fn an_empty_room_list_counts_as_arrived_only_once_the_sync_delivered_it() {
+        let mut s = session();
+        s.sidebar = matrix_desktop::Sidebar::connected(matrix_domain::AccountId::new(1));
+        for pending in [None, Some(RoomSyncStatus::Connecting), Some(RoomSyncStatus::SyncFailed)] {
+            s.sync = pending;
+            assert!(!s.room_list_arrived(), "app start: what was published stays");
+        }
+        // The last room was left from another device: nothing local says so.
+        s.sync = Some(RoomSyncStatus::Ready);
+        assert!(!s.left_any);
+        assert!(s.room_list_arrived());
     }
 
     #[test]

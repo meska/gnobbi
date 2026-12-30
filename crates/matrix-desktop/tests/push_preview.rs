@@ -50,7 +50,7 @@ fn push(dirs: &AppDirs) -> Option<String> {
     let (mut out, mut avatar, mut len) = (std::ptr::null_mut(), std::ptr::null_mut(), 0usize);
     // SAFETY: valid NUL-terminated strings and out pointers; both outputs are freed with their own functions.
     unsafe {
-        let rc = gnobbi_nse::gnobbi_nse_fetch(data.as_ptr(), tag.as_ptr(), pass.as_ptr(), room.as_ptr(), event.as_ptr(), &mut out, &mut avatar, &mut len);
+        let rc = gnobbi_nse::gnobbi_nse_fetch(data.as_ptr(), tag.as_ptr(), pass.as_ptr(), room.as_ptr(), event.as_ptr(), &mut out, &mut avatar, &mut len, &mut std::ptr::null_mut(), &mut 0);
         gnobbi_nse::gnobbi_nse_free_bytes(avatar, len);
         if rc != 0 {
             return None;

@@ -73,6 +73,8 @@ tracing-subscriber = { version = "=0.3.24", default-features = false, features =
 [target.'cfg(target_os = "ios")'.dependencies]
 # The room index the share extension reads (written in main.rs `publish_share_index`).
 gnobbi-share = { path = "../gnobbi-share" }
+# INSendMessageIntent donations (the chats the system suggests in the share sheet).
+objc2-intents = { version = "0.3", default-features = false, features = ["std", "block2", "INSendMessageIntent", "INSendMessageAttachment", "INOutgoingMessageType", "INInteraction", "INSpeakableString", "INImage", "INIntent", "INIntentResponse", "INPerson"] }
 libc = "=0.2.192"
 log = "0.4"
 oslog = "0.2"

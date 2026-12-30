@@ -33,6 +33,21 @@ pub fn send_image(
     mime: &str,
     caption: Option<&str>,
 ) -> Result<String, Fail> {
+    send(dir, pass, room_id, file, filename, mime, caption, None).map(|(event_id, _)| event_id)
+}
+
+/// [`send_image`]; `picture` = Some(the other user of a direct chat, None in a group) also reads the room's picture afterwards.
+#[allow(clippy::too_many_arguments)]
+fn send(
+    dir: &Path,
+    pass: &str,
+    room_id: &str,
+    file: &Path,
+    filename: &str,
+    mime: &str,
+    caption: Option<&str>,
+    picture: Option<Option<String>>,
+) -> Result<(String, Option<Vec<u8>>), Fail> {
     let rid = <&RoomId>::try_from(room_id).map_err(|_| Fail::BadInput)?;
     let mime: mime::Mime = mime.parse().map_err(|_| Fail::BadInput)?;
     if std::fs::metadata(file).map_err(|_| Fail::BadInput)?.len() > MAX_BYTES {
@@ -44,7 +59,7 @@ pub fn send_image(
         .build()
         .map_err(|_| Fail::Net)?
         .block_on(async {
-            tokio::time::timeout(BUDGET, async {
+            let (event_id, client) = tokio::time::timeout(BUDGET, async {
                 let t0 = std::time::Instant::now();
                 let phase = |what: &str| if std::env::var_os("GNOBBI_SHARE_TIMING").is_some() { eprintln!("{what}: {} ms", t0.elapsed().as_millis()) };
                 crate::with_room(dir, pass, HOLDER, rid, async |room| {
@@ -58,12 +73,18 @@ pub fn send_image(
                         .await
                         .map_err(|_| Fail::Net)?;
                     phase("sent");
-                    Ok(sent.event_id.to_string())
+                    Ok((sent.event_id.to_string(), room.client()))
                 })
                 .await?
             })
             .await
-            .unwrap_or(Err(Fail::Net))
+            .unwrap_or(Err(Fail::Net))?;
+            // Outside the budget of the send: a slow picture must never report a sent file as failed.
+            let picture = match picture {
+                Some(peer) => crate::room_picture(&client, room_id, peer.as_deref()).await,
+                None => None,
+            };
+            Ok((event_id, picture))
         })
 }
 
@@ -77,7 +98,7 @@ fn info(mime: &mime::Mime, len: usize) -> AttachmentInfo {
     }
 }
 
-/// C ABI. 0 = `*out` is a malloc'd JSON `{"event_id": ...}`; else `*out` is NULL: 1 = bad input, 2 = network or server, 3 = account store (missing session, lock held too long). `caption` may be NULL. Free with `gnobbi_nse_free`.
+/// C ABI. 0 = `*out` is a malloc'd JSON `{"event_id": ...}`; else `*out` is NULL: 1 = bad input, 2 = network or server, 3 = account store (missing session, lock held too long). `caption` may be NULL. `picture`/`picture_len` may be NULL; else, when the chat may be suggested in the share sheet, they get the room's picture (free with `gnobbi_nse_free_bytes`). Free with `gnobbi_nse_free`.
 ///
 /// # Safety
 /// All string pointers valid NUL-terminated (`caption` may be NULL); `out` a valid pointer.
@@ -92,18 +113,31 @@ pub unsafe extern "C" fn gnobbi_share_send(
     mime: *const c_char,
     caption: *const c_char,
     out: *mut *mut c_char,
+    picture: *mut *mut u8,
+    picture_len: *mut usize,
 ) -> i32 {
     unsafe { *out = std::ptr::null_mut() };
+    if !picture.is_null() {
+        unsafe {
+            *picture = std::ptr::null_mut();
+            *picture_len = 0;
+        }
+    }
+    let wants_picture = !picture.is_null();
     let s = |p: *const c_char| unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned();
     let (dir, tag, pass, room, file, filename, mime) =
         (s(data_dir), s(tag), s(pass), s(room), s(file), s(filename), s(mime));
     let caption = (!caption.is_null()).then(|| s(caption));
     let r = std::panic::catch_unwind(|| {
+        let peer = crate::suggest::suggestion(Path::new(&dir), &tag, &room).filter(|_| wants_picture).map(|s| s.dm);
         let dir = Path::new(&dir).join(crate::store_path(&tag).ok_or(Fail::BadInput)?);
-        send_image(&dir, &pass, &room, Path::new(&file), &filename, &mime, caption.as_deref())
+        send(&dir, &pass, &room, Path::new(&file), &filename, &mime, caption.as_deref(), peer)
     });
     match r {
-        Ok(Ok(event_id)) => {
+        Ok(Ok((event_id, bytes))) => {
+            if wants_picture {
+                unsafe { crate::give(bytes, picture, picture_len) };
+            }
             unsafe { *out = CString::new(json!({"event_id": event_id}).to_string()).unwrap_or_default().into_raw() };
             0
         }

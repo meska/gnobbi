@@ -3,6 +3,7 @@
 // Never logs content, names or keys.
 import ImageIO
 import Foundation
+import Intents
 import Security
 import UIKit
 import UniformTypeIdentifiers
@@ -20,7 +21,7 @@ private func tr(_ key: String) -> String { NSLocalizedString(key, comment: "") }
 
 /// One chat row of the Rust search.
 private struct Row {
-    let tag: String, label: String, room: String, name: String
+    let tag: String, label: String, room: String, name: String, conversation: String
 }
 
 /// One shared file, already copied out of the provider (the system deletes its file when the callback returns).
@@ -87,6 +88,8 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     private var rows: [Row] = [], accounts = 0
     private var items: [Item] = [], skipped = 0, loaded = false
     private var chosen: Row?, sentCount = 0, busy = false
+    /// The chat of a tapped suggestion, until it is picked (or found to be gone); `suggest` = donations are allowed.
+    private var suggested: String?, suggest = false
     private let base = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)?
         .appendingPathComponent("Library/Application Support/Gnobbi")
 
@@ -137,6 +140,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
             panel.topAnchor.constraint(equalTo: error.bottomAnchor, constant: 6), panel.leadingAnchor.constraint(equalTo: view.leadingAnchor), panel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             panel.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
         ])
+        suggested = (extensionContext?.intent as? INSendMessageIntent)?.conversationIdentifier
         reload()
         loadItems()
     }
@@ -160,8 +164,12 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         accounts = json["accounts"] as? Int ?? 0
         rows = (json["rows"] as? [[String: Any]] ?? []).compactMap { r in
             guard let tag = r["tag"] as? String, let room = r["room"] as? String, let name = r["name"] as? String else { return nil }
-            return Row(tag: tag, label: r["label"] as? String ?? "", room: room, name: name)
+            return Row(tag: tag, label: r["label"] as? String ?? "", room: room, name: name, conversation: r["conversation"] as? String ?? "")
         }
+        suggest = json["suggest"] as? Bool ?? false
+        // A tapped suggestion opens on its chat, of its account. One that no longer exists leaves the plain picker.
+        if let wanted = suggested, chosen == nil, let row = rows.first(where: { $0.conversation == wanted }) { pick(row) }
+        suggested = nil
         if accounts == 0 { show(error: tr("Sign in to Gnobbi first")) }
         grid.reloadData()
         if let c = chosen, let i = rows.firstIndex(where: { $0.room == c.room && $0.tag == c.tag }) { grid.selectItem(at: IndexPath(item: i, section: 0), animated: false, scrollPosition: []) }
@@ -174,9 +182,12 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         return c
     }
     func collectionView(_ v: UICollectionView, didSelectItemAt i: IndexPath) {
-        chosen = rows[i.item]; sentCount = 0
-        to.text = rows[i.item].name; clearError(); updatePanel()
+        pick(rows[i.item])
         view.endEditing(true)
+    }
+    private func pick(_ row: Row) {
+        chosen = row; sentCount = 0
+        to.text = row.name; clearError(); updatePanel()
     }
     func searchBar(_ s: UISearchBar, textDidChange t: String) { reload() }
     func searchBarSearchButtonClicked(_ s: UISearchBar) { s.resignFirstResponder() }
@@ -263,22 +274,37 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         guard let chosen, !busy, let base else { return }
         busy = true; clearError(); send.isEnabled = false; spin.startAnimating(); grid.isUserInteractionEnabled = false
         view.endEditing(true)
-        let items = self.items, start = sentCount, text = caption.text ?? ""
+        let items = self.items, start = sentCount, text = caption.text ?? "", suggest = self.suggest
         let t0 = Date()
         DispatchQueue.global(qos: .userInitiated).async {
             var code: Int32 = 0, done = start
+            var picture: UnsafeMutablePointer<UInt8>?
+            var pictureLen = 0
             let parts = chosen.tag.split(separator: ":", maxSplits: 2).map(String.init)
             if parts.count != 3 { code = 1 }
             else if let pass = Self.secret(account: "profile-id:\(parts[2]):account-\(parts[1])") ?? Self.secret(account: "account-id:\(parts[1])") {
                 for i in start..<items.count {
                     DispatchQueue.main.async { self.summary.text = items.count == 1 ? items[i].name : String(format: tr("Sending %d of %d"), i + 1, items.count) }
                     var out: UnsafeMutablePointer<CChar>?
-                    code = gnobbi_share_send(base.path, chosen.tag, pass, chosen.room, items[i].url.path, items[i].name, items[i].mime, i == 0 && !text.isEmpty ? text : nil, &out)
+                    // The chat's picture (for the suggestion) is asked with the last file only.
+                    let wanted = suggest && i == items.count - 1
+                    code = withUnsafeMutablePointer(to: &picture) { p in
+                        gnobbi_share_send(base.path, chosen.tag, pass, chosen.room, items[i].url.path, items[i].name, items[i].mime, i == 0 && !text.isEmpty ? text : nil, &out, wanted ? p : nil, &pictureLen)
+                    }
                     if let out { gnobbi_nse_free(out) }
                     if code != 0 { break }
                     done = i + 1
                 }
             } else { code = 3 }
+            let image = picture.map { Data(bytes: $0, count: pictureLen) }
+            gnobbi_nse_free_bytes(picture, pictureLen)
+            // Asked again: previews or notifications may have been hidden, or the chat left, while sending.
+            if done > start && Self.maySuggest(base: base, row: chosen) {
+                let intent = INSendMessageIntent(recipients: nil, outgoingMessageType: .outgoingMessageText, content: nil,
+                                                 speakableGroupName: INSpeakableString(spokenPhrase: chosen.name),
+                                                 conversationIdentifier: chosen.conversation, serviceName: nil, sender: nil, attachments: nil)
+                donate(intent, conversation: chosen.conversation, direction: .outgoing, image: image, log: log)
+            }
             log.notice("share \(code == 0 ? "sent" : "failed \(code)", privacy: .public) \(items.count - start, privacy: .public) in \(Int(Date().timeIntervalSince(t0) * 1000), privacy: .public) ms, peak \(gnobbi_nse_peak_footprint() / 1024, privacy: .public) KB")
             DispatchQueue.main.async {
                 self.busy = false; self.spin.stopAnimating(); self.grid.isUserInteractionEnabled = true; self.sentCount = done
@@ -288,6 +314,14 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
                 self.show(error: code == 2 ? tr("Could not send. Check the connection and try again.") : code == 3 ? tr("Gnobbi cannot open this account. Open Gnobbi and try again.") : tr("Could not send this file."))
             }
         }
+    }
+
+    private static func maySuggest(base: URL, row: Row) -> Bool {
+        var out: UnsafeMutablePointer<CChar>?
+        guard gnobbi_share_search(base.path, "", &out) == 0, let out else { return false }
+        defer { gnobbi_nse_free(out) }
+        let json = (try? JSONSerialization.jsonObject(with: Data(bytes: out, count: strlen(out)))) as? [String: Any]
+        return json?["suggest"] as? Bool == true && (json?["rows"] as? [[String: Any]] ?? []).contains { $0["conversation"] as? String == row.conversation }
     }
 
     private func cleanup() { for i in items { try? FileManager.default.removeItem(at: i.url.deletingLastPathComponent()) } }

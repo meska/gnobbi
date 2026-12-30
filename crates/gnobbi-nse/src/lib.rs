@@ -2,6 +2,7 @@
 //! returns sender / text / room name. "Lite" client: real crypto store, NO persistent state store, no room
 //! list, no event cache, so memory does not grow with the number of rooms. Never logs or returns keys; never logs text.
 mod share;
+pub mod suggest;
 pub use share::{gnobbi_share_send, hold_lock, send_image};
 use matrix_sdk::{
     Client, SqliteCryptoStore,
@@ -415,20 +416,47 @@ pub(crate) async fn lite_client(dir: &Path, pass: &str, holder: &str) -> Result<
     Ok(client)
 }
 
-async fn fetch(dir: &Path, pass: &str, room_id: &str, event_id: &str, avatar: bool) -> Result<(Outcome, Option<Vec<u8>>), Fail> {
+/// The event, the sender's picture, the group's picture.
+pub type Fetched = (Outcome, Option<Vec<u8>>, Option<Vec<u8>>);
+
+async fn fetch(dir: &Path, pass: &str, room_id: &str, event_id: &str, avatar: bool, group_picture: bool) -> Result<Fetched, Fail> {
     // Refused before any IO.
     <&RoomId>::try_from(room_id).map_err(|_| Fail::BadInput)?;
     <&EventId>::try_from(event_id).map_err(|_| Fail::BadInput)?;
     let client = lite_client(dir, pass, HOLDER).await?;
     let outcome = read_event(&client, room_id, event_id, true).await?;
-    let picture = match &outcome {
-        Outcome::Message { sender_id, .. } | Outcome::Other { sender_id, .. } | Outcome::Ring { sender_id, .. } | Outcome::MissedCall { sender_id, .. } if avatar => {
-            // Any failure or timeout: no picture, the notification stays as it is.
-            tokio::time::timeout(AVATAR_BUDGET, sender_avatar(&client, room_id, sender_id)).await.ok().flatten()
+    let sender = async {
+        match &outcome {
+            Outcome::Message { sender_id, .. } | Outcome::Other { sender_id, .. } | Outcome::Ring { sender_id, .. } | Outcome::MissedCall { sender_id, .. } if avatar => {
+                // Any failure or timeout: no picture, the notification stays as it is.
+                tokio::time::timeout(AVATAR_BUDGET, sender_avatar(&client, room_id, sender_id)).await.ok().flatten()
+            }
+            _ => None,
         }
-        _ => None,
     };
-    Ok((outcome, picture))
+    let group = async { if group_picture { room_picture(&client, room_id, None).await } else { None } };
+    let (picture, group) = tokio::join!(sender, group);
+    Ok((outcome, picture, group))
+}
+
+/// The room's own picture, else the other user's in a direct chat (`peer`); None on any failure or after [`AVATAR_BUDGET`].
+pub(crate) async fn room_picture(client: &Client, room_id: &str, peer: Option<&str>) -> Option<Vec<u8>> {
+    let rid = <&RoomId>::try_from(room_id).ok()?.to_owned();
+    tokio::time::timeout(AVATAR_BUDGET, async {
+        let own = client
+            .send(get_state_event_for_key::v3::Request::new(rid, StateEventType::RoomAvatar, String::new()))
+            .await
+            .ok()
+            .and_then(|r| serde_json::to_value(&r.event_or_content).ok())
+            .and_then(|v| v["url"].as_str().or(v["content"]["url"].as_str()).map(str::to_owned));
+        match own {
+            Some(uri) => download_avatar(client, &uri, AVATAR_MAX_BYTES).await,
+            None => sender_avatar(client, room_id, peer?).await,
+        }
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 /// The `mxc://` URI in a member event's content or a profile answer; blank or missing = none.
@@ -643,15 +671,17 @@ pub fn run(
     run_for(BUDGET, data_dir, tag, pass, room_id, event_id)
 }
 
-/// [`run`] plus the sender's picture (PNG/JPEG, at most [`AVATAR_MAX_BYTES`]) when there is one: iOS Communication Notifications.
+/// [`run`] plus the sender's picture and, when `room_picture`, the group's (PNG/JPEG, at most [`AVATAR_MAX_BYTES`] each) when there
+/// are: iOS Communication Notifications and share suggestions.
 pub fn run_with_avatar(
     data_dir: &Path,
     tag: &str,
     pass: &str,
     room_id: &str,
     event_id: &str,
-) -> Result<(Outcome, Option<Vec<u8>>), Fail> {
-    run_inner(BUDGET + AVATAR_BUDGET, data_dir, tag, pass, room_id, event_id, true)
+    room_picture: bool,
+) -> Result<Fetched, Fail> {
+    run_inner(BUDGET + AVATAR_BUDGET, data_dir, tag, pass, room_id, event_id, true, room_picture)
 }
 
 /// [`run`] with another time budget (Android: onMessageReceived has about 10 s).
@@ -663,7 +693,7 @@ pub fn run_for(
     room_id: &str,
     event_id: &str,
 ) -> Result<Outcome, Fail> {
-    run_inner(budget, data_dir, tag, pass, room_id, event_id, false).map(|(o, _)| o)
+    run_inner(budget, data_dir, tag, pass, room_id, event_id, false, false).map(|(o, ..)| o)
 }
 
 fn run_inner(
@@ -674,14 +704,15 @@ fn run_inner(
     room_id: &str,
     event_id: &str,
     avatar: bool,
-) -> Result<(Outcome, Option<Vec<u8>>), Fail> {
+    group_picture: bool,
+) -> Result<Fetched, Fail> {
     let dir = data_dir.join(store_path(tag).ok_or(Fail::BadInput)?);
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|_| Fail::Net)?
         .block_on(async {
-            tokio::time::timeout(budget, fetch(&dir, pass, room_id, event_id, avatar))
+            tokio::time::timeout(budget, fetch(&dir, pass, room_id, event_id, avatar, group_picture))
                 .await
                 .unwrap_or_else(|e| Err(log_fail("time budget", e, Fail::Net)))
         })
@@ -742,7 +773,8 @@ fn push_json(o: &Outcome, data_dir: &Path) -> Value {
 
 /// C ABI. Returns 0 and a malloc'd JSON `{kind, title?, subtitle?, body?, text?, sender_id?, group?, thread_root?}` in `*out` (and, when the sender
 /// has a picture, its bytes in `*avatar`/`*avatar_len`, freed with [`gnobbi_nse_free_bytes`]), or 1 with `*out` NULL (the shell then shows
-/// the generic text). Free with [`gnobbi_nse_free`]. `data_dir` is the App Group data dir (`.../Library/Application Support/Gnobbi`).
+/// the generic text). The JSON also has `conversation` (the room's opaque identifier) and, when the chat may be suggested in the share
+/// sheet, `suggest: {name, group}`; a group's picture then comes in `*room`/`*room_len` (freed like `*avatar`). Free with [`gnobbi_nse_free`]. `data_dir` is the App Group data dir (`.../Library/Application Support/Gnobbi`).
 ///
 /// # Safety
 /// All string pointers must be valid NUL-terminated strings; `out` a valid pointer.
@@ -756,11 +788,15 @@ pub unsafe extern "C" fn gnobbi_nse_fetch(
     out: *mut *mut c_char,
     avatar: *mut *mut u8,
     avatar_len: *mut usize,
+    room_picture: *mut *mut u8,
+    room_picture_len: *mut usize,
 ) -> i32 {
     unsafe {
         *out = std::ptr::null_mut();
         *avatar = std::ptr::null_mut();
         *avatar_len = 0;
+        *room_picture = std::ptr::null_mut();
+        *room_picture_len = 0;
     }
     let s = |p: *const c_char| unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned();
     let (dir, tag, pass, room, event) = (s(data_dir), s(tag), s(pass), s(room), s(event));
@@ -768,23 +804,39 @@ pub unsafe extern "C" fn gnobbi_nse_fetch(
     if Path::new(&dir).join(NO_PREVIEW_FILE).try_exists().unwrap_or(true) {
         return 1;
     }
-    match std::panic::catch_unwind(|| run_with_avatar(Path::new(&dir), &tag, &pass, &room, &event)) {
-        Ok(Ok((o, picture))) => {
+    let suggestion = suggest::suggestion(Path::new(&dir), &tag, &room);
+    let group = suggestion.as_ref().is_some_and(|s| s.dm.is_none());
+    match std::panic::catch_unwind(|| run_with_avatar(Path::new(&dir), &tag, &pass, &room, &event, group)) {
+        Ok(Ok((o, picture, group))) => {
+            let mut json = push_json(&o, Path::new(&dir));
+            json["conversation"] = suggest::conversation_id(&tag, &room).into();
+            // Asked again: the fetch takes seconds, and the app may have withdrawn the chat meanwhile (left, signed out, hidden).
+            // What is left open is the instant until the shell donates.
+            if let Some(s) = suggest::suggestion(Path::new(&dir), &tag, &room) {
+                json["suggest"] = json!({"name": s.name, "group": s.dm.is_none()});
+            }
             unsafe {
-                *out = CString::new(push_json(&o, Path::new(&dir)).to_string())
-                    .unwrap_or_default()
-                    .into_raw()
-            };
-            if let Some(bytes) = picture {
-                let boxed = bytes.into_boxed_slice();
-                unsafe {
-                    *avatar_len = boxed.len();
-                    *avatar = Box::into_raw(boxed) as *mut u8;
-                }
+                *out = CString::new(json.to_string()).unwrap_or_default().into_raw();
+                give(picture, avatar, avatar_len);
+                give(group, room_picture, room_picture_len);
             }
             0
         }
         _ => 1,
+    }
+}
+
+/// Hands `bytes` to C (freed with [`gnobbi_nse_free_bytes`]); nothing = the pointers stay NULL / 0.
+///
+/// # Safety
+/// `p` and `len` valid pointers.
+unsafe fn give(bytes: Option<Vec<u8>>, p: *mut *mut u8, len: *mut usize) {
+    if let Some(bytes) = bytes {
+        let boxed = bytes.into_boxed_slice();
+        unsafe {
+            *len = boxed.len();
+            *p = Box::into_raw(boxed) as *mut u8;
+        }
     }
 }
 
@@ -905,7 +957,7 @@ mod tests {
             let payload = cipher.encrypt_value(&serde_json::json!({"account": 1, "value": {"homeserver": hs, "session": session}})).unwrap();
             let record = serde_json::json!({"version": 1, "cipher": cipher.export("pw").unwrap(), "payload": payload});
             std::fs::write(dir.join("session.sealed"), serde_json::to_vec(&record).unwrap()).unwrap();
-            let _ = fetch(&dir, "pw", "!r:h", "$e", true).await;
+            let _ = fetch(&dir, "pw", "!r:h", "$e", true, false).await;
             std::fs::remove_dir_all(&dir).unwrap();
             assert!(hs_hits.load(Ordering::SeqCst) >= 1, "{redirect_on}: homeserver never reached");
             assert_eq!(target_hits.load(Ordering::SeqCst), 0, "{redirect_on}: redirect followed");
@@ -951,7 +1003,7 @@ mod tests {
             let payload = cipher.encrypt_value(&json!({"account": 1, "value": {"homeserver": hs, "session": session}})).unwrap();
             let record = json!({"version": 1, "cipher": cipher.export("pw").unwrap(), "payload": payload});
             std::fs::write(dir.join("session.sealed"), serde_json::to_vec(&record).unwrap()).unwrap();
-            let outcome = fetch(&dir, "pw", "!r:h", "$e", false).await;
+            let outcome = fetch(&dir, "pw", "!r:h", "$e", false, false).await;
             std::fs::remove_dir_all(&dir).unwrap();
             let outcome = outcome.unwrap().0;
             let told = match (rings, age) {
@@ -1020,7 +1072,7 @@ mod tests {
                 let payload = cipher.encrypt_value(&json!({"account": 1, "value": {"homeserver": hs, "session": session}})).unwrap();
                 let record = json!({"version": 1, "cipher": cipher.export("pw").unwrap(), "payload": payload});
                 std::fs::write(dir.join("session.sealed"), serde_json::to_vec(&record).unwrap()).unwrap();
-                let outcome = fetch(&dir, "pw", room, "$e", false).await;
+                let outcome = fetch(&dir, "pw", room, "$e", false, false).await;
                 std::fs::remove_dir_all(&dir).unwrap();
                 let outcome = outcome.unwrap().0;
                 let told = match (rings, age) {
@@ -1445,7 +1497,7 @@ mod tests {
         let c = |s: &str| CString::new(s).unwrap();
         let (dir, tag, pass, room, ev) = (c("/nonexistent"), c("9:9:profile"), c("p"), c("!r:h"), c("$e"));
         let (mut out, mut av, mut len) = (std::ptr::null_mut(), std::ptr::null_mut(), 7usize);
-        let rc = unsafe { gnobbi_nse_fetch(dir.as_ptr(), tag.as_ptr(), pass.as_ptr(), room.as_ptr(), ev.as_ptr(), &mut out, &mut av, &mut len) };
+        let rc = unsafe { gnobbi_nse_fetch(dir.as_ptr(), tag.as_ptr(), pass.as_ptr(), room.as_ptr(), ev.as_ptr(), &mut out, &mut av, &mut len, &mut std::ptr::null_mut(), &mut 0) };
         assert_eq!((rc, out.is_null(), av.is_null(), len), (1, true, true, 0));
     }
 
