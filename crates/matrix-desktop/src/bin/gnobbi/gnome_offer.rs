@@ -179,6 +179,7 @@ mod tests {
         v: DeviceVerification,
         state: State,
         busy: bool,
+        can_photo: bool,
         saved: Option<Result<(), &'static str>>,
         dir: std::path::PathBuf,
     }
@@ -196,14 +197,14 @@ mod tests {
             let mut v = DeviceVerification::new(AccountId::new(1));
             profile(&mut v, None);
             v.apply(VerificationEvent::AvatarOffer { account_id: AccountId::new(1) });
-            World { ctx, v, state: State::default(), busy: false, saved: None, dir }
+            World { ctx, v, state: State::default(), busy: false, can_photo: true, saved: None, dir }
         }
 
         /// One frame on a narrow phone; the labels on screen with their centres.
         fn frame(&mut self, events: Vec<egui::Event>) -> Vec<(String, egui::Pos2)> {
             let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(291., 600.))), events, ..Default::default() };
-            let World { ctx, v, state, busy, saved, dir } = self;
-            let mut out = ctx.run_ui(raw, |ui| bar(ui, v, state, true, busy, saved, dir, &matrix_desktop::DARK));
+            let World { ctx, v, state, busy, can_photo, saved, dir } = self;
+            let mut out = ctx.run_ui(raw, |ui| bar(ui, v, state, *can_photo, busy, saved, dir, &matrix_desktop::DARK));
             out.textures_delta.clear();
             let nodes = out.platform_output.accesskit_update.into_iter().flat_map(|u| u.nodes);
             nodes.filter_map(|(_, n)| {
@@ -238,6 +239,15 @@ mod tests {
         profile(&mut w.v, Some("mxc://x/a"));
         assert!(!w.shows("Use"));
         assert!(!w.v.avatar_offer());
+    }
+
+    #[test]
+    fn hidden_when_the_server_forbids_changing_the_picture() {
+        let mut w = World::new("forbidden");
+        w.can_photo = false;
+        for label in ["Gnome avatar", "Another gnome", "Use", "Close"] {
+            assert!(!w.shows(label), "{label}");
+        }
     }
 
     #[test]
