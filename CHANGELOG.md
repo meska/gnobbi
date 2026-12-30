@@ -2,6 +2,7 @@
 
 ## Non ancora rilasciato
 - Nuova chat, Esplora stanze pubbliche, Cerca, inviti e scheda utente: accanto al titolo si vede l’avatar dell’account che entrerà o scriverà.
+- «Esplora stanze pubbliche»: matrixrooms.info, tchncs.de e mozilla.org sono sempre tra i server, insieme a matrix.org.
 - Personalizza: «Dimensione anteprime» regola la grandezza di foto, video, GIF e album in chat (Piccolo, Normale, Grande, Molto grande).
 - «Esplora stanze pubbliche» su computer: la finestra si apre grande in proporzione a quella dell’app, si ridimensiona dall’angolo e l’elenco la riempie; prima restava alta una sola stanza. Anche la ricerca rapida cresce con i risultati.
 - Link a utenti e stanze nei messaggi (matrix.to e `matrix:`): si toccano anche se l'utente non è nella stanza, come il contatto creato dal bot di un bridge. Aprono la chat diretta se c'è, altrimenti la scheda utente; il testo è il nome noto o l'identificativo, non quello scelto da chi scrive.

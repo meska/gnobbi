@@ -3,7 +3,7 @@
 use matrix_desktop::i18n;
 use crate::{join::JoinState, list::{one_line, rgb}, session::Session};
 use eframe::egui::{self, Sense, Vec2};
-use matrix_desktop::directory_servers::{self, Favorite, SavedServers};
+use matrix_desktop::directory_servers::{self, BUILT_IN, Favorite, SavedServers};
 use matrix_desktop::{DesignTokens, add_server::normalize_server, quick_search::{Category, DirectoryRequest, room_request}, search_list::{Hit, Status}};
 use matrix_engine::{operations::DirectoryRoom, search::{More, SearchState}};
 
@@ -19,7 +19,8 @@ enum Pick {
     /// The account's own server («Il tuo server»).
     #[default]
     Own,
-    MatrixOrg,
+    /// The `i`-th of `directory_servers::BUILT_IN`.
+    BuiltIn(usize),
     /// The `i`-th of `Explore::extras()`: a server the user added.
     Saved(usize),
     Other,
@@ -107,12 +108,18 @@ impl Explore {
 
     /// Added servers that the fixed entries do not already show.
     fn extras(&self) -> Vec<&String> {
-        self.saved.iter().filter(|s| !directory_servers::same_server(s, &self.home) && !directory_servers::same_server(s, "matrix.org")).collect()
+        self.saved.iter().filter(|s| !directory_servers::same_server(s, &self.home) && !directory_servers::built_in(s)).collect()
     }
 
-    /// The account lives on matrix.org: «Il tuo server» already is that entry.
-    fn home_is_matrix_org(&self) -> bool {
-        directory_servers::same_server(&self.home, "matrix.org")
+    /// The server menu's entries, «Other server…» excluded.
+    fn menu(&self) -> Vec<(Pick, String)> {
+        let own = if self.home.is_empty() { i18n::t("Your server").to_owned() } else { self.home.clone() };
+        let mut out = vec![(Pick::Own, own)];
+        // a built-in that is the account's own server already is the first entry
+        let built_in = BUILT_IN.iter().enumerate().filter(|(_, s)| !directory_servers::same_server(s, &self.home));
+        out.extend(built_in.map(|(i, s)| (Pick::BuiltIn(i), (*s).to_owned())));
+        out.extend(self.extras().into_iter().enumerate().map(|(i, s)| (Pick::Saved(i), s.clone())));
+        out
     }
 
     /// The star next to the server field, for the server in play.
@@ -148,7 +155,7 @@ impl Explore {
         match self.pick {
             Pick::Own if !self.home.is_empty() => &self.home,
             Pick::Own => i18n::t("Your server"),
-            Pick::MatrixOrg => "matrix.org",
+            Pick::BuiltIn(i) => BUILT_IN[i],
             Pick::Saved(i) => self.extras().get(i).map_or("", |s| s.as_str()),
             Pick::Other => i18n::t("Other server…"),
         }
@@ -158,7 +165,7 @@ impl Explore {
     fn server(&self) -> Result<Option<String>, matrix_desktop::add_server::NameError> {
         match self.pick {
             Pick::Own => Ok(None),
-            Pick::MatrixOrg => Ok(Some("matrix.org".into())),
+            Pick::BuiltIn(i) => Ok(Some(BUILT_IN[i].into())),
             Pick::Saved(i) => Ok(self.extras().get(i).map(|s| (*s).clone())),
             Pick::Other => normalize_server(&self.other).map(Some),
         }
@@ -177,6 +184,11 @@ fn controls(ui: &mut egui::Ui, e: &mut Explore, t: &DesignTokens) -> bool {
     if crate::mobile::phone(ui.ctx()) { controls_phone(ui, e, t) } else { controls_desktop(ui, e, t) }
 }
 
+/// The server menu shows the built-in entries whole (egui's 200 pt cut them) and scrolls only past most of the screen.
+fn menu_height(ctx: &egui::Context) -> f32 {
+    ctx.content_rect().height() * 0.6
+}
+
 /// Desktop: the picker as wide as its text, [«Other server» field], the star and the switch share a wrapping row.
 fn controls_desktop(ui: &mut egui::Ui, e: &mut Explore, t: &DesignTokens) -> bool {
     let mut star = false;
@@ -191,15 +203,10 @@ fn controls_desktop(ui: &mut egui::Ui, e: &mut Explore, t: &DesignTokens) -> boo
         let label = e.shown().to_owned();
         // the picker is as wide as its text, never wider than the row; a longer name ends in an ellipsis
         let natural = text_w(ui, &label) + 2. * sp.button_padding.x + sp.icon_spacing + sp.icon_width;
-        let extras: Vec<String> = e.extras().into_iter().cloned().collect();
-        let combo = egui::ComboBox::from_id_salt("explore-server").width(natural.min(ui.available_size_before_wrap().x)).wrap_mode(egui::TextWrapMode::Truncate).selected_text(label).show_ui(ui, |ui| {
-            let own = if e.home.is_empty() { i18n::t("Your server").to_owned() } else { e.home.clone() };
-            ui.selectable_value(&mut e.pick, Pick::Own, own);
-            if !e.home_is_matrix_org() {
-                ui.selectable_value(&mut e.pick, Pick::MatrixOrg, "matrix.org");
-            }
-            for (i, name) in extras.iter().enumerate() {
-                ui.selectable_value(&mut e.pick, Pick::Saved(i), name);
+        let menu = e.menu();
+        let combo = egui::ComboBox::from_id_salt("explore-server").height(menu_height(ui.ctx())).width(natural.min(ui.available_size_before_wrap().x)).wrap_mode(egui::TextWrapMode::Truncate).selected_text(label).show_ui(ui, |ui| {
+            for (pick, name) in menu {
+                ui.selectable_value(&mut e.pick, pick, name);
             }
             ui.selectable_value(&mut e.pick, Pick::Other, i18n::t("Other server…"));
         });
@@ -237,7 +244,7 @@ fn controls_phone(ui: &mut egui::Ui, e: &mut Explore, t: &DesignTokens) -> bool 
     let mut star = false;
     ui.spacing_mut().interact_size.y = crate::metrics::button();
     let label = e.shown().to_owned();
-    let extras: Vec<String> = e.extras().into_iter().cloned().collect();
+    let menu = e.menu();
     let other = e.pick == Pick::Other;
     let side = crate::metrics::button();
     let gap = ui.spacing().item_spacing.x;
@@ -251,14 +258,9 @@ fn controls_phone(ui: &mut egui::Ui, e: &mut Explore, t: &DesignTokens) -> bool 
     ui.horizontal(|ui| {
         let width = if other { ui.available_width() } else { ui.available_width() - side - gap };
         ui.allocate_ui(Vec2::new(width, side), |ui| {
-            let combo = egui::ComboBox::from_id_salt("explore-server").width(ui.available_width()).wrap_mode(egui::TextWrapMode::Truncate).selected_text(label).show_ui(ui, |ui| {
-                let own = if e.home.is_empty() { i18n::t("Your server").to_owned() } else { e.home.clone() };
-                ui.selectable_value(&mut e.pick, Pick::Own, own);
-                if !e.home_is_matrix_org() {
-                    ui.selectable_value(&mut e.pick, Pick::MatrixOrg, "matrix.org");
-                }
-                for (i, name) in extras.iter().enumerate() {
-                    ui.selectable_value(&mut e.pick, Pick::Saved(i), name);
+            let combo = egui::ComboBox::from_id_salt("explore-server").height(menu_height(ui.ctx())).width(ui.available_width()).wrap_mode(egui::TextWrapMode::Truncate).selected_text(label).show_ui(ui, |ui| {
+                for (pick, name) in menu {
+                    ui.selectable_value(&mut e.pick, pick, name);
                 }
                 ui.selectable_value(&mut e.pick, Pick::Other, i18n::t("Other server…"));
             });
@@ -740,7 +742,7 @@ mod tests {
     fn the_controls_wrap_without_overlap_or_cut_labels() {
         for width in [1280., 600., 436., 320.] {
             for ppp in [1., 1.25, 1.5, 2.] {
-                for pick in [Pick::Own, Pick::MatrixOrg, Pick::Other] {
+                for pick in [Pick::Own, Pick::BuiltIn(1), Pick::Other] {
                     check_controls(width, ppp, pick, "gnobbi.chat");
                 }
             }
@@ -1175,14 +1177,80 @@ mod tests {
         }
     }
 
+    fn menu_names(e: &Explore) -> Vec<String> {
+        e.menu().into_iter().map(|(_, name)| name).collect()
+    }
+
     #[test]
-    fn an_account_on_matrix_org_does_not_get_a_second_matrix_org_entry() {
-        for home in ["matrix.org", "MATRIX.org.", "https://matrix.org/"] {
-            let e = Explore::new(home, None);
-            assert!(e.home_is_matrix_org(), "{home}");
-            assert_eq!(e.shown(), "matrix.org");
+    fn the_built_in_servers_are_always_in_the_menu_and_ask_their_directory() {
+        let mut e = Explore::new("a.org", Some(1));
+        assert_eq!(menu_names(&e), ["a.org", "matrix.org", "matrixrooms.info", "tchncs.de", "mozilla.org"]);
+        for (pick, name) in e.menu().into_iter().skip(1) {
+            e.pick = pick;
+            assert_eq!((e.shown(), e.request().and_then(|r| r.1)), (name.as_str(), Some(name.clone())));
         }
-        assert!(!Explore::new("a.org", None).home_is_matrix_org());
+    }
+
+    #[test]
+    fn a_built_in_server_that_is_home_or_saved_is_listed_once() {
+        for home in ["matrix.org", "MATRIXROOMS.info.", "https://tchncs.de/", "mozilla.org"] {
+            let menu = menu_names(&Explore::new(home, None));
+            assert_eq!(menu.len(), 4, "{home}: {menu:?}");
+            assert_eq!(menu.iter().filter(|s| directory_servers::same_server(s, home)).count(), 1, "{home}: {menu:?}");
+        }
+        let mut e = Explore::new("a.org", Some(1));
+        e.saved = ["https://Matrix.org/", "matrixrooms.info.", "TCHNCS.de", "https://mozilla.org", "x.org"].map(String::from).to_vec();
+        assert_eq!(menu_names(&e), ["a.org", "matrix.org", "matrixrooms.info", "tchncs.de", "mozilla.org", "x.org"]);
+    }
+
+    #[test]
+    fn a_built_in_server_cannot_be_added_or_removed() {
+        for name in ["matrix.org", "matrixrooms.info", "tchncs.de", "https://Mozilla.org/"] {
+            let mut e = typed(Some(1), name);
+            e.saved = vec![directory_servers::canon(name)]; // saved by an earlier version
+            let mut store = SavedServers::default();
+            assert_eq!(e.favorite(), Favorite::Off, "{name}");
+            assert!(!e.toggle_favorite(&mut store), "{name}");
+        }
+    }
+
+    /// Tapping the picker shows every entry: none is left below the menu's scroll edge.
+    #[test]
+    fn the_open_server_menu_shows_every_entry() {
+        for (w, h, touch) in [(436., 800., true), (1280., 800., false)] {
+            crate::mobile::FORCE_TOUCH.set(touch);
+            let ctx = crate::icons::test_context();
+            let mut e = Explore::new("a.org", Some(1));
+            let (mut combo, mut visible) = (egui::Rect::NOTHING, vec![]);
+            let mut run = |events: Vec<egui::Event>, combo: &mut egui::Rect| {
+                let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h))), events, ..Default::default() };
+                let mut out = ctx.run_ui(input, |ui| {
+                    crate::metrics::apply(ui.ctx(), &matrix_desktop::Preferences::default(), 1.);
+                    controls(ui, &mut e, &matrix_desktop::DARK);
+                    if *combo == egui::Rect::NOTHING {
+                        *combo = crate::icons::interactive_rects(ui.ctx(), ui.layer_id())[0];
+                    }
+                });
+                out.textures_delta.clear();
+                out.shapes.iter().filter_map(|c| match &c.shape {
+                    egui::Shape::Text(t) if c.clip_rect.contains_rect(t.galley.rect.translate(t.pos.to_vec2())) => Some(t.galley.text().to_owned()),
+                    _ => None,
+                }).collect::<Vec<_>>()
+            };
+            run(vec![], &mut combo);
+            let pos = combo.center();
+            let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+            run(vec![egui::Event::PointerMoved(pos)], &mut combo);
+            run(vec![button(true)], &mut combo);
+            run(vec![button(false)], &mut combo);
+            for _ in 0..8 {
+                visible = run(vec![], &mut combo);
+            }
+            for name in ["matrix.org", "matrixrooms.info", "tchncs.de", "mozilla.org", i18n::t("Other server…")] {
+                assert!(visible.iter().any(|t| t == name), "{w}x{h}: «{name}» is not visible: {visible:?}");
+            }
+        }
+        crate::mobile::FORCE_TOUCH.set(false);
     }
 
     #[test]
@@ -1209,7 +1277,7 @@ mod tests {
         let mut e = Explore::new("", None);
         assert_eq!(e.request(), Some((String::new(), None, Some(matrix_engine::operations::DirectoryKind::Rooms))));
         e.term = " rust ".into();
-        e.pick = Pick::MatrixOrg;
+        e.pick = Pick::BuiltIn(0);
         e.spaces = true;
         assert_eq!(e.request(), Some(("rust".into(), Some("matrix.org".into()), Some(matrix_engine::operations::DirectoryKind::Spaces))));
         e.pick = Pick::Other;

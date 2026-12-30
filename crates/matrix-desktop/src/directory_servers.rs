@@ -9,7 +9,9 @@ use std::collections::BTreeMap;
 
 pub const ADD_LABEL: &str = "Aggiungi nuovo server…";
 const MINE: &str = "Il tuo server";
-const FALLBACK: &str = "matrix.org";
+/// Public directories every account is offered; they cannot be removed.
+pub const BUILT_IN: [&str; 4] = ["matrix.org", "matrixrooms.info", "tchncs.de", "mozilla.org"];
+const FALLBACK: &str = BUILT_IN[0];
 const KEY: &str = "directory_servers";
 
 /// One spelling per server: `matrix.org`, `MATRIX.org.`, `https://matrix.org./` and `https://matrix.org/` are the same.
@@ -40,7 +42,7 @@ pub fn choices(active: &str, other_accounts: &[String], saved: &[String]) -> Vec
 /// What the star next to the «Altro server…» field does for the server in play (`typed`: a valid name).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Favorite {
-    /// Empty/invalid name, the account's server or `matrix.org` (always in the menu): the star is disabled.
+    /// Empty/invalid name, the account's server or a `BUILT_IN` one (always in the menu): the star is disabled.
     Off,
     Add,
     Remove,
@@ -50,9 +52,13 @@ pub fn same_server(a: &str, b: &str) -> bool {
     canon(a) == canon(b)
 }
 
+pub fn built_in(name: &str) -> bool {
+    BUILT_IN.iter().any(|s| same_server(name, s))
+}
+
 pub fn favorite(typed: Option<&str>, home: &str, saved: &[String]) -> Favorite {
     match typed {
-        Some(t) if same_server(t, home) || same_server(t, FALLBACK) => Favorite::Off,
+        Some(t) if same_server(t, home) || built_in(t) => Favorite::Off,
         Some(t) if saved.iter().any(|s| same_server(s, t)) => Favorite::Remove,
         Some(_) => Favorite::Add,
         None => Favorite::Off,
