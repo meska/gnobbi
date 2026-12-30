@@ -1,5 +1,5 @@
 diff --git a/crates/eframe/src/web/app_runner.rs b/crates/eframe/src/web/app_runner.rs
-index f62be88..1e690c0 100644
+index f62be8889..1e690c0ac 100644
 --- a/crates/eframe/src/web/app_runner.rs
 +++ b/crates/eframe/src/web/app_runner.rs
 @@ -427,6 +427,7 @@ impl AppRunner {
@@ -9,9 +9,9 @@ index f62be88..1e690c0 100644
 +                egui::OutputCommand::TextTouch(_) => {} // iOS app only
              }
          }
- 
+
 diff --git a/crates/egui-winit/examples/clipboard_image_probe.rs b/crates/egui-winit/examples/clipboard_image_probe.rs
-index 4115e84..db7c47c 100644
+index 4115e8435..db7c47cf3 100644
 --- a/crates/egui-winit/examples/clipboard_image_probe.rs
 +++ b/crates/egui-winit/examples/clipboard_image_probe.rs
 @@ -482,6 +482,7 @@ mod probe {
@@ -23,7 +23,7 @@ index 4115e84..db7c47c 100644
          }
          println!(
 diff --git a/crates/egui-winit/src/lib.rs b/crates/egui-winit/src/lib.rs
-index 0a5f734..070d864 100644
+index 0a5f73475..070d864bb 100644
 --- a/crates/egui-winit/src/lib.rs
 +++ b/crates/egui-winit/src/lib.rs
 @@ -3429,6 +3429,9 @@ impl State {
@@ -35,11 +35,11 @@ index 0a5f734..070d864 100644
 +                }
              }
          }
- 
+
 @@ -3800,6 +3803,31 @@ pub fn update_viewport_info(
      viewport_info.focused = Some(window.has_focus());
  }
- 
+
 +/// The system edit menu and magnifier of iOS; elsewhere egui does not ask.
 +#[cfg(target_os = "ios")]
 +fn text_touch(window: &Window, request: egui::TextTouch, zoom: f32) {
@@ -69,7 +69,7 @@ index 0a5f734..070d864 100644
      #[cfg(feature = "webbrowser")]
      if let Err(err) = webbrowser::open(_url) {
 diff --git a/crates/egui-winit/src/output_selector.rs b/crates/egui-winit/src/output_selector.rs
-index 1400862..0697e82 100644
+index 140086222..0697e82ea 100644
 --- a/crates/egui-winit/src/output_selector.rs
 +++ b/crates/egui-winit/src/output_selector.rs
 @@ -67,7 +67,7 @@ pub(crate) fn select_clipboard_commands(commands: &[OutputCommand]) -> OutputSel
@@ -80,20 +80,20 @@ index 1400862..0697e82 100644
 +            OutputCommand::OpenUrl(_) | OutputCommand::TextTouch(_) => {}
          }
      }
- 
+
 diff --git a/crates/egui/src/data/output.rs b/crates/egui/src/data/output.rs
-index 74f2e4a..88559ee 100644
+index 74f2e4a8c..88559ee6c 100644
 --- a/crates/egui/src/data/output.rs
 +++ b/crates/egui/src/data/output.rs
 @@ -470,8 +470,27 @@ pub enum OutputCommand {
- 
+
      /// Open this url in a browser.
      OpenUrl(OpenUrl),
 +
 +    /// What a finger on a text field asks of the system, on iOS.
 +    TextTouch(TextTouch),
  }
- 
+
 +/// Positions and rectangles are in global egui points.
 +#[derive(Clone, Copy, Debug, PartialEq)]
 +#[cfg_attr(feature = "serde", derive(serde::Deserialize, serde::Serialize))]
@@ -114,7 +114,7 @@ index 74f2e4a..88559ee 100644
  ///
  /// You can access (and modify) this with [`crate::Context::output`].
 diff --git a/crates/egui/src/lib.rs b/crates/egui/src/lib.rs
-index aa06806..ea1cd22 100644
+index aa06806db..ea1cd227c 100644
 --- a/crates/egui/src/lib.rs
 +++ b/crates/egui/src/lib.rs
 @@ -504,7 +504,7 @@ pub use self::{
@@ -127,31 +127,31 @@ index aa06806..ea1cd22 100644
      },
      drag_and_drop::DragAndDrop,
 diff --git a/crates/egui/src/text_selection/text_cursor_state.rs b/crates/egui/src/text_selection/text_cursor_state.rs
-index 9f134e6..36bd01b 100644
+index 9f134e613..36bd01bca 100644
 --- a/crates/egui/src/text_selection/text_cursor_state.rs
 +++ b/crates/egui/src/text_selection/text_cursor_state.rs
 @@ -315,7 +315,7 @@ fn select_word_at(text: &str, ccursor: CCursor) -> CCursorRange {
      )
  }
- 
+
 -fn select_line_at(text: &str, ccursor: CCursor) -> CCursorRange {
 +pub(crate) fn select_line_at(text: &str, ccursor: CCursor) -> CCursorRange {
      if ccursor.index == CharIndex::ZERO {
          CCursorRange::two(ccursor, ccursor_next_line(text, ccursor))
      } else {
 diff --git a/crates/egui/src/widgets/text_edit/builder.rs b/crates/egui/src/widgets/text_edit/builder.rs
-index f3749d7..54cd4af 100644
+index f3749d795..54cd4afe1 100644
 --- a/crates/egui/src/widgets/text_edit/builder.rs
 +++ b/crates/egui/src/widgets/text_edit/builder.rs
 @@ -22,7 +22,7 @@ use crate::{
      widget_style::TextEditStyle,
  };
- 
+
 -use super::{TextEditOutput, TextEditState};
 +use super::{TextEditOutput, TextEditState, ios_touch};
- 
+
  type LayouterFn<'t> = &'t mut dyn FnMut(&Ui, &dyn TextBuffer, f32) -> Arc<Galley>;
- 
+
 @@ -619,8 +619,12 @@ impl<'t> TextEdit<'t> {
          // dragging select text, or scroll the enclosing [`ScrollArea`] (if any)?
          // Since currently copying selected text in not supported on `eframe` web,
@@ -164,13 +164,13 @@ index f3749d7..54cd4af 100644
 +            && !ui.data(|d| d.get_temp::<bool>(Id::new("winit_pointer_hover")).unwrap_or(false));
 +        let allow_drag_to_select = !ios_finger
 +            && (ui.input(|i| !i.has_touch_screen()) || ui.memory(|mem| mem.has_focus(id)));
- 
+
          let sense = if interactive {
              if allow_drag_to_select {
 @@ -912,7 +916,39 @@ impl<'t> TextEdit<'t> {
          );
          let painter = ui.painter_at(text_clip_rect.expand(1.0)); // expand to avoid clipping cursor
- 
+
 -        if interactive && let Some(pointer_pos) = response.interact_pointer_pos() {
 +        if interactive && ios_finger {
 +            let to_global = ui
@@ -210,10 +210,10 @@ index f3749d7..54cd4af 100644
              }
 diff --git a/crates/egui/src/widgets/text_edit/ios_touch.rs b/crates/egui/src/widgets/text_edit/ios_touch.rs
 new file mode 100644
-index 0000000..aab9996
+index 000000000..85f30f488
 --- /dev/null
 +++ b/crates/egui/src/widgets/text_edit/ios_touch.rs
-@@ -0,0 +1,208 @@
+@@ -0,0 +1,212 @@
 +//! A finger on a text field on iOS, as on a `UITextField`: taps snap to word edges, the system edit menu comes with a
 +//! tap on the cursor or the selection and with a double or triple tap, holding brings the magnifier.
 +
@@ -329,9 +329,13 @@ index 0000000..aab9996
 +            } else if released && !current.moved {
 +                let cursor = cursor_at(finger);
 +                let selection = state.char_range().filter(|range| !range.is_empty());
++                // In the blank past a line or the text `cursor_at` still gives the nearest character: the finger
++                // has to be on it too.
++                let at = caret(cursor);
 +                let on_selection = selection.is_some_and(|range| {
 +                    let [min, max] = range.sorted_cursors();
 +                    (min.index..=max.index).contains(&cursor.index)
++                        && at.expand2(emath::vec2(at.height() / 2.0, 0.0)).contains(finger)
 +                });
 +                focus = true;
 +                if response.double_clicked() {
@@ -423,7 +427,7 @@ index 0000000..aab9996
 +    }
 +}
 diff --git a/crates/egui/src/widgets/text_edit/mod.rs b/crates/egui/src/widgets/text_edit/mod.rs
-index dc042d1..d6d98b5 100644
+index dc042d1e1..d6d98b58e 100644
 --- a/crates/egui/src/widgets/text_edit/mod.rs
 +++ b/crates/egui/src/widgets/text_edit/mod.rs
 @@ -1,5 +1,6 @@

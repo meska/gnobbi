@@ -182,6 +182,25 @@ fn a_tap_in_the_blank_after_fully_selected_text_drops_the_selection() {
 }
 
 #[test]
+fn in_a_multiline_field_the_blank_after_a_line_or_below_the_text_is_outside_the_selection() {
+    let mut field = Field::new("casa\nbella", true);
+    let first = field.at(3);
+    field.tap(first);
+    field.tap_after(0.1, first);
+    assert_eq!(field.cursor(), (0, 4));
+    let out = field.tap(first + vec2(150., 0.));
+    assert_eq!((field.cursor(), menu(&out)), ((4, 4), None), "right of the line");
+
+    // The second line, and well under it.
+    let second = field.ctx.read_response(Field::id()).unwrap().rect.left_top() + vec2(14., 26.);
+    field.tap_after(1.0, second);
+    field.tap_after(0.1, second);
+    assert_eq!(field.cursor(), (5, 10));
+    let out = field.tap(second + vec2(0., 28.));
+    assert_eq!((field.cursor(), menu(&out)), ((10, 10), None), "below the text");
+}
+
+#[test]
 fn a_triple_tap_selects_the_paragraph_and_shows_the_menu() {
     let mut field = Field::new("casa bella\nseconda riga", true);
     field.tap(field.at(2));

@@ -113,9 +113,13 @@ pub(super) fn interact(
             } else if released && !current.moved {
                 let cursor = cursor_at(finger);
                 let selection = state.char_range().filter(|range| !range.is_empty());
+                // In the blank past a line or the text `cursor_at` still gives the nearest character: the finger
+                // has to be on it too.
+                let at = caret(cursor);
                 let on_selection = selection.is_some_and(|range| {
                     let [min, max] = range.sorted_cursors();
                     (min.index..=max.index).contains(&cursor.index)
+                        && at.expand2(emath::vec2(at.height() / 2.0, 0.0)).contains(finger)
                 });
                 focus = true;
                 if response.double_clicked() {
