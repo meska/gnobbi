@@ -9,7 +9,7 @@ use matrix_domain::notifications::PreviewContent;
 pub use matrix_engine::push::CallFilter;
 
 /// A call nobody else has entered by then ends: the ring lasts 30 s.
-const UNANSWERED: Duration = Duration::from_secs(40);
+pub(crate) const UNANSWERED: Duration = Duration::from_secs(40);
 /// Signalling, media and (answering) the other one: longer than that and the call is given up.
 const CONNECT_LIMIT: Duration = Duration::from_secs(30);
 /// How long a share that is over or never started is said.
@@ -322,9 +322,13 @@ impl Model {
     }
 
     /// The rooms whose calls are on screen; a command only when they change.
-    /// The service was replaced: the running call, the watches and a running test ended with the old one.
+    /// The service was replaced: the watches and a running test ended with the old one. So did a call it never
+    /// said the end of: that one is said to have failed.
     pub fn service_restarted(&mut self) {
-        self.call.take_if(|c| c.failed.is_none());
+        if let Some(c) = self.call.as_mut().filter(|c| c.failed.is_none()) {
+            c.failed = Some(CallError::Media);
+            (c.share, c.share_said) = (Share::Off, None);
+        }
         self.watched.clear();
         self.rooms.clear();
         self.test.take_if(|t| *t == ServerTest::Running);
@@ -676,7 +680,8 @@ mod tests {
         ring(&mut m, t); // dropped: busy
         m.ring_pushed("!r".into(), "$e".into(), t);
         m.service_restarted();
-        assert!(m.call.is_none() && m.test.is_none() && m.ring.is_some());
+        assert_eq!(m.phase(t), Some(Phase::Failed(CallError::Media)), "the call is not dropped without a word");
+        assert!(!m.busy() && m.test.is_none() && m.ring.is_some());
         assert_eq!(m.watch(vec!["!g".into()]), Some(Cmd::Watch { rooms: vec!["!g".into()] }));
     }
 

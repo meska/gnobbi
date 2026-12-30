@@ -202,7 +202,7 @@ pub fn observe_lifecycle(ctx: &egui::Context) {
     use objc2::MainThreadMarker;
     use objc2_foundation::{NSNotification, NSNotificationCenter, NSString};
     use objc2_ui_kit::{UIApplication, UIApplicationDidEnterBackgroundNotification, UIApplicationWillEnterForegroundNotification, UIBackgroundTaskInvalid};
-    use crate::suspend::{Action, Event, State, Wait, grace, transition, wait_release};
+    use crate::suspend::{Action, Deadline, Event, State, Wait, at_deadline, grace, transition, wait_release};
     use std::cell::RefCell;
     use std::ffi::c_void;
     use std::time::{Duration, Instant};
@@ -219,10 +219,44 @@ pub fn observe_lifecycle(ctx: &egui::Context) {
             UIApplication::sharedApplication(mtm).endBackgroundTask(task);
         }
     }
-    fn release(generation: usize, mtm: MainThreadMarker) {
+    /// The background task that holds the app until the stores are closed.
+    fn hold(generation: usize, mtm: MainThreadMarker) -> usize {
+        let expired = block2::RcBlock::new(move || release(generation, true, mtm));
+        let task = UIApplication::sharedApplication(mtm).beginBackgroundTaskWithName_expirationHandler(Some(&NSString::from_str("Gnobbi stores")), Some(&expired));
+        LIFE.with(|l| l.borrow_mut().2 = Some(task));
+        task
+    }
+    fn later(generation: usize, seconds: f64) {
+        unsafe { dispatch_after_f(dispatch_time(0, (seconds * 1_000_000_000.0) as i64), &raw const _dispatch_main_q as *const c_void, generation as *mut c_void, timer); }
+    }
+    fn release(generation: usize, expired: bool, mtm: MainThreadMarker) {
+        if !LIFE.with(|l| { let l = l.borrow(); l.1 == generation && l.0 == State::Grace }) { return; }
+        #[cfg(feature = "calls")]
+        let (running, audio) = matrix_desktop::call::live();
+        #[cfg(not(feature = "calls"))]
+        let (running, audio) = (0, 0);
+        match at_deadline(running, audio) {
+            // The audio keeps the app running: no task to hold it (iOS kills the app that keeps one open), look
+            // again for the end of the call.
+            Deadline::KeepCall => {
+                end(mtm);
+                later(generation, 0.5);
+                return;
+            }
+            // Never connected: leave while there is time, and release once the leave is through.
+            Deadline::HangUp if !expired => {
+                #[cfg(feature = "calls")]
+                matrix_desktop::call::give_up();
+                if LIFE.with(|l| l.borrow().2.is_none()) { hold(generation, mtm); }
+                later(generation, 0.2);
+                return;
+            }
+            Deadline::HangUp | Deadline::Release => {}
+        }
+        // The call ended in the background: a new task for the release.
+        if LIFE.with(|l| l.borrow().2.is_none()) { hold(generation, mtm); }
         let do_release = LIFE.with(|l| {
             let mut l = l.borrow_mut();
-            if l.1 != generation { return false; }
             let (state, action) = transition(l.0, Event::Deadline);
             l.0 = state;
             action == Action::Release
@@ -265,7 +299,7 @@ pub fn observe_lifecycle(ctx: &egui::Context) {
         if let Some(mtm) = MainThreadMarker::new() { released(generation, since, mtm); }
     }
     extern "C" fn timer(context: *mut c_void) {
-        if let Some(mtm) = MainThreadMarker::new() { release(context as usize, mtm); }
+        if let Some(mtm) = MainThreadMarker::new() { release(context as usize, false, mtm); }
     }
     let Some(mtm) = MainThreadMarker::new() else { return };
     let center = NSNotificationCenter::defaultCenter();
@@ -281,17 +315,13 @@ pub fn observe_lifecycle(ctx: &egui::Context) {
         let Some(generation) = generation else { return };
         crate::suspend::background();
         crate::screen_awake::set_away(true);
-        let app = UIApplication::sharedApplication(mtm);
-        let expired = block2::RcBlock::new(move || release(generation, mtm));
-        let task = app.beginBackgroundTaskWithName_expirationHandler(Some(&NSString::from_str("Gnobbi stores")), Some(&expired));
-        LIFE.with(|l| l.borrow_mut().2 = Some(task));
-        if task == unsafe { UIBackgroundTaskInvalid } {
-            release(generation, mtm);
+        if hold(generation, mtm) == unsafe { UIBackgroundTaskInvalid } {
+            release(generation, true, mtm);
             return;
         }
-        let delay = grace(app.backgroundTimeRemaining());
+        let delay = grace(UIApplication::sharedApplication(mtm).backgroundTimeRemaining());
         matrix_domain::qeprintln!("Gnobbi lifecycle: grace {delay:.1}s");
-        unsafe { dispatch_after_f(dispatch_time(0, (delay * 1_000_000_000.0) as i64), &raw const _dispatch_main_q as *const c_void, generation as *mut c_void, timer); }
+        later(generation, delay);
     });
     let ctx = ctx.clone();
     let front = block2::RcBlock::new(move |_: std::ptr::NonNull<NSNotification>| {

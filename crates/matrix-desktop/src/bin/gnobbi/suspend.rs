@@ -24,6 +24,21 @@ pub fn transition(state: State, event: Event) -> (State, Action) {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Deadline { Release, KeepCall, HangUp }
+
+/// The grace is over with `running` calls, `audio` of them with their media up. A running audio unit (background
+/// mode `audio`) keeps the app alive, so the workers stay; a call without it would be suspended with the stores
+/// locked, so it is hung up first.
+#[cfg_attr(not(any(test, all(target_os = "ios", feature = "calls"))), allow(dead_code))]
+pub fn at_deadline(running: usize, audio: usize) -> Deadline {
+    match (running, audio) {
+        (_, 1..) => Deadline::KeepCall,
+        (1.., 0) => Deadline::HangUp,
+        (0, 0) => Deadline::Release,
+    }
+}
+
 /// Seconds left to the quick app switches before the workers are stopped.
 pub fn grace(remaining: f64) -> f64 {
     // A release takes ~9 s on a dead network and more on a slowed phone: keep 20 s of iOS's ~30 for it.
@@ -128,6 +143,14 @@ mod tests {
         assert_eq!(transition(Released, Foregrounded), (Foreground, Action::Restart));
         assert_eq!(transition(Foreground, Deadline), (Foreground, Action::None));
         assert_eq!(transition(Released, Deadline), (Released, Action::None));
+    }
+
+    #[test]
+    fn a_call_in_progress_is_not_ended_by_the_background() {
+        assert_eq!(at_deadline(1, 1), Deadline::KeepCall);
+        assert_eq!(at_deadline(2, 1), Deadline::KeepCall);
+        assert_eq!(at_deadline(1, 0), Deadline::HangUp, "no audio: iOS suspends the app");
+        assert_eq!(at_deadline(0, 0), Deadline::Release);
     }
 
     #[test]

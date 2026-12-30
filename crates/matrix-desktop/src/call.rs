@@ -6,7 +6,8 @@ pub use matrix_call::{
     Audio, AudioSettings, CallError, CallEvent, PCM_FRAME, PCM_RATE, Picture, Preview, Screen, cameras, devices,
     install_crypto_provider,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc as std_mpsc;
 use std::time::{Duration, Instant};
 
@@ -118,8 +119,9 @@ fn wire(
                             if !connected {
                                 // Still on its way: without a reader the media stops and frees the devices now.
                                 drop(media_events);
-                                let _ = events.send(CallEvent::Ended(None)).await;
+                                // `Ended` after the leave: the app going to the background waits for it.
                                 call.leave().await;
+                                let _ = events.send(CallEvent::Ended(None)).await;
                                 break;
                             }
                             call.leave().await;
@@ -211,6 +213,8 @@ impl Account {
 
     /// The account's worker was started again (the app was away): take its service. The ring and the settings stay.
     pub fn adopt(&mut self, new: Account) {
+        // What the old service said while the window did not run (a call that ended in the background).
+        self.poll();
         (self.commands, self.updates, self.screen) = (new.commands, new.updates, new.screen);
         self.model.service_restarted();
     }
@@ -442,9 +446,6 @@ mod android {
 
     /// «Answer» on the ringing notification, waiting for the window of its account.
     static ANSWER: Mutex<Option<(String, String, String, Instant)>> = Mutex::new(None);
-    /// The system (Telecom: a car, a watch, another call) hung the call up.
-    pub(super) static HANG_UP: tokio::sync::Notify = tokio::sync::Notify::const_new();
-
     /// The room and ring event to answer, when the pressed notification is of this account (`catalog`, `account`).
     pub fn take_pushed_answer(catalog: Option<AccountId>, account: AccountId) -> Option<(RoomScope, String)> {
         let mut answer = ANSWER.lock().unwrap_or_else(|e| e.into_inner());
@@ -476,7 +477,8 @@ mod android {
 
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_net_meskatech_gnobbi_Calls_nativeOnHangUp<'l>(_: EnvUnowned<'l>, _: JClass<'l>) {
-        HANG_UP.notify_waiters();
+        // The system (Telecom: a car, a watch, another call) hung the call up.
+        super::HANG_UP.notify_waiters();
     }
 
     /// Run one static method of a class of the app, with the `Context` and, when given, a string.
@@ -593,12 +595,74 @@ async fn watch_room(client: Client, room: String, updates: Outbox) {
     }
 }
 
-/// Resolves when the system hangs the call up (Android only).
+/// The calls of the process as their services run them, and those of them with the media up: what the iOS
+/// lifecycle decides on, the window not running in the background.
+static RUNNING: AtomicUsize = AtomicUsize::new(0);
+static AUDIO: AtomicUsize = AtomicUsize::new(0);
+static GIVEN_UP: AtomicU64 = AtomicU64::new(0);
+static HANG_UP: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+struct Count(&'static AtomicUsize);
+
+impl Count {
+    fn new(of: &'static AtomicUsize) -> Self {
+        of.fetch_add(1, Ordering::AcqRel);
+        Self(of)
+    }
+}
+
+impl Drop for Count {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// (calls running, calls with their media up).
+pub fn live() -> (usize, usize) {
+    (RUNNING.load(Ordering::Acquire), AUDIO.load(Ordering::Acquire))
+}
+
+/// The app cannot keep the calls going: they are left, and end with an error.
+pub fn give_up() {
+    GIVEN_UP.fetch_add(1, Ordering::AcqRel);
+    HANG_UP.notify_waiters();
+}
+
+/// Resolves when the call is to be hung up from outside the window: by the system (Android) or by [`give_up`].
 async fn hung_up() {
-    #[cfg(target_os = "android")]
-    android::HANG_UP.notified().await;
-    #[cfg(not(target_os = "android"))]
-    std::future::pending::<()>().await;
+    HANG_UP.notified().await;
+}
+
+/// The others of a call as its service sees them. The window ends a one to one call by the same rules
+/// (`call_state`), but it does not run in the background: without this the microphone would stay open.
+#[derive(Default)]
+struct Others {
+    here: HashSet<String>,
+    met: bool,
+    unreachable: bool,
+}
+
+impl Others {
+    /// `true`: the other one left, a one to one call is over.
+    fn left(&mut self, event: &CallEvent) -> bool {
+        match event {
+            CallEvent::Participant { identity, joined: true } => {
+                self.here.insert(identity.clone());
+                self.met = true;
+            }
+            CallEvent::Participant { identity, joined: false } => {
+                self.here.remove(identity);
+                return self.met && self.here.is_empty();
+            }
+            CallEvent::Unreachable(unreachable) => self.unreachable = *unreachable,
+            _ => {}
+        }
+        false
+    }
+
+    fn unanswered(&self) -> bool {
+        !self.met && !self.unreachable
+    }
 }
 
 async fn test_call(client: Client, updates: Outbox) {
@@ -640,8 +704,18 @@ async fn one_call(
     mut controls: mpsc::UnboundedReceiver<(Cmd, AudioSettings)>,
     updates: Outbox,
 ) {
-    let report = |event| updates.send(Update::Media { id, event });
-    if ringing::group(&room) {
+    let running = Count::new(&RUNNING);
+    let given_up = GIVEN_UP.load(Ordering::Acquire);
+    let report = |event| {
+        // Left by us because the app could not go on: not a silent end.
+        let event = match event {
+            CallEvent::Ended(None) if GIVEN_UP.load(Ordering::Acquire) != given_up => CallEvent::Ended(Some(CallError::Media)),
+            event => event,
+        };
+        updates.send(Update::Media { id, event });
+    };
+    let group = ringing::group(&room);
+    if group {
         updates.send(Update::Group { id });
     }
     #[cfg(target_os = "android")]
@@ -658,6 +732,7 @@ async fn one_call(
     let mut joining = tokio::spawn(matrix_engine::call::join(room.clone()));
     let Some(joined) = unless_left(&mut joining, &mut controls, &mut audio).await else {
         tokio::spawn(async move {
+            let _running = running;
             if let Ok(Ok((call, _commands))) = joining.await {
                 call.leave().await;
             }
@@ -692,6 +767,11 @@ async fn one_call(
         }
     };
     tokio::pin!(refused);
+    let mut others = Others::default();
+    let unanswered = tokio::time::sleep(crate::call_state::UNANSWERED);
+    tokio::pin!(unanswered);
+    let mut waited = false;
+    let mut media_up = None;
     loop {
         tokio::select! {
             event = session.events.recv() => {
@@ -701,9 +781,17 @@ async fn one_call(
                 if matches!(event, CallEvent::Connected | CallEvent::Participant { joined: true, .. }) {
                     crate::voice_recorder::call_route();
                 }
+                if event == CallEvent::Connected {
+                    media_up.get_or_insert_with(|| Count::new(&AUDIO));
+                }
+                let over = others.left(&event) && !group;
                 report(event);
                 if last {
                     break;
+                }
+                if over && open {
+                    open = false;
+                    session.leave().await;
                 }
             }
             command = controls.recv(), if open => match command {
@@ -724,6 +812,17 @@ async fn one_call(
             () = &mut refused, if waiting => {
                 waiting = false;
                 updates.send(Update::Declined { id });
+                if !group && others.here.is_empty() && open {
+                    open = false;
+                    session.leave().await;
+                }
+            }
+            () = &mut unanswered, if open && !waited => {
+                waited = true;
+                if !group && others.unanswered() {
+                    open = false;
+                    session.leave().await;
+                }
             }
         }
     }
@@ -776,6 +875,31 @@ mod tests {
         account.ring_pushed("!r:x".into(), "$e".into());
         account.answer();
         assert_eq!(account.model.phase(Instant::now()), Some(crate::call_state::Phase::Failed(CallError::Media)));
+    }
+
+    /// Back from the background the window reads what the old service said: a call over in the meantime stays over.
+    #[test]
+    fn a_call_that_ended_in_the_background_is_not_said_failed() {
+        let (commands, _sent) = mpsc::unbounded_channel();
+        let (old, updates) = std_mpsc::channel();
+        let mut account = Account { model: Model::default(), screen: Screen::new(|| {}), audio: AudioSettings::default(), commands, updates };
+        account.model.update(Update::Capable(true), Instant::now());
+        account.start("!r");
+        old.send(Update::Media { id: 1, event: CallEvent::Ended(None) }).unwrap();
+        account.adopt(Account::new().0);
+        assert_eq!(account.model.phase(Instant::now()), None);
+    }
+
+    #[test]
+    fn the_service_sees_a_one_to_one_call_is_over_without_the_window() {
+        let person = |joined| CallEvent::Participant { identity: "bob".into(), joined };
+        let mut others = Others::default();
+        assert!(others.unanswered() && !others.left(&person(false)), "nobody was there yet");
+        assert!(!others.left(&person(true)) && !others.unanswered());
+        assert!(others.left(&person(false)));
+        let mut others = Others::default();
+        others.left(&CallEvent::Unreachable(true));
+        assert!(!others.unanswered(), "as in the window: somebody may be there");
     }
 
     #[tokio::test]
