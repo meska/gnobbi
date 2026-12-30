@@ -83,7 +83,7 @@ objc2-core-foundation = { version = "0.3", default-features = false, features = 
 objc2-foundation = { version = "0.3", default-features = false, features = ["NSArray", "NSURL", "NSBundle", "NSProcessInfo", "NSLocale", "NSString", "NSError", "NSObject", "NSDictionary", "NSNotification", "NSOperation", "NSValue", "NSFileManager", "NSData", "NSSortDescriptor", "block2"] }
 # Local notifications (UNUserNotificationCenter) and the microphone permission/session (AVAudioSession; cpal only opens the unit).
 objc2-user-notifications = { version = "0.3", features = ["block2"] }
-objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "block2", "AVAudioSession", "AVAudioSessionTypes"] }
+objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "block2", "AVAudioSession", "AVAudioSessionTypes", "AVAudioSessionRoute"] }
 block2 = "0.6"
 # One position reading (CLLocationManager) for «Location» in the attach sheet.
 objc2-core-location = { version = "0.3", default-features = false, features = ["std", "CLLocation", "CLLocationManager", "CLLocationManagerDelegate"] }

@@ -17,11 +17,13 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.telecom.CallAudioState;
 import android.util.Log;
 
 /**
- * Runs for the length of a voice call: keeps the microphone while the app is away (foreground service) and sends the sound to a
- * headset when there is one, else to the loudspeaker. Started and stopped by the engine over JNI (matrix-desktop/src/call.rs).
+ * Runs for the length of a voice call: keeps the microphone while the app is away (foreground service) and routes the sound:
+ * the loudspeaker when the engine asks for it, else a headset when there is one, else the earpiece. Started, stopped and asked
+ * over JNI (matrix-desktop/src/call.rs).
  */
 public class CallService extends Service {
     private static final String CHANNEL = "calls";
@@ -43,10 +45,17 @@ public class CallService extends Service {
         context.startService(new Intent(context, CallService.class).setAction(STOP));
     }
 
+    /** The running service, for the engine's questions. */
+    private static volatile CallService live;
+
     private AudioManager audio;
     private AudioFocusRequest focus;
+    private boolean speaker;
     private final AudioDeviceCallback devices = new AudioDeviceCallback() {
-        @Override public void onAudioDevicesAdded(AudioDeviceInfo[] added) { route(); }
+        @Override public void onAudioDevicesAdded(AudioDeviceInfo[] added) {
+            for (AudioDeviceInfo device : added) if (headset(device.getType())) speaker = false; // it wins over the button
+            route();
+        }
         @Override public void onAudioDevicesRemoved(AudioDeviceInfo[] removed) { route(); }
     };
 
@@ -78,6 +87,7 @@ public class CallService extends Service {
             Log.w("Gnobbi", "call service not in foreground", e);
         }
         if (audio == null) takeAudio();
+        live = this;
         running = true;
         RingConnectionService.soundStarted();
         return START_NOT_STICKY;
@@ -95,33 +105,73 @@ public class CallService extends Service {
         audio.registerAudioDeviceCallback(devices, new Handler(Looper.getMainLooper())); // fires once for what is there: the first route
     }
 
-    /** Headsets in the order they are preferred. 26 = TYPE_BLE_HEADSET (API 31). */
-    private static final int[] HEADSETS = {26, AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_WIRED_HEADSET,
+    /** Headsets in the order they are preferred. 26 = TYPE_BLE_HEADSET (API 31), 23 = TYPE_HEARING_AID (API 28). */
+    private static final int[] HEADSETS = {26, 23, AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_WIRED_HEADSET,
             AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_USB_HEADSET};
 
-    /** The type to use among those there: the first headset, else the loudspeaker. */
-    static int pick(int[] there) {
+    static boolean headset(int type) {
+        for (int wanted : HEADSETS) if (type == wanted) return true;
+        return false;
+    }
+
+    /** The type to use among those there: the loudspeaker if asked, else the first headset, else the earpiece. */
+    static int pick(int[] there, boolean speaker) {
+        if (speaker) return AudioDeviceInfo.TYPE_BUILTIN_SPEAKER;
         for (int wanted : HEADSETS) for (int type : there) if (type == wanted) return wanted;
-        return AudioDeviceInfo.TYPE_BUILTIN_SPEAKER;
+        return AudioDeviceInfo.TYPE_BUILTIN_EARPIECE;
+    }
+
+    /** From the engine: "on" forces the loudspeaker. */
+    static void speaker(Context context, String on) {
+        new Handler(Looper.getMainLooper()).post(() -> {
+            CallService service = live;
+            if (service == null) return;
+            service.speaker = !on.isEmpty();
+            service.route();
+        });
+    }
+
+    /** From the engine: 0 earpiece, 1 loudspeaker, 2 anything else; -1 while the service is not up. */
+    @SuppressWarnings("deprecation")
+    static int output() {
+        CallService service = live;
+        if (service == null) return -1;
+        int telecom = RingConnectionService.route();
+        if (telecom != 0) {
+            return telecom == CallAudioState.ROUTE_SPEAKER ? 1 : telecom == CallAudioState.ROUTE_EARPIECE ? 0 : 2;
+        }
+        AudioManager audio = service.audio;
+        if (Build.VERSION.SDK_INT >= 31) {
+            AudioDeviceInfo device = audio.getCommunicationDevice();
+            int type = device == null ? AudioDeviceInfo.TYPE_BUILTIN_EARPIECE : device.getType();
+            return type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER ? 1 : type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE ? 0 : 2;
+        }
+        if (audio.isSpeakerphoneOn()) return 1;
+        if (audio.isBluetoothScoOn()) return 2;
+        for (AudioDeviceInfo device : audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) if (headset(device.getType())) return 2;
+        return 0;
     }
 
     @SuppressWarnings("deprecation") // the only way below Android 12
     private void route() {
         if (Build.VERSION.SDK_INT >= 31) {
             int[] there = audio.getAvailableCommunicationDevices().stream().mapToInt(AudioDeviceInfo::getType).toArray();
-            int wanted = pick(there);
+            int wanted = pick(there, speaker);
+            RingConnectionService.route(wanted);
             for (AudioDeviceInfo device : audio.getAvailableCommunicationDevices()) {
                 if (device.getType() == wanted) {
                     audio.setCommunicationDevice(device);
                     return;
                 }
             }
+            audio.clearCommunicationDevice(); // no earpiece (a tablet): the system's own
             return;
         }
         AudioDeviceInfo[] outputs = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS);
         int[] there = new int[outputs.length];
         for (int i = 0; i < outputs.length; i++) there[i] = outputs[i].getType();
-        int wanted = pick(there);
+        int wanted = pick(there, speaker);
+        RingConnectionService.route(wanted);
         boolean bluetooth = wanted == AudioDeviceInfo.TYPE_BLUETOOTH_SCO;
         if (bluetooth) audio.startBluetoothSco();
         else audio.stopBluetoothSco();
@@ -132,6 +182,7 @@ public class CallService extends Service {
     @SuppressWarnings("deprecation")
     @Override
     public void onDestroy() {
+        live = null;
         if (audio != null) {
             audio.unregisterAudioDeviceCallback(devices);
             if (Build.VERSION.SDK_INT >= 31) audio.clearCommunicationDevice();

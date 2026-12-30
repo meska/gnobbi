@@ -38,6 +38,39 @@ where
 /// `start` error that is not an error: the system permission prompt is up (raised by `start` on iOS, by `pick::mic_allowed` on Android); the app retries on `permission_granted`.
 pub const PERMISSION_PENDING: &str = "";
 
+/// Where the sound of the call comes out, as the system routes it now.
+#[cfg(target_os = "ios")]
+pub fn call_output() -> Option<crate::call_state::Output> {
+    use crate::call_state::Output;
+    use objc2_avf_audio::{AVAudioSession, AVAudioSessionPortBuiltInReceiver, AVAudioSessionPortBuiltInSpeaker};
+    // No pool on the tokio thread that polls this: what the route read autoreleases would stay for good.
+    objc2::rc::autoreleasepool(|_| {
+        // SAFETY: plain AVAudioSession reads on the shared session.
+        unsafe {
+            let outputs = AVAudioSession::sharedInstance().currentRoute().outputs();
+            let port = outputs.firstObject()?.portType();
+            Some(match () {
+                () if AVAudioSessionPortBuiltInReceiver.is_some_and(|p| *p == *port) => Output::Earpiece,
+                () if AVAudioSessionPortBuiltInSpeaker.is_some_and(|p| *p == *port) => Output::Speaker,
+                () => Output::External,
+            })
+        }
+    })
+}
+
+/// The loudspeaker, or (`false`) whatever the system routes to by itself.
+#[cfg(target_os = "ios")]
+pub fn call_speaker(on: bool) {
+    use objc2_avf_audio::{AVAudioSession, AVAudioSessionPortOverride};
+    objc2::rc::autoreleasepool(|_| {
+        let port = if on { AVAudioSessionPortOverride::Speaker } else { AVAudioSessionPortOverride::None };
+        // SAFETY: plain AVAudioSession call on the shared session.
+        if let Err(error) = unsafe { AVAudioSession::sharedInstance().overrideOutputAudioPort_error(port) } {
+            log::warn!("gnobbi call speaker: {error}");
+        }
+    });
+}
+
 #[cfg(any(target_os = "ios", target_os = "android"))]
 static GRANTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 #[cfg(any(target_os = "ios", target_os = "android"))]

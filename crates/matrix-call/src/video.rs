@@ -24,6 +24,8 @@ struct State {
     /// Which track may write.
     owner: u64,
     changed: bool,
+    /// A picture is on its way to the window or in it.
+    showing: bool,
     picture: Option<Picture>,
 }
 
@@ -59,27 +61,32 @@ impl Slot {
         let mut token = 0;
         self.set(None, |state| {
             state.owner += 1;
-            state.picture = None;
+            (state.picture, state.showing) = (None, false);
             token = state.owner;
         });
         token
     }
 
     pub(crate) fn put(&self, token: u64, picture: Picture) {
-        self.set(Some(token), |state| state.picture = Some(picture));
+        self.set(Some(token), |state| (state.picture, state.showing) = (Some(picture), true));
     }
 
     /// Nothing to show for now.
     pub(crate) fn blank(&self, token: u64) {
-        self.set(Some(token), |state| state.picture = None);
+        self.set(Some(token), |state| (state.picture, state.showing) = (None, false));
     }
 
     /// The track of `token` is over: nothing of it shows any more, even a frame still being made.
     pub(crate) fn end(&self, token: u64) {
         self.set(Some(token), |state| {
             state.owner += 1;
-            state.picture = None;
+            (state.picture, state.showing) = (None, false);
         });
+    }
+
+    /// There is a picture here, taken or not.
+    pub fn showing(&self) -> bool {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).showing
     }
 
     /// `None`: nothing new. `Some(None)`: the picture is gone.

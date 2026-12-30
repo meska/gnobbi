@@ -17,7 +17,7 @@ use matrix_engine::sdk::{Client, Room, ruma::RoomId};
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 
-use crate::call_state::{Cmd, Model, Press, Share, Update};
+use crate::call_state::{Cmd, Model, Output, Press, Share, SpeakerRoute, Update};
 
 use matrix_call::CallCommand;
 
@@ -390,7 +390,7 @@ async fn serve(
                     }
                     None => updates.send(Update::Media { id, event: CallEvent::Ended(Some(CallError::Keys)) }),
                 },
-                Some((command @ (Cmd::Mute { id, .. } | Cmd::Camera { id, .. } | Cmd::Flip { id } | Cmd::Share { id, .. } | Cmd::Leave { id }), _)) => {
+                Some((command @ (Cmd::Mute { id, .. } | Cmd::Camera { id, .. } | Cmd::Flip { id } | Cmd::Share { id, .. } | Cmd::Speaker { id, .. } | Cmd::Leave { id }), _)) => {
                     if let Some(call) = calls.get(&id) {
                         let _ = call.send((command, AudioSettings::default()));
                     }
@@ -481,14 +481,14 @@ mod android {
         super::HANG_UP.notify_waiters();
     }
 
-    /// Run one static method of a class of the app, with the `Context` and, when given, a string.
-    fn call_java(class: &str, method: &'static str, text: Option<&str>) -> bool {
+    /// Run `f` with a class of the app and the `Context`; `method` names it in the log.
+    fn with_java<T>(class: &str, method: &str, f: impl FnOnce(&mut Env, &JClass, &JObject) -> Result<T, Error>) -> Option<T> {
         let Ok(ctx) = std::panic::catch_unwind(ndk_context::android_context) else {
-            return false;
+            return None;
         };
         // SAFETY: the VM pointer comes from android-activity; from_raw is idempotent.
         let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) };
-        let res = vm.attach_current_thread(|env: &mut Env| -> Result<(), Error> {
+        let res = vm.attach_current_thread(|env: &mut Env| -> Result<T, Error> {
             // SAFETY: the context is a global ref owned by android-activity; JObject has no Drop.
             let context = unsafe { JObject::from_raw(env, ctx.context().cast()) };
             let loader = env
@@ -509,33 +509,56 @@ mod android {
                 )?
                 .l()?;
             let class = env.cast_local::<JClass>(class)?;
+            f(env, &class, &context)
+        });
+        res.map_err(|error| tracing::warn!(?error, method, "call into Java"))
+            .ok()
+    }
+
+    /// Run one static method of a class of the app, with the `Context` and, when given, a string.
+    fn call_java(class: &str, method: &'static str, text: Option<&str>) -> bool {
+        with_java(class, method, |env, class, context| {
             let method = jni::strings::JNIString::from(method);
             match text {
                 Some(text) => {
                     let text = env.new_string(text)?;
                     env.call_static_method(
-                        &class,
+                        class,
                         &method,
                         jni_sig!("(Landroid/content/Context;Ljava/lang/String;)V"),
-                        &[JValue::from(&context), JValue::from(&text)],
+                        &[JValue::from(context), JValue::from(&text)],
                     )?;
                 }
                 None => {
                     env.call_static_method(
-                        &class,
+                        class,
                         &method,
                         jni_sig!("(Landroid/content/Context;)V"),
-                        &[JValue::from(&context)],
+                        &[JValue::from(context)],
                     )?;
                 }
             }
             Ok(())
-        });
-        res.map_err(|error| tracing::warn!(?error, method, "call into Java"))
-            .is_ok()
+        })
+        .is_some()
     }
 
     const SERVICE: &str = "net.meskatech.gnobbi.CallService";
+
+    /// `CallService.output`: 0 earpiece, 1 loudspeaker, 2 anything else; negative: not running yet.
+    pub(super) fn output() -> Option<super::Output> {
+        let code = with_java(SERVICE, "output", |env, class, _| env.call_static_method(class, jni_str!("output"), jni_sig!("()I"), &[])?.i())?;
+        match code {
+            0 => Some(super::Output::Earpiece),
+            1 => Some(super::Output::Speaker),
+            2 => Some(super::Output::External),
+            _ => None,
+        }
+    }
+
+    pub(super) fn speaker(on: bool) {
+        call_java(SERVICE, "speaker", Some(if on { "on" } else { "" }));
+    }
 
     pub struct Service;
 
@@ -626,6 +649,24 @@ pub fn live() -> (usize, usize) {
 pub fn give_up() {
     GIVEN_UP.fetch_add(1, Ordering::AcqRel);
     HANG_UP.notify_waiters();
+}
+
+/// Where the sound of the running call comes out; `None` on a desktop, which has nothing to choose.
+fn output() -> Option<Output> {
+    #[cfg(target_os = "ios")]
+    return crate::voice_recorder::call_output();
+    #[cfg(target_os = "android")]
+    return android::output();
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    None
+}
+
+/// Force the loudspeaker, or leave the system's own route (headset, else earpiece).
+fn set_speaker(_on: bool) {
+    #[cfg(target_os = "ios")]
+    crate::voice_recorder::call_speaker(_on);
+    #[cfg(target_os = "android")]
+    android::speaker(_on);
 }
 
 /// Resolves when the call is to be hung up from outside the window: by the system (Android) or by [`give_up`].
@@ -740,7 +781,7 @@ async fn one_call(
         return report(CallEvent::Ended(None));
     };
     let mut session = match joined.unwrap_or(Err(CallError::Media)) {
-        Ok(joined) => wire(joined, Audio::Devices(audio), Some(screen)),
+        Ok(joined) => wire(joined, Audio::Devices(audio), Some(screen.clone())),
         Err(error) => return report(CallEvent::Ended(Some(error))),
     };
     let mut open = true;
@@ -760,6 +801,11 @@ async fn one_call(
         }
     }
     let mut waiting = rang.is_some();
+    // Declared after `_audio`: dropped first, while the session of the call is still there.
+    let mut route = SpeakerRoute::new(set_speaker);
+    let mut camera = false;
+    // The system moves the sound by itself (headset, its own picker): read it.
+    let mut look = tokio::time::interval(Duration::from_millis(500));
     let refused = async {
         match rang {
             Some(event) => ringing::declined(room.clone(), event).await,
@@ -780,6 +826,10 @@ async fn one_call(
                 #[cfg(target_os = "ios")]
                 if matches!(event, CallEvent::Connected | CallEvent::Participant { joined: true, .. }) {
                     crate::voice_recorder::call_route();
+                    route.reapply();
+                }
+                if event == CallEvent::CameraFailed {
+                    camera = false;
                 }
                 if event == CallEvent::Connected {
                     media_up.get_or_insert_with(|| Count::new(&AUDIO));
@@ -796,10 +846,14 @@ async fn one_call(
             }
             command = controls.recv(), if open => match command {
                 Some((Cmd::Mute { muted, .. }, _)) => session.mute(muted).await,
-                Some((Cmd::Camera { on, .. }, _)) => session.camera(on).await,
+                Some((Cmd::Camera { on, .. }, _)) => {
+                    camera = on;
+                    session.camera(on).await;
+                }
                 Some((Cmd::Flip { .. }, _)) => session.flip_camera().await,
                 Some((Cmd::Share { on, .. }, _)) => session.share(on).await,
                 Some((Cmd::Audio, audio)) => session.audio(audio).await,
+                Some((Cmd::Speaker { on, .. }, _)) => route.press(on),
                 Some(_) | None => {
                     open = false;
                     session.leave().await;
@@ -808,6 +862,13 @@ async fn one_call(
             () = hung_up(), if open => {
                 open = false;
                 session.leave().await;
+            }
+            _ = look.tick(), if cfg!(any(target_os = "ios", target_os = "android")) => {
+                if let Some(now) = output()
+                    && let Some(output) = route.step(now, camera || screen.remote.showing() || screen.share.showing())
+                {
+                    updates.send(Update::Route { id, output });
+                }
             }
             () = &mut refused, if waiting => {
                 waiting = false;
@@ -900,6 +961,13 @@ mod tests {
         let mut others = Others::default();
         others.left(&CallEvent::Unreachable(true));
         assert!(!others.unanswered(), "as in the window: somebody may be there");
+    }
+
+    /// No route is ever told on a desktop, so the bar has no speaker button.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn a_desktop_has_no_speaker_to_choose() {
+        assert_eq!(output(), None);
     }
 
     #[tokio::test]

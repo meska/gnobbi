@@ -54,6 +54,73 @@ pub enum Share {
     Ended,
 }
 
+/// Where the sound of the call comes out, as the system says it. Desktops never say: there is no button.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Output {
+    Earpiece,
+    Speaker,
+    /// Wired or Bluetooth headset, car, hearing aid.
+    External,
+}
+
+/// Who decides between earpiece and loudspeaker: the user's button, else the kind of call, and a headset before both.
+/// `apply(true)` forces the loudspeaker, `apply(false)` leaves the system's own route (headset, else earpiece).
+pub struct SpeakerRoute<F: FnMut(bool)> {
+    apply: F,
+    choice: Option<bool>,
+    seen: Option<Output>,
+    asked: Option<bool>,
+    video: bool,
+}
+
+impl<F: FnMut(bool)> SpeakerRoute<F> {
+    pub fn new(apply: F) -> Self {
+        Self { apply, choice: None, seen: None, asked: None, video: false }
+    }
+
+    /// The button.
+    pub fn press(&mut self, on: bool) {
+        self.choice = Some(on);
+        self.ask(on);
+    }
+
+    /// The system may have lost what was asked: ask again, now.
+    pub fn reapply(&mut self) {
+        if let Some(on) = self.asked {
+            (self.apply)(on);
+        }
+    }
+
+    /// `observed`: where the sound comes out now; `video`: there is a picture. The output when it changed.
+    /// The system is asked only when what we want changes, so a route chosen in its own picker stays.
+    pub fn step(&mut self, observed: Output, video: bool) -> Option<Output> {
+        // Once a video call, it stays one: a camera switched off must not move the sound to the ear.
+        self.video |= video;
+        let changed = self.seen.replace(observed) != Some(observed);
+        // A headset that comes wins over what was chosen before it.
+        if changed && observed == Output::External {
+            self.choice = None;
+        }
+        let wanted = self.choice.unwrap_or(self.video && observed != Output::External);
+        if self.asked != Some(wanted) {
+            self.ask(wanted);
+        }
+        changed.then_some(observed)
+    }
+
+    fn ask(&mut self, on: bool) {
+        self.asked = Some(on);
+        (self.apply)(on);
+    }
+}
+
+/// The end of the call: the loudspeaker is no longer forced.
+impl<F: FnMut(bool)> Drop for SpeakerRoute<F> {
+    fn drop(&mut self) {
+        (self.apply)(false);
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Press {
     /// The microphone state wanted.
@@ -64,6 +131,8 @@ pub enum Press {
     Flip,
     /// Start or stop sharing the screen.
     Share(bool),
+    /// The loudspeaker wanted.
+    Speaker(bool),
     End,
     /// After a failure: call again, or put the bar away.
     Retry,
@@ -91,6 +160,10 @@ pub enum Cmd {
         id: u64,
     },
     Share {
+        id: u64,
+        on: bool,
+    },
+    Speaker {
         id: u64,
         on: bool,
     },
@@ -129,6 +202,11 @@ pub enum Update {
     Media {
         id: u64,
         event: CallEvent,
+    },
+    /// Where the sound of the call comes out (phones only).
+    Route {
+        id: u64,
+        output: Output,
     },
     /// The other side refused our ring.
     Declined {
@@ -190,6 +268,8 @@ pub struct Active {
     unreachable: bool,
     failed: Option<CallError>,
     group: bool,
+    /// Phones only.
+    output: Option<Output>,
     /// LiveKit identities: who speaks now (ours included), and who of the others is muted.
     speaking: HashSet<String>,
     silent: HashSet<String>,
@@ -254,6 +334,11 @@ impl Model {
         self.call.as_ref().map_or_else(Share::default, |c| c.share)
     }
 
+    /// Whether the loudspeaker is on; `None`: nothing to choose (a desktop, no call, or not known yet).
+    pub fn speaker(&self) -> Option<bool> {
+        self.call.as_ref()?.output.map(|o| o == Output::Speaker)
+    }
+
     pub fn phase(&self, now: Instant) -> Option<Phase> {
         let c = self.call.as_ref()?;
         Some(if let Some(error) = c.failed {
@@ -293,6 +378,7 @@ impl Model {
             unreachable: false,
             failed: None,
             group: false,
+            output: None,
             speaking: HashSet::new(),
             silent: HashSet::new(),
         });
@@ -415,6 +501,8 @@ impl Model {
                 c.share_said = None;
                 Some(Cmd::Share { id: c.id, on })
             }
+            // The button changes when the system says so (`Update::Route`).
+            Press::Speaker(on) => self.call.as_ref().map(|c| Cmd::Speaker { id: c.id, on }),
             Press::Retry => {
                 let room = self.call.take_if(|c| c.failed.is_some())?.room;
                 self.start(room, now)
@@ -458,6 +546,11 @@ impl Model {
             }
             Update::RingOver { event } => {
                 self.ring.take_if(|r| r.event == event);
+            }
+            Update::Route { id, output } => {
+                if let Some(c) = self.call.as_mut().filter(|c| c.id == id) {
+                    c.output = Some(output);
+                }
             }
             Update::Declined { id } => {
                 if self
@@ -764,6 +857,101 @@ mod tests {
             m.tick(t + SHARE_SAID);
             assert_eq!((m.share(), m.deadline()), (Share::Off, None));
         }
+    }
+
+    /// A router and what it asked of the system.
+    fn router() -> (SpeakerRoute<impl FnMut(bool)>, std::rc::Rc<std::cell::RefCell<Vec<bool>>>) {
+        let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let log = asked.clone();
+        (SpeakerRoute::new(move |on| log.borrow_mut().push(on)), asked)
+    }
+
+    #[test]
+    fn a_voice_call_starts_on_the_earpiece_and_a_video_call_on_the_speaker() {
+        use Output::*;
+        let (mut r, asked) = router();
+        assert_eq!(r.step(Earpiece, false), Some(Earpiece));
+        assert_eq!(*asked.borrow(), [false]);
+        let (mut r, asked) = router();
+        r.step(Earpiece, true);
+        assert_eq!(*asked.borrow(), [true]);
+        assert_eq!(r.step(Speaker, true), Some(Speaker));
+        assert_eq!(r.step(Speaker, false), None, "a camera switched off keeps the speaker");
+        assert_eq!(*asked.borrow(), [true]);
+    }
+
+    #[test]
+    fn a_headset_keeps_the_sound_unless_the_user_chooses_the_speaker() {
+        use Output::*;
+        let (mut r, asked) = router();
+        r.step(External, true);
+        assert_eq!(*asked.borrow(), [false], "not even a video takes it");
+        r.press(true);
+        r.step(Speaker, true);
+        r.press(false);
+        r.step(External, true);
+        assert_eq!(*asked.borrow(), [false, true, false]);
+    }
+
+    #[test]
+    fn the_users_choice_holds_against_the_default() {
+        use Output::*;
+        let (mut r, asked) = router();
+        r.step(Earpiece, false);
+        r.press(true);
+        r.step(Speaker, false);
+        r.step(Speaker, true);
+        assert_eq!(*asked.borrow(), [false, true]);
+        r.press(false);
+        r.step(Earpiece, true);
+        assert_eq!(*asked.borrow(), [false, true, false], "a video does not undo the choice");
+    }
+
+    #[test]
+    fn changes_of_the_system_route_are_followed() {
+        use Output::*;
+        let (mut r, asked) = router();
+        r.step(Earpiece, true);
+        r.step(Speaker, true);
+        // Chosen in the system's own picker: told to the window, not fought.
+        assert_eq!(r.step(Earpiece, true), Some(Earpiece));
+        assert_eq!(*asked.borrow(), [true]);
+        r.press(true);
+        r.step(Speaker, true);
+        // A headset plugged in wins over an earlier choice, and unplugged gives the video its speaker back.
+        assert_eq!(r.step(External, true), Some(External));
+        assert_eq!(r.step(Earpiece, true), Some(Earpiece));
+        assert_eq!(*asked.borrow(), [true, true, false, true]);
+        r.reapply();
+        assert_eq!(*asked.borrow(), [true, true, false, true, true], "asked again at once after the system was reconfigured");
+        r.step(Earpiece, true);
+        assert_eq!(asked.borrow().len(), 5);
+    }
+
+    #[test]
+    fn the_end_of_the_call_gives_the_route_back() {
+        let (mut r, asked) = router();
+        r.step(Output::Earpiece, true);
+        drop(r);
+        assert_eq!(*asked.borrow(), [true, false]);
+    }
+
+    #[test]
+    fn the_button_follows_the_route_and_asks_the_service() {
+        let (mut m, t) = model();
+        m.capable = true;
+        m.start("!r".into(), t);
+        assert_eq!(m.speaker(), None, "a desktop never tells a route");
+        m.update(Update::Route { id: 1, output: Output::Earpiece }, t);
+        assert_eq!(m.speaker(), Some(false));
+        assert_eq!(m.press(Press::Speaker(true), t), Some(Cmd::Speaker { id: 1, on: true }));
+        assert_eq!(m.speaker(), Some(false), "only the system says it is on");
+        m.update(Update::Route { id: 1, output: Output::Speaker }, t);
+        assert_eq!(m.speaker(), Some(true));
+        m.update(Update::Route { id: 9, output: Output::External }, t);
+        assert_eq!(m.speaker(), Some(true), "news of another call");
+        m.press(Press::End, t);
+        assert_eq!(m.speaker(), None);
     }
 
     #[test]

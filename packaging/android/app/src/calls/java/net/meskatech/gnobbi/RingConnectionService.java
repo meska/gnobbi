@@ -1,5 +1,6 @@
 package net.meskatech.gnobbi;
 
+import android.media.AudioDeviceInfo;
 import android.os.Handler;
 import android.os.Looper;
 import android.telecom.CallAudioState;
@@ -24,8 +25,6 @@ public class RingConnectionService extends ConnectionService {
     private static boolean answered;
 
     private static final class Call extends Connection {
-        private boolean routed;
-
         @Override
         public void onAnswer() { // a headset or a watch
             RingService.Ring ring = RingService.ringing;
@@ -51,16 +50,6 @@ public class RingConnectionService extends ConnectionService {
             end(DisconnectCause.LOCAL);
         }
 
-        /** Telecom starts a call on the earpiece; Gnobbi's is on the loudspeaker without a headset (CallService). */
-        @SuppressWarnings("deprecation")
-        @Override
-        public void onCallAudioStateChanged(CallAudioState state) {
-            if (answered && !routed && state.getRoute() == CallAudioState.ROUTE_EARPIECE) {
-                routed = true;
-                setAudioRoute(CallAudioState.ROUTE_SPEAKER);
-            }
-        }
-
         private android.content.Context app;
     }
 
@@ -84,6 +73,24 @@ public class RingConnectionService extends ConnectionService {
     public void onCreateIncomingConnectionFailed(PhoneAccountHandle account, ConnectionRequest request) {
         Log.w("Gnobbi", "call refused by Telecom");
         RingService.refused();
+    }
+
+    /** A call Telecom holds is routed by Telecom: tell it the device CallService picked (AudioDeviceInfo type). */
+    @SuppressWarnings("deprecation")
+    static void route(int type) {
+        if (call == null || !answered) return;
+        call.setAudioRoute(type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER ? CallAudioState.ROUTE_SPEAKER
+                : type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE || type == AudioDeviceInfo.TYPE_WIRED_HEADSET
+                        || type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES || type == AudioDeviceInfo.TYPE_USB_HEADSET
+                        ? CallAudioState.ROUTE_WIRED_OR_EARPIECE : CallAudioState.ROUTE_BLUETOOTH);
+    }
+
+    /** Where Telecom sends the answered call (a CallAudioState route), 0 when it holds none. */
+    @SuppressWarnings("deprecation")
+    static int route() {
+        Call c = call;
+        CallAudioState state = c == null || !answered ? null : c.getCallAudioState();
+        return state == null ? 0 : state.getRoute();
     }
 
     static void answered() {

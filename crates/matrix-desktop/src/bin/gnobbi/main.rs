@@ -2433,7 +2433,7 @@ impl App {
         let flip = cfg!(any(target_os = "ios", target_os = "android"));
         let group = s.calls.model.call.as_ref().is_some_and(|c| c.group());
         let share = matrix_desktop::call::share_available().then(|| s.calls.model.share());
-        if let Some(press) = calls::bar(ui, &calls::Bar { name: &name, phase, camera, flip, group, share }, t) {
+        if let Some(press) = calls::bar(ui, &calls::Bar { name: &name, phase, camera, flip, group, share, speaker: s.calls.model.speaker() }, t) {
             match press {
                 matrix_desktop::call_state::Press::Retry => s.retry_call(),
                 press => s.calls.press(press),
