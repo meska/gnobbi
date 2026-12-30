@@ -4,7 +4,7 @@ use super::window_shared_tests::{Shown, main_window_is_as_before, window_info};
 use super::*;
 
 fn upgradable(s: &mut Session) {
-    s.sidebar.apply_diff(RoomListDiff::Upsert(Box::new(RoomSummary { scope: bots(), name: "Bots".into(), unread: 0, info: RoomInfo { joined_members: 2, preview: Some("x".into()), upgradable_from: Some("1".into()), ..Default::default() } })));
+    s.sidebar.apply_diff(RoomListDiff::Upsert(Box::new(RoomSummary { scope: bots(), name: "Bots".into(), unread: 0, info: RoomInfo { joined_members: 2, preview: Some("x".into()), upgradable_from: Some("1".into()), room_version: Some("1".into()), ..Default::default() } })));
 }
 
 fn entry(shown: &Shown, what: &str) -> egui::Pos2 {
@@ -57,6 +57,44 @@ fn upgrade_in_a_window_asks_the_version_and_upgrades_without_moving_the_main_win
     s.handle_result(OperationResult::RoomUpgraded { result: Ok(scope("!new:t.invalid")) });
     assert!(s.upgrade.is_none() && s.pending_select.is_none(), "the window's upgrade moves the main window");
     main_window_is_as_before(&s);
+}
+
+fn drawn(shown: &Shown, what: &str) -> bool {
+    shown.iter().any(|(t, _)| t == what)
+}
+
+#[test]
+fn the_info_panel_shows_the_room_version_only_when_it_is_known() {
+    let (mut s, ctx, _) = window_info();
+    upgradable(&mut s);
+    let shown = window_frame(&ctx, &mut s, vec![]);
+    assert!(drawn(&shown, i18n::t("Room version")) && drawn(&shown, "1"), "version not in the panel: {shown:?}");
+    s.sidebar.apply_diff(RoomListDiff::Upsert(Box::new(RoomSummary { scope: bots(), name: "Bots".into(), unread: 0, info: RoomInfo { joined_members: 2, ..Default::default() } })));
+    let shown = window_frame(&ctx, &mut s, vec![]);
+    assert!(!drawn(&shown, i18n::t("Room version")), "unknown version, yet the row is drawn: {shown:?}");
+}
+
+#[test]
+fn the_upgrade_confirmation_shows_the_current_and_the_new_version() {
+    for (current, shows) in [(Some("1"), true), (None, false)] {
+        let (mut s, ctx, _) = window_info();
+        upgradable(&mut s);
+        window_frame(&ctx, &mut s, vec![]);
+        s.recommended_version = Some("11".into());
+        let shown = window_frame(&ctx, &mut s, vec![]);
+        let at = entry(&shown, i18n::t("Upgrade room version"));
+        if current.is_none() {
+            // The dialog is open and the version is gone from the list.
+            click_at(&ctx, &mut s, at);
+            s.sidebar.apply_diff(RoomListDiff::Upsert(Box::new(RoomSummary { scope: bots(), name: "Bots".into(), unread: 0, info: RoomInfo { joined_members: 2, ..Default::default() } })));
+        } else {
+            click_at(&ctx, &mut s, at);
+        }
+        window_frame(&ctx, &mut s, vec![]);
+        let shown = window_frame(&ctx, &mut s, vec![]);
+        assert!(drawn(&shown, i18n::t("Upgrade")), "setup: the dialog is open: {shown:?}");
+        assert_eq!((drawn(&shown, "→"), drawn(&shown, "11")), (shows, shows), "current {current:?}: {shown:?}");
+    }
 }
 
 #[test]

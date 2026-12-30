@@ -2125,6 +2125,7 @@ impl RoomSync {
                         tombstoned: room.is_tombstoned(),
                         successor: room.successor_room().map(|s| s.room_id.to_string()),
                         predecessor: room.predecessor_room().map(|p| p.room_id.to_string()),
+                        room_version: room.version().map(|v| v.to_string()),
                         successor_via,
                     },
                 },

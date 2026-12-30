@@ -1020,6 +1020,7 @@ room_access	On request	По запросу
 room_access	Invite only	Только по приглашению
 	Push not available	Push недоступен
 	Upgrade room version	Обновить версию комнаты
+	Room version	Версия комнаты
 	Upgrade	Обновить
 	Room upgraded	Комната обновлена
 	This server does not offer a newer room version	На сервере нет новой версии комнаты

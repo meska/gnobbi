@@ -15,11 +15,21 @@ pub struct Dialog {
 /// `here`: the separate window being drawn, `None` for the main one.
 pub fn window(ctx: &egui::Context, s: &mut crate::session::Session, here: Option<&RoomScope>, t: &DesignTokens) {
     let Some(d) = s.upgrade.as_mut().filter(|d| d.in_window.then_some(&d.scope) == here) else { return };
+    let current = s.sidebar.rooms().iter().find(|r| r.scope == d.scope).and_then(|r| r.info.room_version.as_deref());
+    let versions = current.zip(s.recommended_version.as_deref());
     let (mut go, mut cancel) = (false, false);
     let modal = egui::Modal::new(egui::Id::new("upgrade-dialog")).frame(egui::Frame::popup(&ctx.global_style()).inner_margin(16)).show(ctx, |ui| crate::dir::scope(ui, |ui| {
         ui.set_width(crate::dir::fit(ui, 340.) - 20.);
         ui.spacing_mut().item_spacing.y = 12.;
         ui.heading(i18n::t("Upgrade room version"));
+        if let Some((from, to)) = versions {
+            ui.horizontal(|ui| {
+                ui.label(from);
+                // The row runs from the reading side: the arrow follows it.
+                ui.label(if crate::dir::rtl() { "←" } else { "→" });
+                ui.label(to);
+            });
+        }
         if let Some(e) = d.error {
             ui.colored_label(rgb(t.error), e);
         }

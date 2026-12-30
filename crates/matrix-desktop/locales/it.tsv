@@ -1012,6 +1012,7 @@ room_access	On request	Su richiesta
 room_access	Invite only	Solo su invito
 	Push not available	Push non disponibile
 	Upgrade room version	Aggiorna versione stanza
+	Room version	Versione stanza
 	Upgrade	Aggiorna
 	Room upgraded	Stanza aggiornata
 	This server does not offer a newer room version	Questo server non offre una versione più recente
