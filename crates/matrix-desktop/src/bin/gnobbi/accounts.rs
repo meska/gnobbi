@@ -311,7 +311,10 @@ fn card(ui: &mut egui::Ui, s: &mut Session, f: &mut Form, profile: &std::path::P
             gnome = gnome_buttons(ui, f).or(gnome);
         }
         if can_name || can_photo || status.is_some() {
-            ui.add_space(4.);
+            // On touch the stacked buttons keep one gap all the way down.
+            if !crate::mobile::touch() {
+                ui.add_space(4.);
+            }
             let (c, sv) = profile_buttons(ui, f, can_photo, current.is_some(), busy, dirty, edited);
             (choose, save) = (choose | c, save | sv);
         }
@@ -1224,15 +1227,18 @@ mod tests {
         }
         let ctx = crate::icons::test_context();
         ctx.enable_accesskit();
+        // The phone layout, where the buttons fill the row.
+        crate::mobile::FORCE_TOUCH.set(true);
         for pref in Preference::choices().into_iter().filter(|p| *p != Preference::Auto) {
             matrix_desktop::i18n::apply(pref, Some(&ctx));
             // Desktop drawer, iPhone 393, phone 436; «it» also at 291.
             for w in [340., 353., 396., 251.].into_iter().filter(|w| *w != 251. || pref == Preference::Fixed("it")) {
                 let mut f = super::Form::default();
-                let raw = || egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, 300.))), ..Default::default() };
+                let raw = |w| egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, 300.))), ..Default::default() };
                 let mut nodes = Vec::new();
-                for _ in 0..2 {
-                    let mut out = ctx.run_ui(raw(), |ui| { super::profile_buttons(ui, &mut f, true, true, false, true, true); });
+                // The row was wider for a while, and «Rimuovi foto» arrives with the profile: no button may keep the old width.
+                for (step, width) in [w + 40., w + 40., w, w, w].into_iter().enumerate() {
+                    let mut out = ctx.run_ui(raw(width), |ui| { super::profile_buttons(ui, &mut f, true, step >= 2, false, true, true); });
                     out.textures_delta.clear();
                     nodes = out.platform_output.accesskit_update.into_iter().flat_map(|u| u.nodes).map(|(_, n)| n).collect();
                 }

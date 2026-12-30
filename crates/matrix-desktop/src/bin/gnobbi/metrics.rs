@@ -183,7 +183,10 @@ impl Row<'_> {
 
     /// The item that grows to the space left on its line, never below `min_width` (it wraps instead). Fill the width with `ui.available_width()`.
     pub fn elastic(&mut self, min_width: f32, add: impl FnOnce(&mut egui::Ui)) {
-        let style = taffy::Style { flex_grow: 1., flex_basis: taffy::style_helpers::length(min_width), ..Default::default() };
+        let style = taffy::Style { flex_grow: 1., flex_basis: taffy::style_helpers::length(min_width),
+            // Else the width it filled once is its content's floor and it never shrinks back: a button left past the edge.
+            min_size: taffy::Size { width: taffy::style_helpers::length(0.), height: taffy::style_helpers::auto() },
+            ..Default::default() };
         self.tui.style(style).ui(add);
     }
 }
@@ -363,6 +366,21 @@ mod tests {
             assert!((r[1].width() - (total - 200. - 120. - 16.)).abs() < 0.5, "{width}: elastic fills {r:?}");
             assert!((r[2].right() - r[0].left() - total).abs() < 0.5, "{width}: spans the row {r:?}");
         }
+    }
+
+    /// «Scegli foto…», the settings choices and the recovery key field share this: a row once wider must shrink again.
+    #[test]
+    fn adaptive_row_elastic_item_drops_the_width_of_a_wider_frame() {
+        let ctx = egui::Context::default();
+        let mut right = 0.;
+        for width in [400., 400., 300., 300., 300.] {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 100.))), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                adaptive_row(ui, "row", 8., |row| row.elastic(100., |ui| right = ui.add_sized([ui.available_width(), 20.], egui::Button::new("x")).rect.right()));
+            });
+            out.textures_delta.clear();
+        }
+        assert!(right <= 300.5, "{right}");
     }
 
     #[test]
