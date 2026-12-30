@@ -1,11 +1,11 @@
 diff --git a/src/platform/ios.rs b/src/platform/ios.rs
-index bad3362b6..3baaba1b5 100644
+index bad3362..3baaba1 100644
 --- a/src/platform/ios.rs
 +++ b/src/platform/ios.rs
 @@ -79,6 +79,7 @@
-
+ 
  use std::os::raw::c_void;
-
+ 
 +use crate::dpi::{LogicalPosition, LogicalSize};
  use crate::event_loop::EventLoop;
  use crate::monitor::{MonitorHandle, VideoModeHandle};
@@ -24,7 +24,7 @@ index bad3362b6..3baaba1b5 100644
 +    /// The system magnifier for a finger held on text, `(finger, caret position, caret size)`; `None` ends it.
 +    fn set_loupe(&self, at: Option<(LogicalPosition<f64>, LogicalPosition<f64>, LogicalSize<f64>)>);
  }
-
+ 
  /// What Passwords AutoFill put into the sign-in fields since the last call: `(username, password)`, `None` for a field it left
 @@ -236,6 +246,18 @@ impl WindowExtIOS for Window {
      fn take_image_insertions(&self) -> Vec<Result<(Vec<u8>, Option<String>), String>> {
@@ -46,12 +46,12 @@ index bad3362b6..3baaba1b5 100644
      fn set_scale_factor(&self, scale_factor: f64) {
          self.window.maybe_queue_on_main(move |w| w.set_scale_factor(scale_factor))
 diff --git a/src/platform_impl/ios/view.rs b/src/platform_impl/ios/view.rs
-index 50087df67..34c746fdc 100644
+index 4ecdc40..7f5fbd0 100644
 --- a/src/platform_impl/ios/view.rs
 +++ b/src/platform_impl/ios/view.rs
 @@ -3,7 +3,7 @@ use std::cell::{Cell, RefCell};
  use std::collections::{HashSet, VecDeque};
-
+ 
  use objc2::rc::Retained;
 -use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject, Sel};
 +use objc2::runtime::{AnyClass, AnyObject, NSObjectProtocol, ProtocolObject, Sel};
@@ -100,13 +100,13 @@ index 50087df67..34c746fdc 100644
                  unsafe { msg_send![super(self), canPerformAction: action, withSender: sender] }
              }
 @@ -718,27 +726,18 @@ declare_class!(
-
+ 
          #[method(reshowEditMenu)]
          fn reshow_edit_menu(&self) {
 -            self.present_edit_menu(self.ivars().edit_menu_at.get());
 +            self.present_edit_menu(self.ivars().edit_menu_at.get(), true, false);
          }
-
+ 
 -        #[method(showEditMenu:)]
 -        fn show_edit_menu(&self, recognizer: &UIGestureRecognizer) {
 -            // Long press starts the menu; the double tap ends after egui has selected the word.
@@ -135,9 +135,9 @@ index 50087df67..34c746fdc 100644
 +        fn edit_menu_dismissed(&self, _interaction: &AnyObject, _configuration: &AnyObject, _animator: &AnyObject) {
 +            self.ivars().edit_menu_offers.set(None);
          }
-
+ 
          // Trackpad / mouse (iPadOS): hovering moves the cursor, a secondary click (right button or two-finger tap on the trackpad) is a right click.
-@@ -1377,7 +1376,9 @@ impl WinitView {
+@@ -1378,7 +1377,9 @@ impl WinitView {
              ime_delegate: RefCell::new(None),
              ime_deletes: RefCell::new(VecDeque::new()),
              edit_menu: RefCell::new(None),
@@ -148,10 +148,10 @@ index 50087df67..34c746fdc 100644
              dropped_touches: RefCell::new(HashSet::new()),
          });
          let this: Retained<Self> = unsafe { msg_send_id![super(this), initWithFrame: frame] };
-@@ -1412,35 +1413,57 @@ impl WinitView {
+@@ -1413,35 +1414,57 @@ impl WinitView {
          }
      }
-
+ 
 -    /// Long press and double tap open the system edit menu (the interaction is shown by `showEditMenu:`).
      fn install_edit_menu(&self, mtm: MainThreadMarker) {
 -        unsafe {
@@ -174,7 +174,7 @@ index 50087df67..34c746fdc 100644
 +        unsafe { self.addInteraction(ProtocolObject::from_ref(&*menu)) };
 +        self.ivars().edit_menu.replace(Some(menu));
      }
-
+ 
 -    fn present_edit_menu(&self, at: CGPoint) {
 -        self.ivars().edit_menu_at.set(at);
 +    fn present_edit_menu(&self, target: CGRect, selection: bool, select_all: bool) {
@@ -222,16 +222,16 @@ index 50087df67..34c746fdc 100644
 +            let _: () = unsafe { msg_send![session, moveToPoint: finger, withCaretRect: caret, trackingCaret: true] };
 +        }
      }
-
+ 
      fn emit_key(&self, logical_key: Key, physical_key: PhysicalKey) {
 diff --git a/src/platform_impl/ios/window.rs b/src/platform_impl/ios/window.rs
-index 936d867c1..426a5ac37 100644
+index 936d867..426a5ac 100644
 --- a/src/platform_impl/ios/window.rs
 +++ b/src/platform_impl/ios/window.rs
 @@ -117,6 +117,13 @@ impl WinitUIWindow {
      }
  }
-
+ 
 +fn cg_rect(position: LogicalPosition<f64>, size: LogicalSize<f64>) -> CGRect {
 +    CGRect {
 +        origin: CGPoint { x: position.x as _, y: position.y as _ },
@@ -245,7 +245,7 @@ index 936d867c1..426a5ac37 100644
 @@ -422,6 +429,20 @@ impl Inner {
          self.view.take_image_insertions()
      }
-
+ 
 +    pub(crate) fn show_edit_menu(&self, position: LogicalPosition<f64>, size: LogicalSize<f64>, selection: bool, select_all: bool) {
 +        self.view.show_edit_menu(cg_rect(position, size), selection, select_all);
 +    }
@@ -265,7 +265,7 @@ index 936d867c1..426a5ac37 100644
      }
 diff --git a/tests/ios_edit_menu.rs b/tests/ios_edit_menu.rs
 new file mode 100644
-index 000000000..ff24eeb2a
+index 0000000..ff24eeb
 --- /dev/null
 +++ b/tests/ios_edit_menu.rs
 @@ -0,0 +1,9 @@

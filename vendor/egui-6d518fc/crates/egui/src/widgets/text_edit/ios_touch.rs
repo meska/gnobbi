@@ -1,12 +1,12 @@
 //! A finger on a text field on iOS, as on a `UITextField`: taps snap to word edges, the system edit menu comes with a
 //! tap on the cursor or the selection and with a double or triple tap, holding brings the magnifier.
 
-use emath::{Pos2, Rect};
+use emath::{Pos2, Rect, pos2};
 use epaint::text::cursor::CCursor;
 use unicode_segmentation::UnicodeSegmentation as _;
 
 use crate::{
-    Event, OutputCommand, Response, TextTouch, Ui,
+    Event, Key, OutputCommand, Response, TextTouch, Ui,
     text_selection::{CCursorRange, TextCursorState, text_cursor_state},
 };
 
@@ -37,16 +37,22 @@ pub(super) fn interact(
     let menu_id = response.id.with("ios_menu_open");
     let mut menu_open = ui.data(|d| d.get_temp::<bool>(menu_id)).unwrap_or(false);
     let mut press = ui.data(|d| d.get_temp::<Press>(id));
-    let (time, pos, pressed, down, released, edited) = ui.input(|i| {
+    let (time, pos, pressed, down, released, edited, selected_all) = ui.input(|i| {
         let edited = i.events.iter().any(|e| {
-            matches!(e, Event::Copy | Event::Cut | Event::Paste(_) | Event::Text(_) | Event::Key { .. })
+            matches!(e, Event::Copy | Event::Cut | Event::Paste(_) | Event::Text(_) | Event::Key { pressed: true, .. })
         });
+        let selected_all = i.events.iter().any(
+            |e| matches!(e, Event::Key { key: Key::A, pressed: true, modifiers, .. } if modifiers.command),
+        );
         let p = &i.pointer;
-        (i.time, p.interact_pos(), p.primary_pressed(), p.primary_down(), p.primary_released(), edited)
+        (i.time, p.interact_pos(), p.primary_pressed(), p.primary_down(), p.primary_released(), edited, selected_all)
     });
-    // The system closed it: an action was picked, or the keyboard typed.
-    menu_open &= !edited;
     let send = |request| ui.ctx().send_cmd(OutputCommand::TextTouch(request));
+    // The system menu does not see the keyboard: close it. Not after «Select All», which keeps it up.
+    if menu_open && edited && !selected_all {
+        menu_open = false;
+        send(TextTouch::HideMenu);
+    }
 
     if pressed
         && (response.is_pointer_button_down_on() || response.contains_pointer())
@@ -85,7 +91,10 @@ pub(super) fn interact(
         if current.held && down {
             // The drag is the magnifier's, not the scroll area's.
             ui.ctx().set_dragged_id(response.id);
-            let cursor = cursor_at(finger);
+            // As UITextField, the finger's column on the nearest row: off the rows the galley answers with the text's ends.
+            let first = caret(CCursor::new(0)).center().y;
+            let last = caret(CCursor::new(text.chars().count())).center().y;
+            let cursor = cursor_at(pos2(finger.x, finger.y.clamp(first, last)));
             state.set_char_range(Some(CCursorRange::one(cursor)));
             send(TextTouch::Loupe(Some((finger, caret(cursor)))));
             focus = true;
@@ -115,19 +124,17 @@ pub(super) fn interact(
                 } else if response.triple_clicked() {
                     state.set_char_range(Some(text_cursor_state::select_line_at(text, cursor)));
                     show_menu = true;
-                } else if current.focused && on_selection {
-                    show_menu = !menu_open;
-                    if menu_open {
-                        menu_open = false;
-                        send(TextTouch::HideMenu);
-                    }
                 } else {
                     let target = word_edge(text, cursor);
-                    let was_there = current.focused
-                        && selection.is_none()
+                    let on_cursor = selection.is_none()
                         && state.char_range().is_some_and(|old| old.primary.index == target.index);
-                    if was_there {
-                        show_menu = true;
+                    if current.focused && (on_selection || on_cursor) {
+                        // On the cursor or the selection the tap shows and hides the menu.
+                        show_menu = !menu_open;
+                        if menu_open {
+                            menu_open = false;
+                            send(TextTouch::HideMenu);
+                        }
                     } else {
                         state.set_char_range(Some(CCursorRange::one(target)));
                         menu_open = false;

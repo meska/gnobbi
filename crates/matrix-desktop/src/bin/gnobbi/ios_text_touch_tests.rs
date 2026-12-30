@@ -11,13 +11,15 @@ struct Field {
     time: f64,
     scrolled: f32,
     password: bool,
+    /// egui asked to end the keyboard's composition in the last frames.
+    interrupted: bool,
 }
 
 impl Field {
     fn new(text: &str, multiline: bool) -> Self {
         let ctx = egui::Context::default();
         ctx.set_os(egui::os::OperatingSystem::IOS);
-        let mut field = Field { ctx, text: text.to_owned(), multiline, time: 0.0, scrolled: 0.0, password: false };
+        let mut field = Field { ctx, text: text.to_owned(), multiline, time: 0.0, scrolled: 0.0, password: false, interrupted: false };
         field.frame(vec![]);
         field.frame(vec![]);
         field
@@ -45,6 +47,7 @@ impl Field {
             *scrolled = ui.ctx().read_response(Self::id()).map_or(0.0, |r| r.rect.top());
         });
         out.textures_delta.clear();
+        self.interrupted |= out.platform_output.ime.is_some_and(|ime| ime.should_interrupt_composition);
         out.platform_output
             .commands
             .into_iter()
@@ -308,4 +311,89 @@ fn select_all_is_offered_only_with_text_and_no_selection() {
     let mut field = Field::new(TEXT, false);
     field.tap(field.at(7));
     assert_eq!(select_all(&field.tap_after(0.1, field.at(7))), Some(false), "a selection");
+}
+
+#[test]
+fn off_the_rows_the_magnifier_keeps_the_column_and_the_page_stays() {
+    for (multiline, text) in [(false, TEXT), (true, "casa bella giornata\nseconda riga lunga\nterza riga")] {
+        let mut field = Field::new(text, multiline);
+        field.tap(field.at(3));
+        let (from, top) = (field.at(7), field.scrolled);
+        // In the multiline field the finger starts on the first of three rows.
+        let rows = field.ctx.read_response(Field::id()).unwrap().rect.height() - 4.;
+        field.step(0.5, Field::finger(TouchPhase::Start, from));
+        field.step(0.55, vec![]);
+        for dy in [-20., -60., 0., 20., 60.] {
+            field.step(0.1, Field::finger(TouchPhase::Move, from + vec2(0., dy)));
+            let (at, _) = field.cursor();
+            if !multiline || dy <= 0. {
+                assert_eq!(at, 7, "multiline={multiline} dy={dy}");
+            } else if dy < rows {
+                assert!((20..39).contains(&at), "multiline={multiline} dy={dy}: the second row, {at}");
+            } else {
+                assert!((40..49).contains(&at), "multiline={multiline} dy={dy}: the last row, not the end, {at}");
+            }
+            assert_eq!(field.scrolled, top, "multiline={multiline} dy={dy}");
+        }
+    }
+}
+
+#[test]
+fn a_second_tap_on_the_cursor_hides_the_menu() {
+    let mut field = Field::new(TEXT, false);
+    field.tap(field.at(3));
+    assert_eq!(menu(&field.tap(field.at(3))), Some(false));
+    let out = field.tap(field.at(3));
+    assert_eq!((menu(&out), out.contains(&TextTouch::HideMenu)), (None, true));
+    assert_eq!(menu(&field.tap(field.at(3))), Some(false));
+}
+
+fn key(key: egui::Key, modifiers: egui::Modifiers) -> Vec<egui::Event> {
+    [true, false].map(|pressed| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers }).to_vec()
+}
+
+#[test]
+fn typing_closes_the_menu() {
+    let mut field = Field::new(TEXT, false);
+    field.tap(field.at(7));
+    field.tap_after(0.1, field.at(7));
+    let out = field.step(0.3, vec![egui::Event::Text("x".to_owned())]);
+    assert_eq!(out, [TextTouch::HideMenu]);
+    assert!(field.step(0.1, vec![egui::Event::Text("y".to_owned())]).is_empty(), "already closed");
+    // The next tap on the cursor opens it, it does not «hide» a menu that is gone.
+    let (at, _) = field.cursor();
+    assert_eq!(menu(&field.tap(field.at(at))), Some(false));
+}
+
+#[test]
+fn after_select_all_the_menu_is_still_up() {
+    let mut field = Field::new(TEXT, false);
+    field.tap(field.at(3));
+    field.tap(field.at(3));
+    // As the menu's «Select All» arrives from winit, which then shows the menu again.
+    let out = field.step(0.3, key(egui::Key::A, egui::Modifiers { command: true, mac_cmd: true, ..Default::default() }));
+    assert!(out.is_empty(), "{out:?}");
+    let out = field.tap(field.at(7));
+    assert_eq!((field.cursor(), out), ((0, 19), vec![TextTouch::HideMenu]));
+}
+
+#[test]
+fn a_tap_ends_the_keyboard_composition() {
+    let mut field = Field::new(TEXT, false);
+    field.tap(field.at(3));
+    field.step(0.1, vec![egui::Event::Ime(egui::ImeEvent::Preedit { text: "xy".to_owned(), active_range_chars: None })]);
+    field.step(0.1, vec![]);
+    field.interrupted = false;
+    field.tap(field.at(15));
+    assert!(field.interrupted);
+}
+
+#[test]
+fn an_ipad_pointer_keeps_the_pointer_gestures() {
+    let mut field = Field::new(TEXT, false);
+    field.ctx.data_mut(|d| d.insert_temp(egui::Id::new("winit_pointer_hover"), true));
+    field.step(0.1, vec![]);
+    field.tap(field.at(3));
+    let out = field.tap(field.at(7));
+    assert_eq!((field.cursor(), out), ((7, 7), vec![]), "the exact character, no system menu");
 }
