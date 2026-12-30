@@ -301,6 +301,22 @@ mod topic_tests {
     }
 
     #[test]
+    fn the_new_room_address_is_an_exact_field_wide_and_wrapped() {
+        use eframe::egui;
+        for width in [200., 800.] {
+            let data = matrix_engine::alias::RoomAliases { can_edit_aliases: true, server: "x.org".into(), ..Default::default() };
+            let ctx = crate::exact_fields_tests::context();
+            let mut input = String::new();
+            let mut view = super::AliasView { data: Some(&data), error: None, input: &mut input, action: None };
+            let found = crate::exact_fields_tests::purposes(&ctx, |ui| {
+                ui.set_width(width);
+                super::addresses(ui, &mut view, &matrix_desktop::LIGHT);
+            });
+            assert!(found.contains(&egui::IMEPurpose::Terminal), "{width}: {found:?}");
+        }
+    }
+
+    #[test]
     fn each_address_copy_button_copies_its_own_address() {
         use eframe::egui::{self, Event, Modifiers, PointerButton};
         let data = matrix_engine::alias::RoomAliases {

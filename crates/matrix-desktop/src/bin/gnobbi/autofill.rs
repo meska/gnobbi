@@ -3,6 +3,7 @@
 //! form is gone (commit after a sign-in, cancel otherwise). What the service fills comes back as `soft_keyboard::Input::Autofill`.
 //! Values never go to a log. The state machine is plain data; only `send` talks to Java.
 #![cfg_attr(not(target_os = "android"), allow(dead_code))]
+use eframe::egui;
 use std::sync::Mutex;
 
 pub const USER: i32 = 1;
@@ -71,11 +72,21 @@ fn secret_change(last: &mut Option<bool>, now: Option<bool>) -> Option<Call> {
     (std::mem::replace(last, now) != now).then_some(now).flatten().map(Call::Secret)
 }
 
-/// Each frame: whether the focused text field is a secret.
-pub fn secret_field(now: Option<bool>) {
-    static LAST: Mutex<Option<bool>> = Mutex::new(None);
-    let call = secret_change(&mut LAST.lock().unwrap_or_else(|e| e.into_inner()), now);
-    call.map(send);
+/// What `ImeView` was last told. It lives in `App`, not in a static: a recreated Activity (new `ImeView`, not secret) comes
+/// with a new `App`, so the two cannot disagree.
+#[derive(Default)]
+pub struct SecretFocus(Option<bool>);
+
+impl SecretFocus {
+    /// End of each frame, on every screen: whether the focused text field is a secret.
+    pub fn tell(&mut self, ctx: &egui::Context) {
+        secret_change(&mut self.0, ctx.output(|o| o.ime.as_ref().map(|ime| ime.purpose.is_secret()))).map(send);
+    }
+
+    #[cfg(test)]
+    pub fn told(&self) -> Option<bool> {
+        self.0
+    }
 }
 
 pub fn frame(field: i32, rects: Rects) {
@@ -148,6 +159,31 @@ mod tests {
         assert_eq!(secret_change(&mut last, Some(false)), Some(Call::Secret(false)));
         assert_eq!(secret_change(&mut last, None), None);
         assert_eq!(secret_change(&mut last, Some(false)), Some(Call::Secret(false)), "told again after a focus loss");
+    }
+
+    #[test]
+    fn a_new_app_tells_its_first_secret_field_whatever_the_previous_one_said() {
+        let secret_frame = |focus: &mut SecretFocus| {
+            let ctx = crate::icons::test_context();
+            let mut text = String::new();
+            for _ in 0..2 {
+                let mut out = ctx.run_ui(Default::default(), |ui| {
+                    ui.add(egui::TextEdit::singleline(&mut text).password(true).ime_purpose(egui::IMEPurpose::Password)).request_focus();
+                });
+                out.textures_delta.clear();
+            }
+            let before = focus.told();
+            let mut out = ctx.run_ui(Default::default(), |ui| {
+                ui.add(egui::TextEdit::singleline(&mut text).password(true).ime_purpose(egui::IMEPurpose::Password));
+                focus.tell(ui.ctx());
+            });
+            out.textures_delta.clear();
+            (before, focus.told())
+        };
+        let mut first = SecretFocus::default();
+        assert_eq!(secret_frame(&mut first), (None, Some(true)));
+        // The Activity was recreated: the new one starts untold, so its first secret field is sent to Java again.
+        assert_eq!(secret_frame(&mut SecretFocus::default()), (None, Some(true)));
     }
 
     #[test]

@@ -1691,6 +1691,15 @@ mod tests {
         crate::mobile::FORCE_TOUCH.set(false);
     }
 
+    #[test]
+    fn the_pack_link_is_an_exact_field() {
+        let ctx = crate::exact_fields_tests::context();
+        let mut panel = Panel { packs: Some(Ok(vec![])), manage: Some(Default::default()), ..Default::default() };
+        let t = matrix_desktop::Theme::Classic.tokens();
+        let found = crate::exact_fields_tests::purposes(&ctx, |ui| manage(ui.ctx(), &mut panel, &Avatars::new(), &t));
+        assert!(found.contains(&egui::IMEPurpose::Terminal), "{found:?}");
+    }
+
     fn layout(window: f32, panel: &mut Panel) -> (egui::Rect, Vec<egui::Rect>, Vec<egui::Rect>) {
         let ctx = crate::icons::test_context();
         (0..3).map(|_| frame(&ctx, window, panel, Vec::new())).last().unwrap()

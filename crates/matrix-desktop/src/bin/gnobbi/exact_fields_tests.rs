@@ -33,3 +33,37 @@ pub(crate) fn context() -> egui::Context {
     crate::metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
     ctx
 }
+
+fn session(name: &str) -> (std::path::PathBuf, crate::App) {
+    let dir = std::env::temp_dir().join(format!("gnobbi-exact-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let dirs = matrix_desktop::AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") };
+    let app = crate::App::new(Some(&dirs), dir.join("root"), None, None, false);
+    (dir, app)
+}
+
+#[test]
+fn the_address_of_a_room_to_join_is_an_exact_field() {
+    let (dir, mut app) = session("join");
+    let (s, ctx) = (app.session.as_mut().expect("session"), context());
+    let mut form = crate::newchat::Form::default();
+    form.prefill_join("#room:t.invalid");
+    let found = purposes(&ctx, |ui| crate::newchat::show(ui.ctx(), s, &mut form, &matrix_desktop::LIGHT));
+    assert_eq!(found, [IMEPurpose::Terminal]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn the_name_typed_to_delete_a_space_is_an_exact_field() {
+    use matrix_domain::{AccountId, RoomId, RoomScope};
+    let (dir, mut app) = session("space");
+    let (s, ctx) = (app.session.as_mut().expect("session"), context());
+    let scope = RoomScope { account_id: AccountId::new(1), room_id: RoomId::new("!space:t.invalid") };
+    s.sidebar = matrix_desktop::Sidebar::connected(AccountId::new(1));
+    let info = matrix_engine::RoomInfo { is_space: true, ..Default::default() };
+    s.sidebar.apply_diff(matrix_engine::RoomListDiff::Upsert(Box::new(matrix_engine::RoomSummary { scope: scope.clone(), name: "Orto".into(), unread: 0, info })));
+    s.space_delete = Some((scope, String::new()));
+    let found = purposes(&ctx, |ui| crate::space::delete_window(ui.ctx(), s, &matrix_desktop::LIGHT));
+    assert_eq!(found, [IMEPurpose::Terminal]);
+    let _ = std::fs::remove_dir_all(dir);
+}

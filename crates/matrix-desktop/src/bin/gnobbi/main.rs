@@ -361,6 +361,7 @@ struct App {
     /// Direct Share tiles published for the newest chats (Android).
     #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     shortcuts: share_flow::Shortcuts,
+    ime_secret: autofill::SecretFocus,
 }
 
 impl App {
@@ -412,7 +413,7 @@ impl App {
         let frame_times = (prefs.debug && prefs.frame_times).then(frame_times::FrameTimes::new);
         App { prefs, dirs: dirs.cloned(), list_open: false, nav: mobile::Nav::from_env(), rail: rail::State { layouts: dirs.map(matrix_desktop::RailLayouts::load).unwrap_or_default(), ..Default::default() }, rail_account: None, root: root.clone(), recorded: false, parked, merged: Default::default(), merged_open: None, merged_hit: None, share_key: Vec::new(), trust: trust.clone(), wake: None, tray: TrayHandle::start(), #[cfg(target_os = "macos")] menubar: None, insets: mobile::Insets::from_env(), quitting: false, window_visible: true, overlay_total: None, #[cfg(target_os = "linux")] launcher: matrix_desktop::launcher_badge::LauncherBadge::new(matrix_desktop::desktop_entry::detect::Env::from_process(), zbus::blocking::Connection::session().ok()), new_form: Default::default(), device_fields: Default::default(), password_fields: Default::default(), password_sent: false, email_fields: Default::default(), account_form: Default::default(), poll_form: Default::default(), confirm: None, sign_out: None, theme, tokens: theme.tokens_with(matrix_desktop::current_accent()), applied: None, system_scale: metrics::system_scale(), was_focused: true, viewer_bars: None, was_away: false, shot: matrix_desktop::hooks::var_os("GNOBBI_EGUI_SHOT").map(|p| (p.into(), std::time::Instant::now())),
             pending_link: link.map(|l| (l, std::time::Instant::now())), pending_web: None, opening_web: None, failed_web: None, shot_sent: false, frame_times, hook_sent: false, hook_added: false, auto_login2: matrix_desktop::hooks::var_os("GNOBBI_EGUI_LOGIN2").and_then(|p| serde_json::from_slice(&std::fs::read(p).ok()?).ok()), hook_type: false, hook_alias: false, hook_member: false, hook_hit: false, alias_input: String::new(), hook_keys: false, hook_menu_at: None, hook_viewer: None,
-            auto_login: matrix_desktop::hooks::var_os("GNOBBI_EGUI_LOGIN").and_then(|p| serde_json::from_slice(&std::fs::read(p).ok()?).ok()), session, start_error, login_sent: false, startup, startup_notice: None, account_notice: None, link_notice: None, reopening: None, remembered_root: None, signing_in_again: false, recovery_switch: false, add_from: None, discarding: Vec::new(), share: None, shortcuts: Default::default() }
+            auto_login: matrix_desktop::hooks::var_os("GNOBBI_EGUI_LOGIN").and_then(|p| serde_json::from_slice(&std::fs::read(p).ok()?).ok()), session, start_error, login_sent: false, startup, startup_notice: None, account_notice: None, link_notice: None, reopening: None, remembered_root: None, signing_in_again: false, recovery_switch: false, add_from: None, discarding: Vec::new(), share: None, shortcuts: Default::default(), ime_secret: Default::default() }
     }
 
     /// One sound, fit/fill and Autoplay choice of the viewer for every account: a change made in any of them reaches the others and the settings.
@@ -1141,6 +1142,15 @@ impl eframe::App for App {
     fn on_exit(&mut self) { self.exit() }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.draw(ui);
+        // Android: the keyboard must know the focused field is a secret (iOS gets the purpose through winit). Here, so
+        // that a screen leaving `draw` early (share sheet) tells it too.
+        self.ime_secret.tell(ui.ctx());
+    }
+}
+
+impl App {
+    fn draw(&mut self, ui: &mut egui::Ui) {
         // First frame drawn: a freshly installed build is confirmed (else the next starts would roll it back).
         #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
         {
@@ -1524,8 +1534,6 @@ impl eframe::App for App {
         #[cfg(feature = "calls")]
         self.call_ring(&ctx, &t);
         secret_clip::forward_copies(&ctx);
-        // Android: the keyboard must know the focused field is a secret (iOS gets the purpose through winit).
-        autofill::secret_field(ctx.output(|o| o.ime.as_ref().map(|ime| ime.purpose.is_secret())));
         self.keep_awake();
         if matrix_desktop::hooks::menu_trace_on() && let Some(t) = UI_BEGAN.with(|b| b.get()) && t.elapsed() > Duration::from_millis(500) { matrix_desktop::menu_trace!("ui() itself took {:.3}s", t.elapsed().as_secs_f64()); }
         if let Some(f) = &mut self.frame_times { f.end(); f.show(&ctx, &self.tokens); }

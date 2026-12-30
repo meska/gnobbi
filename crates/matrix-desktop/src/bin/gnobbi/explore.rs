@@ -855,6 +855,17 @@ mod tests {
 
     /// One headless frame of `controls` at `points` wide, `ppp` pixels per point, with `events`; gives the used rects, the
     /// accessible names announced on a click, and whether the star was used.
+    #[test]
+    fn the_other_server_name_is_an_exact_field_on_phone_and_desktop() {
+        let t = matrix_desktop::Theme::Classic.tokens();
+        for controls in [controls_phone, controls_desktop] {
+            let ctx = crate::exact_fields_tests::context();
+            let mut e = Explore { pick: Pick::Other, ..Default::default() };
+            let found = crate::exact_fields_tests::purposes(&ctx, |ui| { controls(ui, &mut e, &t); });
+            assert_eq!(found, [egui::IMEPurpose::Terminal]);
+        }
+    }
+
     fn frame(ctx: &egui::Context, e: &mut Explore, points: f32, ppp: f32, events: Vec<egui::Event>) -> (Vec<egui::Rect>, Vec<String>, bool) {
         let mut input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(points, 400.))), events, ..Default::default() };
         input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(ppp);

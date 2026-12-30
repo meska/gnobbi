@@ -432,6 +432,25 @@ mod tests {
     use super::*;
     use matrix_domain::{AccountId, RoomId};
 
+    #[test]
+    fn the_keyboard_is_told_about_the_fields_of_the_share_sheet_too() {
+        let ctx = crate::icons::test_context();
+        let mut app = crate::App::new(None, std::env::temp_dir().join("gnobbi-share-ime"), None, None, false);
+        let (draft, names) = draft(Some("ciao"), &[]);
+        let sheet = Sheet { query: String::new(), caption: String::new(), targets: Vec::new(), selected: Vec::new(), multi: true, items: Vec::new(), phase: Phase::Pick };
+        // Old enough to show the sheet with its search field rather than the wait for the first sync.
+        let born = Instant::now() - Duration::from_secs(11);
+        app.share = Some(Flow { sheet, draft, names, want: None, sending: None, born });
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut told = None;
+        let purposes = crate::exact_fields_tests::purposes(&ctx, |ui| {
+            eframe::App::ui(&mut app, ui, &mut frame);
+            told = told.or(app.ime_secret.told());
+        });
+        assert!(!purposes.is_empty(), "the sheet has a text field");
+        assert_eq!(told, Some(false));
+    }
+
     fn scope(r: &str) -> RoomScope {
         RoomScope { account_id: AccountId::new(1), room_id: RoomId::new(format!("!{r}:t.invalid")) }
     }

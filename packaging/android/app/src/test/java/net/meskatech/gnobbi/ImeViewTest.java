@@ -200,4 +200,27 @@ public class ImeViewTest {
             release.countDown();
         }
     }
+
+    /** Counts the restarts: without one the keyboard keeps the input type of the field it was opened on. */
+    @org.robolectric.annotation.Implements(android.view.inputmethod.InputMethodManager.class)
+    public static class Restarts extends org.robolectric.shadows.ShadowInputMethodManager {
+        static int count;
+
+        @org.robolectric.annotation.Implementation
+        protected void restartInput(View v) { count++; }
+    }
+
+    @Test @Config(shadows = Restarts.class) public void aChangeOfSecrecyRestartsTheKeyboardInput() {
+        ImeView v = new ImeView(ApplicationProvider.getApplicationContext(), new ImeView.Sink() {
+            public void text(String s) {}
+            public void key(int code) {}
+            public void autofill(String u, String p) {}
+        });
+        Restarts.count = 0;
+        v.setSecret(true);
+        v.setSecret(true);
+        assertEquals(1, Restarts.count);
+        v.setSecret(false);
+        assertEquals(2, Restarts.count);
+    }
 }
