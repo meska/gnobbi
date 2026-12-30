@@ -470,7 +470,26 @@ pub enum OutputCommand {
 
     /// Open this url in a browser.
     OpenUrl(OpenUrl),
+
+    /// What a finger on a text field asks of the system, on iOS.
+    TextTouch(TextTouch),
 }
+
+/// Positions and rectangles are in global egui points.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Deserialize, serde::Serialize))]
+pub enum TextTouch {
+    /// Show the system edit menu beside `rect`; `selection` says whether there is something to cut or copy,
+    /// `select_all` whether there is text and nothing selected.
+    Menu { rect: crate::Rect, selection: bool, select_all: bool },
+
+    HideMenu,
+
+    /// The magnifier under the finger, with the caret it follows; `None` ends it.
+    Loupe(Option<(crate::Pos2, crate::Rect)>),
+}
+
+impl Eq for TextTouch {}
 
 /// The non-rendering part of what egui emits each frame.
 ///

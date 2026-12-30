@@ -22,7 +22,7 @@ use crate::{
     widget_style::TextEditStyle,
 };
 
-use super::{TextEditOutput, TextEditState};
+use super::{TextEditOutput, TextEditState, ios_touch};
 
 type LayouterFn<'t> = &'t mut dyn FnMut(&Ui, &dyn TextBuffer, f32) -> Arc<Galley>;
 
@@ -619,8 +619,12 @@ impl<'t> TextEdit<'t> {
         // dragging select text, or scroll the enclosing [`ScrollArea`] (if any)?
         // Since currently copying selected text in not supported on `eframe` web,
         // we prioritize touch-scrolling:
-        let allow_drag_to_select =
-            ui.input(|i| !i.has_touch_screen()) || ui.memory(|mem| mem.has_focus(id));
+        // iOS has its own gestures (`ios_touch`): a drag scrolls, until a long press takes it. A trackpad or mouse on
+        // the iPad keeps the pointer ones.
+        let ios_finger = ui.ctx().os() == OperatingSystem::IOS
+            && !ui.data(|d| d.get_temp::<bool>(Id::new("winit_pointer_hover")).unwrap_or(false));
+        let allow_drag_to_select = !ios_finger
+            && (ui.input(|i| !i.has_touch_screen()) || ui.memory(|mem| mem.has_focus(id)));
 
         let sense = if interactive {
             if allow_drag_to_select {
@@ -912,7 +916,39 @@ impl<'t> TextEdit<'t> {
         );
         let painter = ui.painter_at(text_clip_rect.expand(1.0)); // expand to avoid clipping cursor
 
-        if interactive && let Some(pointer_pos) = response.interact_pointer_pos() {
+        if interactive && ios_finger {
+            let to_global = ui
+                .ctx()
+                .layer_transform_to_global(ui.layer_id())
+                .unwrap_or_default();
+            let origin = inner_rect.min.to_vec2() - vec2(galley.rect.left(), 0.0);
+            let offset = state.text_offset;
+            // As iOS, a password is one word: a double tap selects all, no tap shows where its words are.
+            let words = if password {
+                "a".repeat(text.as_str().chars().count())
+            } else {
+                text.as_str().to_owned()
+            };
+            let placed = ios_touch::interact(
+                ui,
+                &response,
+                &mut state.cursor,
+                &words,
+                |pos| galley.cursor_from_pos((to_global.inverse() * pos - origin + offset).to_vec2()),
+                |cursor| {
+                    let rect = cursor_rect(&galley, &cursor, row_height);
+                    to_global * rect.translate(origin - offset)
+                },
+            );
+            if placed {
+                ui.memory_mut(|mem| {
+                    mem.request_focus(response.id);
+                    mem.interrupt_ime();
+                });
+                state.cursor_purpose = TextEditCursorPurpose::Selection;
+                state.last_interaction_time = ui.input(|i| i.time);
+            }
+        } else if interactive && let Some(pointer_pos) = response.interact_pointer_pos() {
             if response.hovered() && text.is_mutable() {
                 ui.output_mut(|o| o.mutable_text_under_cursor = true);
             }

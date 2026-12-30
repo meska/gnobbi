@@ -1,0 +1,280 @@
+diff --git a/src/platform/ios.rs b/src/platform/ios.rs
+index bad3362b6..3baaba1b5 100644
+--- a/src/platform/ios.rs
++++ b/src/platform/ios.rs
+@@ -79,6 +79,7 @@
+
+ use std::os::raw::c_void;
+
++use crate::dpi::{LogicalPosition, LogicalSize};
+ use crate::event_loop::EventLoop;
+ use crate::monitor::{MonitorHandle, VideoModeHandle};
+ use crate::window::{Window, WindowAttributes};
+@@ -209,6 +210,15 @@ pub trait WindowExtIOS {
+     /// or an actionable error. The description is user content, suitable for an editable caption.
+     /// Only [`crate::window::ImePurpose::Message`] accepts these; focus changes discard pending work.
+     fn take_image_insertions(&self) -> Vec<Result<(Vec<u8>, Option<String>), String>>;
++
++    /// Shows the system edit menu beside the text at `position`, `size`; `selection` says whether there is something to
++    /// cut or copy, `select_all` whether to offer Select All.
++    fn show_edit_menu(&self, position: LogicalPosition<f64>, size: LogicalSize<f64>, selection: bool, select_all: bool);
++
++    fn hide_edit_menu(&self);
++
++    /// The system magnifier for a finger held on text, `(finger, caret position, caret size)`; `None` ends it.
++    fn set_loupe(&self, at: Option<(LogicalPosition<f64>, LogicalPosition<f64>, LogicalSize<f64>)>);
+ }
+
+ /// What Passwords AutoFill put into the sign-in fields since the last call: `(username, password)`, `None` for a field it left
+@@ -236,6 +246,18 @@ impl WindowExtIOS for Window {
+     fn take_image_insertions(&self) -> Vec<Result<(Vec<u8>, Option<String>), String>> {
+         self.window.maybe_wait_on_main(|w| w.take_image_insertions())
+     }
++
++    fn show_edit_menu(&self, position: LogicalPosition<f64>, size: LogicalSize<f64>, selection: bool, select_all: bool) {
++        self.window.maybe_queue_on_main(move |w| w.show_edit_menu(position, size, selection, select_all))
++    }
++
++    fn hide_edit_menu(&self) {
++        self.window.maybe_queue_on_main(|w| w.hide_edit_menu())
++    }
++
++    fn set_loupe(&self, at: Option<(LogicalPosition<f64>, LogicalPosition<f64>, LogicalSize<f64>)>) {
++        self.window.maybe_queue_on_main(move |w| w.set_loupe(at))
++    }
+     #[inline]
+     fn set_scale_factor(&self, scale_factor: f64) {
+         self.window.maybe_queue_on_main(move |w| w.set_scale_factor(scale_factor))
+diff --git a/src/platform_impl/ios/view.rs b/src/platform_impl/ios/view.rs
+index 50087df67..34c746fdc 100644
+--- a/src/platform_impl/ios/view.rs
++++ b/src/platform_impl/ios/view.rs
+@@ -3,7 +3,7 @@ use std::cell::{Cell, RefCell};
+ use std::collections::{HashSet, VecDeque};
+
+ use objc2::rc::Retained;
+-use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject, Sel};
++use objc2::runtime::{AnyClass, AnyObject, NSObjectProtocol, ProtocolObject, Sel};
+ use objc2::{class, declare_class, msg_send, msg_send_id, mutability, sel, ClassType, DeclaredClass};
+ use objc2_foundation::{
+     CGFloat, CGPoint, CGRect, CGSize, MainThreadMarker, NSArray, NSAttributedStringKey,
+@@ -12,7 +12,7 @@ use objc2_foundation::{
+ use objc2_ui_kit::{
+     UIControl, UITextField, UICoordinateSpace, UIEditMenuConfiguration, UIEditMenuInteraction, UIEvent, UIForceTouchCapability,
+     UIGestureRecognizer, UIGestureRecognizerDelegate, UIGestureRecognizerState, UIKeyInput,
+-    UILongPressGestureRecognizer, UIPanGestureRecognizer, UIPasteboard, UIImage,
++    UIPanGestureRecognizer, UIPasteboard, UIImage,
+     UIGraphicsImageRenderer, UIGraphicsImageRendererContext, UIGraphicsImageRendererFormat,
+     UIGraphicsImageRendererFormatRange,
+     UIPinchGestureRecognizer, UIPress, UIPressesEvent, UIEventButtonMask, UIResponder, UIRotationGestureRecognizer, UITapGestureRecognizer,
+@@ -74,9 +74,15 @@ pub struct WinitViewState {
+     ime_delegate: RefCell<Option<Retained<ProtocolObject<dyn UITextInputDelegate>>>>,
+     // One entry per `Ime::Commit` sent: the bytes before the caret it replaces.
+     ime_deletes: RefCell<VecDeque<Option<usize>>>,
+-    // System edit menu (Cut/Copy/Paste/Select All) on long press and double tap in a text field.
++    // System edit menu (Cut/Copy/Paste/Select All), shown when the app asks (`show_edit_menu`).
+     edit_menu: RefCell<Option<Retained<UIEditMenuInteraction>>>,
+-    edit_menu_at: Cell<CGPoint>,
++    // The text the menu is beside.
++    edit_menu_at: Cell<CGRect>,
++    // While the menu is up: (there is a selection to cut or copy, offer Select All). `None` leaves the hardware shortcuts
++    // alone.
++    edit_menu_offers: Cell<Option<(bool, bool)>>,
++    // The `UITextLoupeSession` of a finger held on a field.
++    loupe: RefCell<Option<Retained<NSObject>>>,
+     // Touches of a secondary click (see `secondary_button`), dropped from Began to Ended.
+     dropped_touches: RefCell<HashSet<u64>>,
+ }
+@@ -629,10 +635,12 @@ declare_class!(
+                 nslog(if offered { "gnobbi paste offered: yes" } else { "gnobbi paste offered: no" });
+                 offered
+             } else if action == sel!(selectAll:) {
+-                self.ivars().ime_allowed.get()
++                // As UIKit: not on an empty field, and with something selected the menu offers Cut and Copy instead.
++                self.ivars().ime_allowed.get() && self.ivars().edit_menu_offers.get().is_none_or(|(_, all)| all)
+             } else if action == sel!(copy:) || action == sel!(cut:) {
+                 // Nothing leaves a password field.
+                 self.ivars().ime_allowed.get() && !self.ivars().ime_traits.get().secret
++                    && self.ivars().edit_menu_offers.get().is_none_or(|(selection, _)| selection)
+             } else {
+                 unsafe { msg_send![super(self), canPerformAction: action, withSender: sender] }
+             }
+@@ -718,27 +726,18 @@ declare_class!(
+
+         #[method(reshowEditMenu)]
+         fn reshow_edit_menu(&self) {
+-            self.present_edit_menu(self.ivars().edit_menu_at.get());
++            self.present_edit_menu(self.ivars().edit_menu_at.get(), true, false);
+         }
+
+-        #[method(showEditMenu:)]
+-        fn show_edit_menu(&self, recognizer: &UIGestureRecognizer) {
+-            // Long press starts the menu; the double tap ends after egui has selected the word.
+-            let state = recognizer.state();
+-            if state != UIGestureRecognizerState::Began && state != UIGestureRecognizerState::Ended {
+-                return;
+-            }
+-            if !self.ivars().ime_allowed.get() {
+-                return;
+-            }
+-            let at = unsafe { recognizer.locationInView(Some(self)) };
+-            // shortcut: the field is known only by the caret rectangle, so a press within 60 pt above or below it counts as on
+-            // the field; a field that wraps over more lines than that does not get the menu on its first lines.
+-            let caret = self.ivars().ime_area.get();
+-            if caret.size.height > 0.0 && (at.y < caret.origin.y - 60.0 || at.y > caret.origin.y + caret.size.height + 60.0) {
+-                return;
+-            }
+-            self.present_edit_menu(at);
++        // `UIEditMenuInteractionDelegate`: keep the menu off the text it is about.
++        #[method(editMenuInteraction:targetRectForConfiguration:)]
++        fn edit_menu_target(&self, _interaction: &AnyObject, _configuration: &AnyObject) -> CGRect {
++            self.ivars().edit_menu_at.get()
++        }
++
++        #[method(editMenuInteraction:willDismissMenuForConfiguration:animator:)]
++        fn edit_menu_dismissed(&self, _interaction: &AnyObject, _configuration: &AnyObject, _animator: &AnyObject) {
++            self.ivars().edit_menu_offers.set(None);
+         }
+
+         // Trackpad / mouse (iPadOS): hovering moves the cursor, a secondary click (right button or two-finger tap on the trackpad) is a right click.
+@@ -1377,7 +1376,9 @@ impl WinitView {
+             ime_delegate: RefCell::new(None),
+             ime_deletes: RefCell::new(VecDeque::new()),
+             edit_menu: RefCell::new(None),
+-            edit_menu_at: Cell::new(CGPoint { x: 0.0, y: 0.0 }),
++            edit_menu_at: Cell::new(CGRect { origin: CGPoint { x: 0.0, y: 0.0 }, size: CGSize { width: 0.0, height: 0.0 } }),
++            edit_menu_offers: Cell::new(None),
++            loupe: RefCell::new(None),
+             dropped_touches: RefCell::new(HashSet::new()),
+         });
+         let this: Retained<Self> = unsafe { msg_send_id![super(this), initWithFrame: frame] };
+@@ -1412,35 +1413,57 @@ impl WinitView {
+         }
+     }
+
+-    /// Long press and double tap open the system edit menu (the interaction is shown by `showEditMenu:`).
+     fn install_edit_menu(&self, mtm: MainThreadMarker) {
+-        unsafe {
+-            let menu = UIEditMenuInteraction::initWithDelegate(mtm.alloc(), None);
+-            self.addInteraction(ProtocolObject::from_ref(&*menu));
+-            self.ivars().edit_menu.replace(Some(menu));
+-            let long = UILongPressGestureRecognizer::initWithTarget_action(mtm.alloc(), Some(self), Some(sel!(showEditMenu:)));
+-            let tap = UITapGestureRecognizer::initWithTarget_action(mtm.alloc(), Some(self), Some(sel!(showEditMenu:)));
+-            tap.setNumberOfTapsRequired(2);
+-            for r in [&**long as &UIGestureRecognizer, &**tap as &UIGestureRecognizer] {
+-                // egui keeps every touch: the menu is an extra, not a replacement.
+-                r.setCancelsTouchesInView(false);
+-                r.setDelaysTouchesEnded(false);
+-                r.setDelegate(Some(ProtocolObject::from_ref(self)));
+-                self.addGestureRecognizer(r);
+-            }
+-        }
++        let menu: Retained<UIEditMenuInteraction> =
++            unsafe { msg_send_id![mtm.alloc::<UIEditMenuInteraction>(), initWithDelegate: self] };
++        unsafe { self.addInteraction(ProtocolObject::from_ref(&*menu)) };
++        self.ivars().edit_menu.replace(Some(menu));
+     }
+
+-    fn present_edit_menu(&self, at: CGPoint) {
+-        self.ivars().edit_menu_at.set(at);
++    fn present_edit_menu(&self, target: CGRect, selection: bool, select_all: bool) {
++        self.ivars().edit_menu_at.set(target);
+         self.become_input_responder();
++        // UIKit asks `canPerformAction:` while presenting; set again after, as a menu still up reports its dismissal first.
++        self.ivars().edit_menu_offers.set(Some((selection, select_all)));
+         if let Some(menu) = self.ivars().edit_menu.borrow().as_ref() {
+             let mtm = MainThreadMarker::from(self);
++            let at = CGPoint { x: target.origin.x + target.size.width / 2.0, y: target.origin.y };
+             unsafe {
+                 let config = UIEditMenuConfiguration::configurationWithIdentifier_sourcePoint(None, at, mtm);
+                 menu.presentEditMenuWithConfiguration(&config);
+             }
+         }
++        self.ivars().edit_menu_offers.set(Some((selection, select_all)));
++    }
++
++    pub(crate) fn show_edit_menu(&self, target: CGRect, selection: bool, select_all: bool) {
++        self.present_edit_menu(target, selection, select_all);
++    }
++
++    pub(crate) fn hide_edit_menu(&self) {
++        if let Some(menu) = self.ivars().edit_menu.borrow().as_ref() {
++            unsafe { menu.dismissMenu() };
++        }
++        self.ivars().edit_menu_offers.set(None);
++    }
++
++    /// The system magnifier (iOS 17+; older systems get the moving cursor only): at `finger`, following `caret`.
++    pub(crate) fn set_loupe(&self, at: Option<(CGPoint, CGRect)>) {
++        let mut loupe = self.ivars().loupe.borrow_mut();
++        let Some((finger, caret)) = at else {
++            if let Some(session) = loupe.take() {
++                let _: () = unsafe { msg_send![&*session, invalidate] };
++            }
++            return;
++        };
++        if loupe.is_none() {
++            *loupe = AnyClass::get("UITextLoupeSession").and_then(|class| unsafe {
++                msg_send_id![class, beginLoupeSessionAtPoint: finger, fromSelectionWidgetView: None::<&UIView>, inView: self]
++            });
++        }
++        if let Some(session) = loupe.as_ref() {
++            let _: () = unsafe { msg_send![session, moveToPoint: finger, withCaretRect: caret, trackingCaret: true] };
++        }
+     }
+
+     fn emit_key(&self, logical_key: Key, physical_key: PhysicalKey) {
+diff --git a/src/platform_impl/ios/window.rs b/src/platform_impl/ios/window.rs
+index 936d867c1..426a5ac37 100644
+--- a/src/platform_impl/ios/window.rs
++++ b/src/platform_impl/ios/window.rs
+@@ -117,6 +117,13 @@ impl WinitUIWindow {
+     }
+ }
+
++fn cg_rect(position: LogicalPosition<f64>, size: LogicalSize<f64>) -> CGRect {
++    CGRect {
++        origin: CGPoint { x: position.x as _, y: position.y as _ },
++        size: CGSize { width: size.width as _, height: size.height as _ },
++    }
++}
++
+ pub struct Inner {
+     window: Retained<WinitUIWindow>,
+     view_controller: Retained<WinitViewController>,
+@@ -422,6 +429,20 @@ impl Inner {
+         self.view.take_image_insertions()
+     }
+
++    pub(crate) fn show_edit_menu(&self, position: LogicalPosition<f64>, size: LogicalSize<f64>, selection: bool, select_all: bool) {
++        self.view.show_edit_menu(cg_rect(position, size), selection, select_all);
++    }
++
++    pub(crate) fn hide_edit_menu(&self) {
++        self.view.hide_edit_menu();
++    }
++
++    pub(crate) fn set_loupe(&self, at: Option<(LogicalPosition<f64>, LogicalPosition<f64>, LogicalSize<f64>)>) {
++        self.view.set_loupe(at.map(|(finger, position, size)| {
++            (CGPoint { x: finger.x as _, y: finger.y as _ }, cg_rect(position, size))
++        }));
++    }
++
+     pub fn focus_window(&self) {
+         warn!("`Window::set_focus` is ignored on iOS")
+     }
+diff --git a/tests/ios_edit_menu.rs b/tests/ios_edit_menu.rs
+new file mode 100644
+index 000000000..ff24eeb2a
+--- /dev/null
++++ b/tests/ios_edit_menu.rs
+@@ -0,0 +1,9 @@
++//! The edit menu and the magnifier are asked for by the app, which knows where the cursor and the selection are: the
++//! view opens neither from a gesture of its own. UIKit can't run on the host, so this checks what the view registers.
++
++#[test]
++fn no_gesture_of_the_view_opens_the_edit_menu() {
++    let view = include_str!("../src/platform_impl/ios/view.rs");
++    let install = view.split("fn install_edit_menu").nth(1).unwrap().split("fn present_edit_menu").next().unwrap();
++    assert!(!install.contains("GestureRecognizer"), "a gesture opens the edit menu without the app");
++}

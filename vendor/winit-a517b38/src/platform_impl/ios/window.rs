@@ -117,6 +117,13 @@ impl WinitUIWindow {
     }
 }
 
+fn cg_rect(position: LogicalPosition<f64>, size: LogicalSize<f64>) -> CGRect {
+    CGRect {
+        origin: CGPoint { x: position.x as _, y: position.y as _ },
+        size: CGSize { width: size.width as _, height: size.height as _ },
+    }
+}
+
 pub struct Inner {
     window: Retained<WinitUIWindow>,
     view_controller: Retained<WinitViewController>,
@@ -420,6 +427,20 @@ impl Inner {
 
     pub(crate) fn take_image_insertions(&self) -> Vec<Result<(Vec<u8>, Option<String>), String>> {
         self.view.take_image_insertions()
+    }
+
+    pub(crate) fn show_edit_menu(&self, position: LogicalPosition<f64>, size: LogicalSize<f64>, selection: bool, select_all: bool) {
+        self.view.show_edit_menu(cg_rect(position, size), selection, select_all);
+    }
+
+    pub(crate) fn hide_edit_menu(&self) {
+        self.view.hide_edit_menu();
+    }
+
+    pub(crate) fn set_loupe(&self, at: Option<(LogicalPosition<f64>, LogicalPosition<f64>, LogicalSize<f64>)>) {
+        self.view.set_loupe(at.map(|(finger, position, size)| {
+            (CGPoint { x: finger.x as _, y: finger.y as _ }, cg_rect(position, size))
+        }));
     }
 
     pub fn focus_window(&self) {

@@ -1,5 +1,6 @@
 mod builder;
 mod completion;
+mod ios_touch;
 mod output;
 mod state;
 mod text_buffer;

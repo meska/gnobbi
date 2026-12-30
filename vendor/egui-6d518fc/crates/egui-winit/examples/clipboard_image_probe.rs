@@ -482,6 +482,7 @@ mod probe {
                         open_url.url
                     );
                 }
+                OutputCommand::TextTouch(_) => {}
             }
         }
         println!(

@@ -40,5 +40,8 @@ Drop it when egui-winit maps the Return character to `Key::Enter` upstream (chec
 ## Local patch: PageUp/PageDown/Home/End hook
 `ScrollArea` lists every enabled vertical area with something to scroll in temporary data at `scroll_area::key_scroll_targets(viewport)` and applies the delta asked at `scroll_area::key_scroll_request(viewport)` (one per viewport, so the pass of a child window leaves the parent's alone) as a user scroll (clamped; infinite = that end). `TextEdit` notes at `Id::new("focused_text_written")` whether the focused field has text. The keys themselves are handled by the app (`matrix-desktop`, `scroll_keys.rs`; tests there). Drop it when egui scrolls on these keys itself.
 
+## Local patch: iOS text fields under a finger
+On iOS, `TextEdit` follows `UITextField` (`widgets/text_edit/ios_touch.rs`): taps snap to word edges, the edit menu comes with a tap on the cursor or the selection and with a double or triple tap, holding brings the magnifier, a drag scrolls. egui only decides and sends `OutputCommand::TextTouch`; `egui-winit` hands it to winit. A trackpad or mouse on iPad and every other system keep the upstream gestures. Not `UITextInteraction`: it needs UIKit to know the text geometry, which lives in egui's galleys, while winit's `UITextInput` holds only the composing text. Tests: `ios_text_touch_tests.rs` in matrix-desktop.
+
 ## Patches
 Our changes are also kept as one patch per function in `../egui-6d518fc.patches/`, applied in file-name order on the pinned upstream revision. A change to these sources updates the matching patch (or adds one); `scripts/check-vendor-patches.sh` proves that they rebuild this directory.

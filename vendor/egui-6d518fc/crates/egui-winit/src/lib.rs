@@ -3429,6 +3429,9 @@ impl State {
                 egui::OutputCommand::OpenUrl(open_url) => {
                     open_url_in_browser(&open_url.url);
                 }
+                egui::OutputCommand::TextTouch(request) => {
+                    text_touch(window, request, self.egui_ctx.zoom_factor());
+                }
             }
         }
 
@@ -3799,6 +3802,31 @@ pub fn update_viewport_info(
     viewport_info.fullscreen = Some(window.fullscreen().is_some());
     viewport_info.focused = Some(window.has_focus());
 }
+
+/// The system edit menu and magnifier of iOS; elsewhere egui does not ask.
+#[cfg(target_os = "ios")]
+fn text_touch(window: &Window, request: egui::TextTouch, zoom: f32) {
+    use winit::platform::ios::WindowExtIOS as _;
+    // UIKit points are egui points without the zoom.
+    let point = |p: egui::Pos2| winit::dpi::LogicalPosition::new(f64::from(p.x * zoom), f64::from(p.y * zoom));
+    let rect = |r: egui::Rect| {
+        (point(r.min), winit::dpi::LogicalSize::new(f64::from(r.width() * zoom), f64::from(r.height() * zoom)))
+    };
+    match request {
+        egui::TextTouch::Menu { rect: at, selection, select_all } => {
+            let (position, size) = rect(at);
+            window.show_edit_menu(position, size, selection, select_all);
+        }
+        egui::TextTouch::HideMenu => window.hide_edit_menu(),
+        egui::TextTouch::Loupe(at) => window.set_loupe(at.map(|(finger, caret)| {
+            let (position, size) = rect(caret);
+            (point(finger), position, size)
+        })),
+    }
+}
+
+#[cfg(not(target_os = "ios"))]
+fn text_touch(_window: &Window, _request: egui::TextTouch, _zoom: f32) {}
 
 fn open_url_in_browser(_url: &str) {
     #[cfg(feature = "webbrowser")]

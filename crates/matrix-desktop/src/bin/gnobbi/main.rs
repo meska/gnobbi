@@ -20,6 +20,8 @@ mod sync_state;
 mod password;
 #[cfg(any(target_os = "android", test))]
 mod paste_menu;
+#[cfg(test)]
+mod ios_text_touch_tests;
 mod email;
 mod forgot;
 mod chat_window;

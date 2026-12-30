@@ -504,7 +504,7 @@ pub use self::{
         },
         output::{
             self, CursorIcon, CustomCursorImage, FullOutput, ImeChangeCause, LogicOutput, OpenUrl,
-            OutputCommand, PlatformOutput, UserAttentionType, WidgetInfo, role_description,
+            OutputCommand, PlatformOutput, TextTouch, UserAttentionType, WidgetInfo, role_description,
         },
     },
     drag_and_drop::DragAndDrop,

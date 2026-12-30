@@ -79,6 +79,7 @@
 
 use std::os::raw::c_void;
 
+use crate::dpi::{LogicalPosition, LogicalSize};
 use crate::event_loop::EventLoop;
 use crate::monitor::{MonitorHandle, VideoModeHandle};
 use crate::window::{Window, WindowAttributes};
@@ -209,6 +210,15 @@ pub trait WindowExtIOS {
     /// or an actionable error. The description is user content, suitable for an editable caption.
     /// Only [`crate::window::ImePurpose::Message`] accepts these; focus changes discard pending work.
     fn take_image_insertions(&self) -> Vec<Result<(Vec<u8>, Option<String>), String>>;
+
+    /// Shows the system edit menu beside the text at `position`, `size`; `selection` says whether there is something to
+    /// cut or copy, `select_all` whether to offer Select All.
+    fn show_edit_menu(&self, position: LogicalPosition<f64>, size: LogicalSize<f64>, selection: bool, select_all: bool);
+
+    fn hide_edit_menu(&self);
+
+    /// The system magnifier for a finger held on text, `(finger, caret position, caret size)`; `None` ends it.
+    fn set_loupe(&self, at: Option<(LogicalPosition<f64>, LogicalPosition<f64>, LogicalSize<f64>)>);
 }
 
 /// What Passwords AutoFill put into the sign-in fields since the last call: `(username, password)`, `None` for a field it left
@@ -235,6 +245,18 @@ pub struct ImeDeleteSurrounding {
 impl WindowExtIOS for Window {
     fn take_image_insertions(&self) -> Vec<Result<(Vec<u8>, Option<String>), String>> {
         self.window.maybe_wait_on_main(|w| w.take_image_insertions())
+    }
+
+    fn show_edit_menu(&self, position: LogicalPosition<f64>, size: LogicalSize<f64>, selection: bool, select_all: bool) {
+        self.window.maybe_queue_on_main(move |w| w.show_edit_menu(position, size, selection, select_all))
+    }
+
+    fn hide_edit_menu(&self) {
+        self.window.maybe_queue_on_main(|w| w.hide_edit_menu())
+    }
+
+    fn set_loupe(&self, at: Option<(LogicalPosition<f64>, LogicalPosition<f64>, LogicalSize<f64>)>) {
+        self.window.maybe_queue_on_main(move |w| w.set_loupe(at))
     }
     #[inline]
     fn set_scale_factor(&self, scale_factor: f64) {

@@ -67,7 +67,7 @@ pub(crate) fn select_clipboard_commands(commands: &[OutputCommand]) -> OutputSel
             OutputCommand::TextSelectionSettled(_) => {
                 selection.primary = Some(index);
             }
-            OutputCommand::OpenUrl(_) => {}
+            OutputCommand::OpenUrl(_) | OutputCommand::TextTouch(_) => {}
         }
     }
 

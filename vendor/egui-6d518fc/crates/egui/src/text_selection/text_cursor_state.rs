@@ -315,7 +315,7 @@ fn select_word_at(text: &str, ccursor: CCursor) -> CCursorRange {
     )
 }
 
-fn select_line_at(text: &str, ccursor: CCursor) -> CCursorRange {
+pub(crate) fn select_line_at(text: &str, ccursor: CCursor) -> CCursorRange {
     if ccursor.index == CharIndex::ZERO {
         CCursorRange::two(ccursor, ccursor_next_line(text, ccursor))
     } else {
