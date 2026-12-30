@@ -34,6 +34,8 @@ mod camera;
 mod pick;
 #[cfg(test)]
 mod picker_tests;
+#[cfg(test)]
+mod account_title_tests;
 mod composer;
 mod composer_state;
 mod dialog;
@@ -2462,6 +2464,7 @@ impl App {
                 }
                 let (mut info, mut search) = self.session.as_ref().map_or((false, false), |s| (s.info_open, s.search_open));
                 let was = (info, search);
+                if let Some(s) = &self.session { invite_account(ui, s, t); }
                 room_head(ui, t, self.session.as_mut(), scope.as_ref(), state, has_room, false, single, (&mut info, &mut search));
                 if let Some(s) = self.session.as_mut().filter(|_| (info, search) != was) { (s.info_open, s.search_open) = (info, search); }
             });
@@ -2607,8 +2610,9 @@ impl App {
             let can_verify = s.verification.as_ref().is_some_and(|v| v.can_begin());
             let picture = s.profile_picture(profile.avatar.as_deref());
             let copy_json = info::user_copy(s.developer, &id, Some(&profile), rights.as_ref(), s.presence.get(&id).and_then(|(_, x)| *x));
+            let who = list::AccountMark::of(s);
             let below = composer_height(ui.ctx());
-            layout::side_panel(ui, "member", (!single).then_some(300.), below, |ui, width, _| { dir::panel_end("member").exact_size(width).resizable(false).show_separator_line(false).frame(bar(t)).show(ui, |ui| dir::scope(ui, |ui| flip = info::card(ui, &id, s.statuses.get(&id).map(String::as_str), &profile, rights.as_ref(), load_failed, failed, busy, s.new_failed, me, can_verify, &picture, &mut action, &mut self.confirm, &mut moderation, &mut close, copy_json.as_deref(), t))); });
+            layout::side_panel(ui, "member", (!single).then_some(300.), below, |ui, width, _| { dir::panel_end("member").exact_size(width).resizable(false).show_separator_line(false).frame(bar(t)).show(ui, |ui| dir::scope(ui, |ui| flip = info::card(ui, &id, s.statuses.get(&id).map(String::as_str), &profile, rights.as_ref(), load_failed, failed, busy, s.new_failed, me, can_verify, &picture, &mut action, &mut self.confirm, &mut moderation, &mut close, copy_json.as_deref(), &who, t))); });
             match action {
                 Some(info::ProfileAction::Message) => s.start_dm(id.clone()),
                 Some(info::ProfileAction::Mention) => {
@@ -3454,9 +3458,17 @@ impl App {
 }
 
 /// Local conversations and server users use the same search models as the GPUI switcher.
+/// The header of a pending invitation (or request) names the account that will enter, before the room.
+fn invite_account(ui: &mut egui::Ui, s: &Session, t: &DesignTokens) {
+    if s.sidebar.selected_invite().is_some() {
+        list::AccountMark::of(s).title(ui, t);
+    }
+}
+
 fn quick_search(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
     use matrix_desktop::quick_search::{Entry, Index};
     use matrix_engine::operations::SearchState;
+    let who = list::AccountMark::of(s);
     let rooms = s.sidebar.rooms();
     let count = rooms.len() as u64;
     let index = Index::new(rooms.iter().enumerate().filter(|(_, r)| !r.info.is_space && !r.info.pending()).map(|(i, r)| Entry::from_room(r, count - i as u64)));
@@ -3485,7 +3497,7 @@ fn quick_search(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
     let mut closed = false;
     let dismissed = page::show(ctx, "quick-search", t, |ui| {
         if !layout::compact(ui.ctx()) { ui.set_width(crate::dir::fit(ui, 360.)); }
-        closed = page::head(ui, i18n::t("Search"), i18n::t("Close"), t, |_| {});
+        closed = page::head_for(ui, Some(&who), i18n::t("Search"), i18n::t("Close"), t, |_| {});
         let width = ui.available_width();
         let field = metrics::search_as(ui, Some(egui::Id::unique("quick-search-field")), [width, metrics::button()], &mut s.new_term, i18n::t("Search"));
         if field.changed() {

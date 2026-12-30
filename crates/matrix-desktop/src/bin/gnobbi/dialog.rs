@@ -12,7 +12,12 @@ const FOOT: &str = "dialog-foot";
 
 /// True when the user closed it (X or Esc; only with `closable`). A click outside does not: it would throw away what was typed.
 pub fn show(ctx: &egui::Context, id: &str, title: &str, order: egui::Order, closable: bool, body: impl FnOnce(&mut egui::Ui)) -> bool {
-    show_wide(ctx, id, title, order, closable, CARD, body)
+    window(ctx, id, title, None, order, closable, body)
+}
+
+/// [`show`] with the picture of the acting account before the title (windows that join or start a chat).
+pub fn show_for(ctx: &egui::Context, id: &str, title: &str, account: (&crate::list::AccountMark, &DesignTokens), order: egui::Order, closable: bool, body: impl FnOnce(&mut egui::Ui)) -> bool {
+    window(ctx, id, title, Some(account), order, closable, body)
 }
 
 /// Whether a phone page of this module was up this frame or the one before: what floats over the chat stays away.
@@ -21,8 +26,7 @@ pub fn page_open(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp::<u64>(egui::Id::new(PAGE))).is_some_and(|at| at + 1 >= now)
 }
 
-/// [`show`] with its own card width (the phone page is as wide as the screen anyway).
-pub fn show_wide(ctx: &egui::Context, id: &str, title: &str, order: egui::Order, closable: bool, card: f32, body: impl FnOnce(&mut egui::Ui)) -> bool {
+fn window(ctx: &egui::Context, id: &str, title: &str, account: Option<(&crate::list::AccountMark, &DesignTokens)>, order: egui::Order, closable: bool, body: impl FnOnce(&mut egui::Ui)) -> bool {
     let id = egui::Id::new(id);
     let page = crate::layout::compact(ctx);
     let safe = ctx.content_rect();
@@ -48,6 +52,9 @@ pub fn show_wide(ctx: &egui::Context, id: &str, title: &str, order: egui::Order,
                     if closable && page && crate::icons::button(ui, crate::icons::Icon::CaretLeft, false, i18n::t("Back")).clicked() {
                         closed = true;
                     }
+                    if let Some((a, t)) = account {
+                        a.title(ui, t);
+                    }
                     // A long single word («Wiederherstellungsschlüssel») takes the body size rather than breaking in two.
                     let m = crate::metrics::get();
                     let widest = title.split_whitespace().map(|w| ui.painter().layout_no_wrap(w.to_owned(), egui::FontId::proportional(m.title), egui::Color32::PLACEHOLDER).size().x).fold(0., f32::max);
@@ -72,7 +79,7 @@ pub fn show_wide(ctx: &egui::Context, id: &str, title: &str, order: egui::Order,
                 });
             });
         } else {
-            ui.set_width(crate::dir::fit(ui, card));
+            ui.set_width(crate::dir::fit(ui, CARD));
             content(ui, Box::new(body));
         }
     }));

@@ -156,7 +156,7 @@ fn member_card(ui: &mut egui::Ui, s: &mut crate::session::Session, w: &mut ChatW
     let picture = s.profile_picture(profile.avatar.as_deref());
     let copy_json = crate::info::user_copy(s.developer, &id, Some(&profile), rights.as_ref(), s.presence.get(&id).and_then(|(_, x)| *x));
     crate::layout::side_panel(ui, "member", Some(300.), 0., |ui, width, _| { crate::dir::panel_end("member").exact_size(width).resizable(false).show_separator_line(false).frame(crate::bar(t)).show(ui, |ui| crate::dir::scope(ui, |ui| {
-        flip = crate::info::card(ui, &id, s.statuses.get(&id).map(String::as_str), &profile, rights.as_ref(), s.profile_failed, s.moderation_failed, s.moderating, s.new_failed, id == s.user, false, &picture, &mut action, &mut w.confirm, &mut moderation, &mut close, copy_json.as_deref(), t);
+        flip = crate::info::card(ui, &id, s.statuses.get(&id).map(String::as_str), &profile, rights.as_ref(), s.profile_failed, s.moderation_failed, s.moderating, s.new_failed, id == s.user, false, &picture, &mut action, &mut w.confirm, &mut moderation, &mut close, copy_json.as_deref(), &crate::list::AccountMark::of(s), t);
     })); });
     match action {
         Some(ProfileAction::Message) => s.start_dm(id.clone()),

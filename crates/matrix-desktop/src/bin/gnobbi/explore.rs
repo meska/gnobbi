@@ -309,11 +309,11 @@ fn panel(ui: &mut egui::Ui, e: &mut Explore, t: &DesignTokens, no_request: bool,
 }
 
 /// The shell around the panel: a full page in one column, a card on a wide window. True when the user closed it.
-fn window(ctx: &egui::Context, t: &DesignTokens, body: impl FnOnce(&mut egui::Ui)) -> bool {
+fn window(ctx: &egui::Context, who: &crate::list::AccountMark, t: &DesignTokens, body: impl FnOnce(&mut egui::Ui)) -> bool {
     let mut closed = false;
     let dismissed = crate::page::show(ctx, "explore", t, |ui| {
         let mut content = |ui: &mut egui::Ui| {
-            closed = crate::page::head(ui, i18n::t("Explore public rooms"), i18n::t("Close"), t, |_| {});
+            closed = crate::page::head_for(ui, Some(who), i18n::t("Explore public rooms"), i18n::t("Close"), t, |_| {});
             ui.add_space(8.);
             body(ui);
         };
@@ -345,7 +345,7 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens, dirs: Option
     let mut click: Option<(DirectoryRoom, Action)> = None;
     let mut more = false;
     let mut add = false;
-    let closed = window(ctx, t, |ui| {
+    let closed = window(ctx, &crate::list::AccountMark::of(s), t, |ui| {
         add = panel(ui, &mut e, t, request.is_none(), |ui, e| {
             let line = |ui: &mut egui::Ui, text: &str, color: u32| {
                 ui.label(egui::RichText::new(text).color(rgb(color)));
@@ -1089,7 +1089,8 @@ mod tests {
         let (mut list, mut asked) = (0., None);
         let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)), events, ..Default::default() };
         let mut out = ctx.run_ui(input, |ui| {
-            window(ui.ctx(), &matrix_desktop::DARK, |ui| {
+            let who = crate::list::AccountMark::test("Marta");
+            window(ui.ctx(), &who, &matrix_desktop::DARK, |ui| {
                 panel(ui, &mut e, &matrix_desktop::DARK, false, |ui, _| {
                     if rows == 0 {
                         ui.label("Searching");

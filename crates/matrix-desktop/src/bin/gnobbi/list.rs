@@ -362,6 +362,8 @@ pub fn leave_modal(ctx: &egui::Context, session: &mut crate::session::Session) {
     }
 }
 
+const TITLE_MARK: f32 = 24.;
+
 /// The account a row of the merged list belongs to: its picture and initial, and its name for screen readers.
 pub(crate) struct AccountMark {
     pub avatar: crate::avatar::Avatar,
@@ -373,6 +375,18 @@ impl AccountMark {
     pub(crate) fn of(owner: &crate::session::Session) -> Self {
         let who = if owner.account_name.is_empty() { &owner.user } else { &owner.account_name };
         Self { avatar: owner.own_avatar(), initial: who.trim_start_matches('@').chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_else(|| "?".to_owned()), name: who.clone() }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test(name: &str) -> Self {
+        Self { avatar: crate::avatar::Avatar::Missing, initial: name.chars().take(1).collect(), name: name.to_owned() }
+    }
+
+    /// Before the title of a window that joins or starts a chat: the account that will do it, named for screen readers.
+    pub(crate) fn title(&self, ui: &mut egui::Ui, t: &DesignTokens) {
+        let (r, resp) = ui.allocate_exact_size(egui::Vec2::splat(TITLE_MARK), egui::Sense::hover());
+        crate::avatar::paint(ui, r.center(), TITLE_MARK, rgb(crate::AVATAR), &self.avatar, &self.initial, 11., rgb(t.on_accent));
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Image, true, &self.name));
     }
 
     /// The small picture at `o`, the lower corner of a 40 pt avatar; a ring in the row's colour keeps it apart from that one.

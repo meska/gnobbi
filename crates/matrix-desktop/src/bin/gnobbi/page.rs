@@ -7,6 +7,11 @@ use matrix_desktop::{DesignTokens, i18n};
 /// One column: «‹» before the title. Wide: an X (named `close`) at the end. `trailing` sits at the end too.
 /// True when the «‹» or the X was clicked.
 pub fn head(ui: &mut egui::Ui, title: &str, close: &str, t: &DesignTokens, trailing: impl FnOnce(&mut egui::Ui)) -> bool {
+    head_for(ui, None, title, close, t, trailing)
+}
+
+/// [`head`] with the picture of the acting `account` before the title (windows that join or start a chat).
+pub fn head_for(ui: &mut egui::Ui, account: Option<&crate::list::AccountMark>, title: &str, close: &str, t: &DesignTokens, trailing: impl FnOnce(&mut egui::Ui)) -> bool {
     let compact = crate::layout::compact(ui.ctx());
     let mut closed = false;
     ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), crate::metrics::button()), crate::dir::row(Align::Center), |ui| {
@@ -19,6 +24,9 @@ pub fn head(ui: &mut egui::Ui, title: &str, close: &str, t: &DesignTokens, trail
             }
             trailing(ui);
             ui.with_layout(crate::dir::row(Align::Center), |ui| {
+                if let Some(a) = account {
+                    a.title(ui, t);
+                }
                 ui.add(egui::Label::new(egui::RichText::new(title).size(crate::metrics::get().title).strong().color(rgb(t.text))).truncate().selectable(false));
             });
         });

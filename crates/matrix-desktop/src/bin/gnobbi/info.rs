@@ -548,14 +548,15 @@ pub enum ProfileAction { Message, Mention, Verify, ReadReceipt, Picture }
 const PICTURE: f32 = 104.;
 
 /// A member's card; returns the new ignore state when flipped.
-pub fn card(ui: &mut egui::Ui, id: &str, status: Option<&str>, p: &matrix_engine::operations::UserProfile, rights: Option<&matrix_engine::operations::MemberRights>, load_failed: bool, failed: bool, busy: bool, dm_failed: bool, me: bool, can_verify: bool, picture: &crate::avatar::Avatar, action: &mut Option<ProfileAction>, confirm: &mut Option<&'static str>, moderation: &mut Option<matrix_engine::operations::Moderation>, close: &mut bool, copy_json: Option<&str>, t: &DesignTokens) -> Option<bool> {
+pub fn card(ui: &mut egui::Ui, id: &str, status: Option<&str>, p: &matrix_engine::operations::UserProfile, rights: Option<&matrix_engine::operations::MemberRights>, load_failed: bool, failed: bool, busy: bool, dm_failed: bool, me: bool, can_verify: bool, picture: &crate::avatar::Avatar, action: &mut Option<ProfileAction>, confirm: &mut Option<&'static str>, moderation: &mut Option<matrix_engine::operations::Moderation>, close: &mut bool, copy_json: Option<&str>, who: &crate::list::AccountMark, t: &DesignTokens) -> Option<bool> {
     let mut flip = None;
     ui.add_space(16.);
     ui.horizontal(|ui| {
         ui.add_space(f32::from(crate::metrics::BAR_MARGIN));
         ui.vertical(|ui| {
             ui.set_max_width(ui.available_width() - f32::from(crate::metrics::BAR_MARGIN));
-            *close |= crate::page::head(ui, "", i18n::t("Close card"), t, |_| {});
+            // «Message» starts a chat from here: say with which account. Nothing to start on one's own card.
+            *close |= crate::page::head_for(ui, Some(who).filter(|_| !me), "", i18n::t("Close card"), t, |_| {});
         });
     });
     ui.horizontal(|ui| {
@@ -1334,7 +1335,7 @@ mod developer_tests {
                     super::show(ui, &room, None, false, None, None, "@me:t", None, &mut view, (&mut status, 0), false, on.then_some(Some(&cache)), &Default::default(), None, &tokens);
                 } else {
                     let (mut action, mut confirm, mut moderation, mut close) = (None, None, None, false);
-                    super::card(ui, "@a:t", None, &profile, None, false, false, false, false, false, false, &crate::avatar::Avatar::Missing, &mut action, &mut confirm, &mut moderation, &mut close, json.as_deref(), &tokens);
+                    super::card(ui, "@a:t", None, &profile, None, false, false, false, false, false, false, &crate::avatar::Avatar::Missing, &mut action, &mut confirm, &mut moderation, &mut close, json.as_deref(), &crate::list::AccountMark::test("Marta"), &tokens);
                 }
             });
             out.textures_delta.clear();
@@ -1362,7 +1363,7 @@ mod developer_tests {
                         super::show(ui, &room, None, false, None, None, "@me:t", Some(&phrase), &mut view, (&mut status, 0), false, None, &Default::default(), None, &tokens);
                     } else {
                         let (mut action, mut confirm, mut moderation, mut close) = (None, None, None, false);
-                        super::card(ui, "@a:t", Some(&phrase), &profile, None, false, false, false, false, false, false, &crate::avatar::Avatar::Missing, &mut action, &mut confirm, &mut moderation, &mut close, None, &tokens);
+                        super::card(ui, "@a:t", Some(&phrase), &profile, None, false, false, false, false, false, false, &crate::avatar::Avatar::Missing, &mut action, &mut confirm, &mut moderation, &mut close, None, &crate::list::AccountMark::test("Marta"), &tokens);
                     }
                 });
                 out.textures_delta.clear();
@@ -1387,7 +1388,7 @@ mod developer_tests {
         let ctx = crate::icons::test_context();
         let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300., 900.))), ..Default::default() }, |ui| {
             let (mut action, mut confirm, mut moderation, mut close) = (None, None, None, false);
-            super::card(ui, "@a:t", None, &p, None, true, false, false, false, false, false, &crate::avatar::Avatar::Missing, &mut action, &mut confirm, &mut moderation, &mut close, None, &matrix_desktop::Theme::Dark.tokens());
+            super::card(ui, "@a:t", None, &p, None, true, false, false, false, false, false, &crate::avatar::Avatar::Missing, &mut action, &mut confirm, &mut moderation, &mut close, None, &crate::list::AccountMark::test("Marta"), &matrix_desktop::Theme::Dark.tokens());
         });
         out.textures_delta.clear();
         let painted: Vec<_> = out.shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some(t.galley.text().to_owned()) } else { None }).collect();

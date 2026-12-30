@@ -70,7 +70,8 @@ pub fn show(ctx: &egui::Context, s: &mut Session, form: &mut Form, t: &matrix_de
             Some(j) => form.joining = j.is_running(),
         }
     }
-    let closed = crate::dialog::show(ctx, "new-chat", i18n::t("New chat"), egui::Order::Foreground, true, |ui| {
+    let who = crate::list::AccountMark::of(s);
+    let closed = crate::dialog::show_for(ctx, "new-chat", i18n::t("New chat"), (&who, t), egui::Order::Foreground, true, |ui| {
         tabs(ui, &mut form.tab);
         ui.separator();
         match form.tab {
