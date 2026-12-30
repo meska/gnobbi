@@ -1467,6 +1467,8 @@ impl App {
         #[cfg(debug_assertions)]
         about::demo(&ctx, &t);
         #[cfg(debug_assertions)]
+        gnome_offer::demo(&ctx, &t);
+        #[cfg(debug_assertions)]
         password::demo(&ctx, &t);
         #[cfg(debug_assertions)]
         poll::demo(&ctx, chat_background(&t), &t);
