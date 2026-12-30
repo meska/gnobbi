@@ -235,6 +235,14 @@ impl AccountKeychain {
         }
     }
 
+    #[cfg(target_os = "ios")]
+    /// The passphrase of the store in `path` (`.../account-<worker>`), found the way the share extension finds it: what the app
+    /// seals with it, the extension opens.
+    pub fn store_passphrase(&self, path: &std::path::Path, worker: AccountId) -> Option<zeroize::Zeroizing<String>> {
+        let value = crate::signin::ios_profile_item(path).and_then(|name| self.find(&name).ok()).or_else(|| self.find(&Self::name(worker)).ok())?;
+        std::str::from_utf8(&value).ok().map(|s| zeroize::Zeroizing::new(s.to_owned()))
+    }
+
     pub fn delete_profile_store(&self, path: &std::path::Path) -> Result<(), VaultError> {
         let name = crate::signin::ios_profile_item(path).ok_or(VaultError::Unavailable)?;
         self.delete_named(&name)
