@@ -2,6 +2,7 @@
 
 ## Non ancora rilasciato
 - Chiamate: se il collegamento non riesce entro 30 secondi la chiamata si chiude con «Chiamata non riuscita» invece di restare su «Connessione…»; riagganciare durante il collegamento ha effetto subito e libera il microfono.
+- iPhone e iPad: «Gnobbi» compare nel foglio Condividi di Foto, File e delle altre app; si sceglie la chat, si aggiunge una didascalia e si invia senza aprire l’app. Le foto oltre 10 MB partono ridotte; gli altri file oltre 10 MB sono rifiutati con un avviso.
 - iPhone e Android: password, passphrase e chiave di recupero arrivano identiche come scritte o incollate, anche con «Mostra password»; niente autocorrezione né maiuscole automatiche anche per e-mail, server, indirizzi e identificativi.
 - Link a utenti e stanze: nella descrizione della stanza si legge la destinazione, non il testo scelto da chi scrive; i nomi molto lunghi sono tagliati, le stanze a cui si è solo invitati compaiono con l’identificativo e l’avatar della pill resta sulla riga del nome.
 - Su telefono, «Membri» di uno spazio: l’elenco arriva fino alla tastiera o al fondo dello schermo; prima si fermava a metà pagina con una riga tagliata.
