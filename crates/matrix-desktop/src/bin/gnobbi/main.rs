@@ -4196,7 +4196,7 @@ fn main() -> eframe::Result {
     }
     init_tracing(dirs.as_ref().map(|d| d.data.as_path()));
     // iOS: an ambiguous migration must never fall back to a different store.
-    #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
+    #[cfg(target_os = "ios")]
     if let Some(d) = &mut dirs
         && d.data != d.config
     {

@@ -11,7 +11,8 @@ import os
 private let group = "group.net.meskatech.gnobbi"
 private let keychainService = "gnobbi.sdk-protection-v1"
 private let log = Logger(subsystem: "net.meskatech.gnobbi.share", category: "share")
-/// The Rust side holds a file whole in memory (about 4.5x its size, measured on the simulator): above this the file is skipped (counted in `skipped`); the Rust side refuses it too.
+/// The Rust side holds a file whole in memory (about 4.5x its size, measured on the simulator): above this a photo is sent reduced (see `reduce`),
+/// any other file is skipped (counted in `skipped`); the Rust side refuses it too.
 private let maxBytes = 10 * 1024 * 1024
 private let maxItems = 10
 
@@ -193,14 +194,17 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
                 var item: Item?
                 p.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, _ in
                     defer { sem.signal() }
-                    guard let url else { return }
-                    guard ((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? Int.max) <= maxBytes else { return }
-                    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-                    let dst = dir.appendingPathComponent(url.lastPathComponent)
-                    guard (try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)) != nil,
-                          (try? FileManager.default.copyItem(at: url, to: dst)) != nil else { return }
+                    guard let url, let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize else { return }
                     let img = type.conforms(to: .image)
-                    item = Item(url: dst, name: url.lastPathComponent, mime: type.preferredMIMEType ?? UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream",
+                    // A GIF would lose its animation: it is skipped like any other file.
+                    let shrink = size > maxBytes && img && !type.conforms(to: .gif)
+                    guard size <= maxBytes || shrink else { return }
+                    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                    let name = shrink ? url.deletingPathExtension().lastPathComponent + ".jpg" : url.lastPathComponent
+                    let dst = dir.appendingPathComponent(name)
+                    guard (try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)) != nil,
+                          shrink ? Self.reduce(url, to: dst) : (try? FileManager.default.copyItem(at: url, to: dst)) != nil else { try? FileManager.default.removeItem(at: dir); return }
+                    item = Item(url: dst, name: name, mime: shrink ? "image/jpeg" : type.preferredMIMEType ?? UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream",
                                 thumb: img ? Self.thumbnail(dst) : nil, symbol: type.conforms(to: .movie) ? "film" : "doc")
                 }
                 sem.wait()
@@ -215,6 +219,18 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         let types = p.registeredTypeIdentifiers.compactMap { UTType($0) }
         return types.first { $0.conforms(to: .image) } ?? types.first { $0.conforms(to: .movie) }
             ?? types.first { $0.conforms(to: .data) && !$0.conforms(to: .url) && !$0.conforms(to: .text) || $0.conforms(to: .plainText) }
+    }
+
+    /// A photo above the cap goes out as a JPEG of at most 4096 px. The source is subsampled while decoding: a 48 MP picture never sits whole in memory.
+    private static func reduce(_ url: URL, to dst: URL) -> Bool {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+              let w = props[kCGImagePropertyPixelWidth] as? Int, let h = props[kCGImagePropertyPixelHeight] as? Int,
+              let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+                                                                    kCGImageSourceSubsampleFactor: max(w, h) > 6000 ? 2 : 1, kCGImageSourceThumbnailMaxPixelSize: 4096] as CFDictionary),
+              let out = CGImageDestinationCreateWithURL(dst as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else { return false }
+        CGImageDestinationAddImage(out, cg, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
+        return CGImageDestinationFinalize(out) && ((try? dst.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? Int.max) <= maxBytes
     }
 
     private static func thumbnail(_ url: URL) -> UIImage? {

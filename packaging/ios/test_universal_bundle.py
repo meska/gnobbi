@@ -32,8 +32,9 @@ class UniversalBundleTest(unittest.TestCase):
                 self.assertRegex(text, rf'(?m)^"{key}" = ".+";$')
 
     def test_extension_matches_app_families(self):
-        with (HERE / "nse/Info.plist").open("rb") as f:
-            self.assertEqual(plistlib.load(f)["UIDeviceFamily"], [1, 2])
+        for ext in ("nse", "share"):
+            with self.subTest(name=ext), (HERE / ext / "Info.plist").open("rb") as f:
+                self.assertEqual(plistlib.load(f)["UIDeviceFamily"], [1, 2])
 
 
 if __name__ == "__main__":

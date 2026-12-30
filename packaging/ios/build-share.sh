@@ -1,8 +1,8 @@
 #!/bin/sh
 # Unsigned GnobbiShare.appex (share extension): Rust core (crates/gnobbi-share, with crates/gnobbi-nse) + thin Swift shell (packaging/ios/share).
-# No Xcode project (like the app: packaging/ios/bundle-*.sh). Signing and embedding in PlugIns are separate steps: bundle-*.sh embeds only the NSE (GNOBBI_NSE_APPEX), nothing yet embeds this appex.
+# No Xcode project (like the app: packaging/ios/bundle-*.sh). Signing and embedding in PlugIns are separate steps: bundle-*.sh embeds it when GNOBBI_SHARE_APPEX is set.
 # Usage (macOS with Rust + Xcode): packaging/ios/build-share.sh [target-dir] [device|sim]   -> target-dir/ios-share/<device|sim>/GnobbiShare.appex
-# Env: GNOBBI_SHARE_ENT (sim only: entitlements plist put in a __TEXT section, the way the simulator reads them), GNOBBI_BUILD (CFBundleVersion, default = commit count), GNOBBI_VERSION (default 1.0): must equal the app's, the signer checks.
+# Env: GNOBBI_SHARE_ENT (sim only: entitlements plist put in a __TEXT section, the way the simulator reads them; default sim.entitlements), GNOBBI_BUILD (CFBundleVersion, default = commit count), GNOBBI_VERSION (default 1.0): must equal the app's, the signer checks.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../.." && pwd)
 t=${1:-target}; kind=${2:-device}
@@ -15,6 +15,8 @@ esac
 # same deployment target as the app (the rustc default lacks ___chkstk_darwin for aws-lc)
 IPHONEOS_DEPLOYMENT_TARGET=17.0 CARGO_TARGET_DIR=$t cargo build --locked --profile dist-ios -p gnobbi-share --target $triple
 out=$t/ios-share/$kind; appex=$out/GnobbiShare.appex; rm -rf "$out"; mkdir -p "$appex"
+# The simulator appex needs the App Group and the app's keychain group: by default the app's own simulator entitlements.
+[ $kind = device ] || GNOBBI_SHARE_ENT=${GNOBBI_SHARE_ENT:-$here/sim.entitlements}
 entflags=; [ -z "${GNOBBI_SHARE_ENT:-}" ] || entflags="-Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker $GNOBBI_SHARE_ENT"
 sdkpath=$(xcrun --sdk $sdk --show-sdk-path)
 xcrun swiftc -O -target $swift_target -sdk "$sdkpath" -module-name GnobbiShare -parse-as-library -application-extension \

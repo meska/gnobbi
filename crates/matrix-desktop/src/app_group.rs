@@ -9,7 +9,7 @@ pub const GROUP: &str = "group.net.meskatech.gnobbi";
 const STORES: [&str; 2] = ["accounts", "profile"];
 
 /// The group container, if this build is entitled to it (a build without the App Group gets None: nothing moves).
-#[cfg(all(target_os = "ios", not(target_abi = "sim")))]
+#[cfg(target_os = "ios")]
 pub fn container() -> Option<PathBuf> {
     use objc2_foundation::{NSFileManager, NSString};
     let url = NSFileManager::defaultManager().containerURLForSecurityApplicationGroupIdentifier(&NSString::from_str(GROUP))?;
@@ -17,7 +17,7 @@ pub fn container() -> Option<PathBuf> {
 }
 
 /// Where `AppDirs::data` goes when the group exists.
-#[cfg(all(target_os = "ios", not(target_abi = "sim")))]
+#[cfg(target_os = "ios")]
 pub fn data_dir() -> Option<PathBuf> {
     Some(container()?.join("Library").join("Application Support").join("Gnobbi"))
 }
