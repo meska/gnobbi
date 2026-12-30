@@ -252,9 +252,9 @@ fn publish_share_index(data: &std::path::Path, accounts: &[(&Session, &std::path
         info: matrix_engine::RoomInfo { last_event_ts: r.info.last_event_ts, dm_user_id: r.info.dm_user_id.clone(), invited: r.info.invited, knocked: r.info.knocked, is_space: r.info.is_space, ..Default::default() },
     }).collect()).collect();
     let tags: Vec<Option<String>> = accounts.iter().map(|(s, root)| suggestions::tag(data, root, s)).collect();
-    let index: Vec<_> = accounts.iter().zip(&rooms).zip(&tags).filter_map(|(((s, _), rooms), tag)| Some(gnobbi_share::IndexAccount { tag: tag.as_deref()?, label: &s.account_name, rooms, loaded: !rooms.is_empty() || s.left_any })).collect();
+    let index: Vec<_> = accounts.iter().zip(&rooms).zip(&tags).filter_map(|(((s, _), rooms), tag)| Some(gnobbi_share::IndexAccount { tag: tag.as_deref()?, label: &s.account_name, rooms, loaded: s.room_list_arrived() })).collect();
     match gnobbi_share::write_index(data, &index, suggest) {
-        Ok(gone) if suggest => suggestions::forget(&gone),
+        Ok(Some(gone)) if suggest => suggestions::forget(&gone),
         Ok(_) => suggestions::forget_all(),
         Err(e) => {
             eprintln!("share index: {e}");
@@ -284,9 +284,9 @@ struct App {
     merged_open: Option<(usize, matrix_domain::RoomScope)>,
     /// A message of another account chosen in the merged list's «Messaggi».
     merged_hit: Option<(usize, matrix_engine::operations::MessageHit)>,
-    /// iOS: what the share extension's room index was last written for (sidebar revision, catalog id and suggestions on, per account).
+    /// iOS: what the share extension's room index was last written for (sidebar revision, list arrived, account name, catalog id and suggestions on, per account).
     #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
-    share_key: Vec<(u64, Option<u64>, bool)>,
+    share_key: Vec<(u64, bool, String, Option<u64>, bool)>,
     trust: Option<Vec<u8>>,
     /// A parked account to bring forward at the end of the frame (a click on one of its notifications).
     wake: Option<usize>,
@@ -1024,7 +1024,8 @@ impl eframe::App for App {
                 let all: Vec<_> = std::iter::once((&*session, self.root.as_path())).chain(self.parked.iter().map(|p| (&p.session, p.root.as_path()))).collect();
                 // Previews or notifications hidden: nothing is suggested, and what was is deleted.
                 let suggest = self.prefs.notifications && self.prefs.message_preview;
-                let key: Vec<_> = all.iter().map(|(s, _)| (s.sidebar.revision(), s.catalog_id.map(|c| c.as_u64()), suggest)).collect();
+                // An empty list arrives without a revision change, the account's name after the rooms of the cache.
+                let key: Vec<_> = all.iter().map(|(s, _)| (s.sidebar.revision(), s.room_list_arrived(), s.account_name.clone(), s.catalog_id.map(|c| c.as_u64()), suggest)).collect();
                 if key != self.share_key {
                     publish_share_index(&d.data, &all, suggest);
                     self.share_key = key;

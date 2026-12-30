@@ -30,7 +30,8 @@ pub fn sent(data: &Path, root: &Path, s: &Session, scope: &matrix_domain::RoomSc
         let png = picture.and_then(|rx| notification_avatar::wait(&rx, notification_avatar::WAIT)).and_then(|a| notification_avatar::png(&a));
         // Asked again: hidden, left or signed out while the picture was on its way.
         if let Some(chat) = suggestion(&data, &tag, &room) {
-            donate(&chat, png.as_deref());
+            // A plain thread has no pool: the autoreleased image would leak.
+            objc2::rc::autoreleasepool(|_| donate(&chat, png.as_deref()));
         }
     });
 }

@@ -6310,6 +6310,12 @@ const TAP_SYNC_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 /// A tapped notification and the check of a link's event give up after this.
 const LINK_LIMIT: std::time::Duration = std::time::Duration::from_secs(45);
 impl Session {
+    /// The room list is the truth, also when empty: the share index may drop what it no longer lists (main.rs).
+    #[cfg(any(test, target_os = "ios"))]
+    pub(crate) fn room_list_arrived(&self) -> bool {
+        !self.sidebar.rooms().is_empty() || self.left_any || self.sync == Some(RoomSyncStatus::Ready)
+    }
+
     /// Time left until the link's jump hits `LINK_LIMIT` (the repaint that lets the error line out on an idle UI).
     pub(crate) fn link_wake(&self) -> Option<std::time::Duration> {
         self.link_started.map(|t| LINK_LIMIT.saturating_sub(t.elapsed()))
@@ -9349,6 +9355,20 @@ mod leave_tests {
         assert!(!s.left_any);
         s.handle_result(OperationResult::RoomLeft { scope: bots(), result: Ok(()) });
         assert!(s.left_any);
+    }
+
+    #[test]
+    fn an_empty_room_list_counts_as_arrived_only_once_the_sync_delivered_it() {
+        let mut s = session();
+        s.sidebar = matrix_desktop::Sidebar::connected(matrix_domain::AccountId::new(1));
+        for pending in [None, Some(RoomSyncStatus::Connecting), Some(RoomSyncStatus::SyncFailed)] {
+            s.sync = pending;
+            assert!(!s.room_list_arrived(), "app start: what was published stays");
+        }
+        // The last room was left from another device: nothing local says so.
+        s.sync = Some(RoomSyncStatus::Ready);
+        assert!(!s.left_any);
+        assert!(s.room_list_arrived());
     }
 
     #[test]

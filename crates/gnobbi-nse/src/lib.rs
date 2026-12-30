@@ -810,7 +810,9 @@ pub unsafe extern "C" fn gnobbi_nse_fetch(
         Ok(Ok((o, picture, group))) => {
             let mut json = push_json(&o, Path::new(&dir));
             json["conversation"] = suggest::conversation_id(&tag, &room).into();
-            if let Some(s) = suggestion {
+            // Asked again: the fetch takes seconds, and the app may have withdrawn the chat meanwhile (left, signed out, hidden).
+            // What is left open is the instant until the shell donates.
+            if let Some(s) = suggest::suggestion(Path::new(&dir), &tag, &room) {
                 json["suggest"] = json!({"name": s.name, "group": s.dm.is_none()});
             }
             unsafe {

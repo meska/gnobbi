@@ -29,8 +29,9 @@ pub struct IndexAccount<'a> {
 
 /// Publishes the index (all accounts, replacing the old file; a rename, so a reader never sees half of it). An account that is
 /// signed in but not there yet (missing, or not `loaded`) keeps what was published. `suggest`: previews and notifications are shown.
-/// Returns the conversation identifiers that may no longer be suggested: their donations must be deleted.
-pub fn write_index(dir: &Path, accounts: &[IndexAccount], suggest: bool) -> io::Result<Vec<String>> {
+/// Returns the conversation identifiers that may no longer be suggested: their donations must be deleted. None = there was no
+/// index of this format to compare with (older versions donated under no group): every donation must be deleted.
+pub fn write_index(dir: &Path, accounts: &[IndexAccount], suggest: bool) -> io::Result<Option<Vec<String>>> {
     let old: Value = std::fs::read(dir.join(INDEX_FILE)).ok().and_then(|b| serde_json::from_slice(&b).ok()).filter(|v: &Value| v["version"] == VERSION).unwrap_or_default();
     let published = old["accounts"].as_array().map(Vec::as_slice).unwrap_or_default();
     let mut list: Vec<Value> = accounts
@@ -56,7 +57,7 @@ pub fn write_index(dir: &Path, accounts: &[IndexAccount], suggest: bool) -> io::
     std::fs::write(&tmp, new.to_string())?;
     std::fs::rename(tmp, dir.join(INDEX_FILE))?;
     let kept = suggestable(&new);
-    Ok(suggestable(&old).into_iter().filter(|id| !kept.contains(id)).collect())
+    Ok(old.get("suggest").map(|_| suggestable(&old).into_iter().filter(|id| !kept.contains(id)).collect()))
 }
 
 fn suggestable(index: &Value) -> HashSet<String> {
@@ -213,8 +214,12 @@ mod tests {
         let account = |tag, rooms, loaded| IndexAccount { tag, label: "l", rooms, loaded };
         let id = |tag, n: &str| suggest::conversation_id(tag, &format!("!{n}:t.invalid"));
         let sorted = |mut v: Vec<String>| { v.sort(); v };
-        let publish = |accounts: &[IndexAccount], on| sorted(write_index(&dir, accounts, on).unwrap());
+        let publish = |accounts: &[IndexAccount], on| sorted(write_index(&dir, accounts, on).unwrap().expect("an index of this format"));
 
+        // No index yet, or one of a version that donated without groups: what it donated cannot be listed, so everything goes.
+        assert_eq!(write_index(&dir, &[account(a, &two, true)], true).unwrap(), None);
+        std::fs::write(dir.join(INDEX_FILE), r#"{"version":1,"accounts":[]}"#).unwrap();
+        assert_eq!(write_index(&dir, &[account(a, &two, true)], true).unwrap(), None);
         assert!(publish(&[account(a, &two, true), account(b, &one, true)], true).is_empty());
         // Left room.
         assert_eq!(publish(&[account(a, &two[..1], true), account(b, &one, true)], true), [id(a, "2")]);

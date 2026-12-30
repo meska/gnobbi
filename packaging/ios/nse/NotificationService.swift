@@ -141,8 +141,12 @@ final class NotificationService: UNNotificationServiceExtension {
         let intent = INSendMessageIntent(recipients: nil, outgoingMessageType: .outgoingMessageText, content: nil,
                                          speakableGroupName: group.map { INSpeakableString(spokenPhrase: $0) },
                                          conversationIdentifier: conversation, serviceName: nil, sender: sender, attachments: nil)
-        if suggest != nil {
-            donate(intent, conversation: conversation, direction: .incoming, image: roomPicture, log: log)
+        // The donation has its own intent: the system reads the chat's name and picture from the named conversation, also in a DM.
+        if let suggest, let name = suggest["name"] as? String {
+            let chat = INSendMessageIntent(recipients: nil, outgoingMessageType: .outgoingMessageText, content: nil,
+                                           speakableGroupName: INSpeakableString(spokenPhrase: name),
+                                           conversationIdentifier: conversation, serviceName: nil, sender: sender, attachments: nil)
+            donate(chat, conversation: conversation, direction: .incoming, image: suggest["group"] as? Bool == true ? roomPicture : picture, log: log)
         }
         guard picture != nil else { return nil }
         return try? content.updating(from: intent)
