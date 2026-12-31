@@ -12,6 +12,11 @@ final class Native {
         return BuildConfig.SELF_UPDATE;
     }
 
+    /** The signer check alone, right after the download; installApk repeats it. */
+    static boolean apkSigned(Context ctx, String path) {
+        return BuildConfig.SELF_UPDATE && SelfUpdate.sameSigner(ctx, new java.io.File(path));
+    }
+
     /** Verifies the signer of a staged APK and opens the system installer: one of the SelfUpdate codes. Refuses in the Play build. */
     static int installApk(Context ctx, String path) {
         return BuildConfig.SELF_UPDATE ? SelfUpdate.install(ctx, path) : SelfUpdate.UNAVAILABLE;

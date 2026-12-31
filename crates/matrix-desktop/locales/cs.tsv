@@ -634,6 +634,10 @@ call	Missed	Zmeškaný
 	{name} is in use: close other copies of Gnobbi or the antivirus, then try again	{name} se používá: zavřete ostatní kopie Gnobbi nebo antivirus a zkuste to znovu
 	Update available · {version}	Dostupná aktualizace · {version}
 	New version available · Update	Je dostupná nová verze · Aktualizovat
+	Restart to update	Restartovat a aktualizovat
+	Install update	Nainstalovat aktualizaci
+	Verifying…	Ověřování…
+	Downloading update	Stahování aktualizace
 	Update available, version {version}	Dostupná aktualizace, verze {version}
 	Updated to {version}	Aktualizováno na {version}
 	Update failed: restored {version}	Aktualizace se nezdařila: obnovena verze {version}

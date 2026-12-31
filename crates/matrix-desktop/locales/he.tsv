@@ -601,6 +601,10 @@ call	Missed	לא נענתה
 	[Message deleted]	[ההודעה נמחקה]
 	Update available · {version}	קיים עדכון · {version}
 	New version available · Update	גרסה חדשה זמינה · עדכון
+	Restart to update	הפעלה מחדש לעדכון
+	Install update	התקנת העדכון
+	Verifying…	מתבצע אימות…
+	Downloading update	העדכון בהורדה
 	Update available, version {version}	קיים עדכון, גרסה {version}
 	Update failed: error	העדכון נכשל: שגיאה
 	Update failed: restored {version}	העדכון נכשל: גרסה {version} שוחזרה

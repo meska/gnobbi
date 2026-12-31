@@ -635,6 +635,10 @@ call	Missed	Cevapsız
 	{name} is in use: close other copies of Gnobbi or the antivirus, then try again	{name} kullanımda: diğer Gnobbi kopyalarını veya antivirüsü kapatıp yeniden deneyin
 	Update available · {version}	Güncelleme var · {version}
 	New version available · Update	Yeni sürüm mevcut · Güncelle
+	Restart to update	Güncellemek için yeniden başlat
+	Install update	Güncellemeyi yükle
+	Verifying…	Doğrulanıyor…
+	Downloading update	Güncelleme indiriliyor
 	Update available, version {version}	Güncelleme var, sürüm {version}
 	Updated to {version}	{version} sürümüne güncellendi
 	Update failed: restored {version}	Güncelleme başarısız: {version} geri yüklendi

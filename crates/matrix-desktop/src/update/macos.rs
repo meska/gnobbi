@@ -163,12 +163,9 @@ pub fn install(dirs: &AppDirs, app: &Path, ready: &Ready) -> Result<(), String> 
     install_with(dirs, app, exe_name, ready, open_new)
 }
 
-/// [`install`] with the executable name and the launcher given (tests start nothing).
-pub(super) fn install_with(dirs: &AppDirs, app: &Path, exe_name: &std::ffi::OsStr, ready: &Ready, spawn: impl Fn(&Path) -> io::Result<()>) -> Result<(), String> {
+/// Mounts, copies next to `app`, checks signature and self-test: the copy to place, or one line.
+fn checked_copy(app: &Path, exe_name: &std::ffi::OsStr, ready: &Ready) -> Result<PathBuf, String> {
     let Some(name) = app.file_name() else { return Err(install::failed(crate::i18n::t("binary to update not found"))) };
-    let _lock = Lock::acquire(app)?;
-    install::refuse_pending(dirs)?;
-    install::reverify(&ready.path, ready)?;
     let new = new_of(app, ready.build);
     // Only our exact staging name, left by a crashed run.
     let _ = std::fs::remove_dir_all(&new);
@@ -179,8 +176,30 @@ pub(super) fn install_with(dirs: &AppDirs, app: &Path, exe_name: &std::ffi::OsSt
         .and_then(|()| {
             stage::self_test(&new.join("Contents/MacOS").join(exe_name), ready.build, Duration::from_secs(20))
                 .map_err(|_| install::failed(crate::i18n::t("staging cannot be verified")))
-        })
-        .and_then(|()| place_with(dirs, app, &new, ready.build, ditto, exchange, |p| std::fs::remove_dir_all(p), spawn));
+        });
+    if result.is_err() {
+        let _ = std::fs::remove_dir_all(&new);
+    }
+    result.map(|()| new)
+}
+
+/// The checks of [`install`] without installing: right after the download.
+pub fn verify(app: &Path, ready: &Ready) -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| install::message(&e))?;
+    let Some(exe_name) = exe.file_name() else { return Err(install::failed(crate::i18n::t("binary to update not found"))) };
+    let _lock = Lock::acquire(app)?;
+    let new = checked_copy(app, exe_name, ready)?;
+    let _ = std::fs::remove_dir_all(new);
+    Ok(())
+}
+
+/// [`install`] with the executable name and the launcher given (tests start nothing).
+pub(super) fn install_with(dirs: &AppDirs, app: &Path, exe_name: &std::ffi::OsStr, ready: &Ready, spawn: impl Fn(&Path) -> io::Result<()>) -> Result<(), String> {
+    let _lock = Lock::acquire(app)?;
+    install::refuse_pending(dirs)?;
+    install::reverify(&ready.path, ready)?;
+    let new = checked_copy(app, exe_name, ready)?;
+    let result = place_with(dirs, app, &new, ready.build, ditto, exchange, |p| std::fs::remove_dir_all(p), spawn);
     if result.is_err() {
         let _ = std::fs::remove_dir_all(&new);
     } else {

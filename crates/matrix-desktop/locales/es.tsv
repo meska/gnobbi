@@ -634,6 +634,10 @@ call	Missed	Perdida
 	{name} is in use: close other copies of Gnobbi or the antivirus, then try again	{name} está en uso: cierra otras copias de Gnobbi o el antivirus e inténtalo de nuevo
 	Update available · {version}	Actualización disponible · {version}
 	New version available · Update	Nueva versión disponible · Actualizar
+	Restart to update	Reiniciar para actualizar
+	Install update	Instalar actualización
+	Verifying…	Verificando…
+	Downloading update	Descargando actualización
 	Update available, version {version}	Actualización disponible, versión {version}
 	Updated to {version}	Actualizado a {version}
 	Update failed: restored {version}	Error de actualización: restaurada {version}

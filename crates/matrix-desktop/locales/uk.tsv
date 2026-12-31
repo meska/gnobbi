@@ -710,6 +710,10 @@ call	Missed	Пропущено
 # update
 	Update available · {version}	Доступне оновлення · {version}
 	New version available · Update	Доступна нова версія · Оновити
+	Restart to update	Перезапустити для оновлення
+	Install update	Установити оновлення
+	Verifying…	Перевірка…
+	Downloading update	Завантаження оновлення
 	Update available, version {version}	Доступне оновлення, версія {version}
 	Updated to {version}	Оновлено до {version}
 	Update failed: restored {version}	Не вдалося оновити: відновлено {version}

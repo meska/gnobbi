@@ -634,6 +634,10 @@ call	Missed	Nieodebrane
 	{name} is in use: close other copies of Gnobbi or the antivirus, then try again	Plik {name} jest w użyciu: zamknij inne kopie Gnobbi lub program antywirusowy i spróbuj ponownie
 	Update available · {version}	Dostępna aktualizacja · {version}
 	New version available · Update	Dostępna nowa wersja · Aktualizuj
+	Restart to update	Uruchom ponownie, aby zaktualizować
+	Install update	Zainstaluj aktualizację
+	Verifying…	Weryfikowanie…
+	Downloading update	Pobieranie aktualizacji
 	Update available, version {version}	Dostępna aktualizacja, wersja {version}
 	Updated to {version}	Zaktualizowano do {version}
 	Update failed: restored {version}	Aktualizacja nie powiodła się: przywrócono {version}

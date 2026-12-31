@@ -635,6 +635,10 @@ call	Missed	Propušten
 	{name} is in use: close other copies of Gnobbi or the antivirus, then try again	{name} je u upotrebi: zatvorite druge kopije Gnobbija ili antivirus i pokušajte ponovo
 	Update available · {version}	Dostupno ažuriranje · {version}
 	New version available · Update	Dostupna nova verzija · Ažuriraj
+	Restart to update	Ponovo pokreni za ažuriranje
+	Install update	Instaliraj ažuriranje
+	Verifying…	Provjera…
+	Downloading update	Preuzimanje ažuriranja
 	Update available, version {version}	Dostupno ažuriranje, verzija {version}
 	Updated to {version}	Ažurirano na {version}
 	Update failed: restored {version}	Ažuriranje nije uspjelo: vraćena verzija {version}

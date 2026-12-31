@@ -44,31 +44,21 @@ fn check_switch_only_on_self_updating_channels() {
 }
 
 #[test]
-fn lock_is_asked_again_after_the_download_held_through_the_install_and_unknown_means_busy() {
-    use std::{cell::RefCell, convert::Infallible, rc::Rc};
-    let postponed = "Update postponed: message not sent";
-    // `Some(true)` = the lock is granted; the lock is a token that records when it is dropped.
-    let run = |answers: Vec<bool>| {
-        let (asked, staged, installed) = (Cell::new(0), Cell::new(0), Cell::new(0));
+fn the_lock_is_held_through_the_install_and_unknown_means_busy() {
+    use std::{convert::Infallible, rc::Rc};
+    // The lock is a token that records when it is dropped.
+    struct Token(Rc<Cell<i32>>);
+    impl Drop for Token { fn drop(&mut self) { self.0.set(self.0.get() - 1) } }
+    let run = |granted: bool| {
         let (held, held_at_install) = (Rc::new(Cell::new(0)), Cell::new(None));
-        let answers = RefCell::new(answers.into_iter());
-        struct Token(Rc<Cell<i32>>);
-        impl Drop for Token { fn drop(&mut self) { self.0.set(self.0.get() - 1) } }
-        let line = update::stage_then_install(
-            || {
-                asked.set(asked.get() + 1);
-                answers.borrow_mut().next().unwrap().then(|| { held.set(held.get() + 1); Token(held.clone()) })
-            },
-            || { staged.set(staged.get() + 1); Ok(()) },
-            |()| -> Result<Infallible, String> { installed.set(installed.get() + 1); held_at_install.set(Some(held.get())); Err("Update failed: error".into()) },
+        let line = update::install_locked(
+            || granted.then(|| { held.set(held.get() + 1); Token(held.clone()) }),
+            || -> Result<Infallible, String> { held_at_install.set(Some(held.get())); Err("Update failed: error".into()) },
         );
-        (line, asked.get(), staged.get(), installed.get(), held.get(), held_at_install.get())
+        (line, held.get(), held_at_install.get())
     };
-    // Idle at the click and after the download: installs with the lock held; the failed install releases it.
-    assert_eq!(run(vec![true, true]), ("Update failed: error".into(), 2, 1, 1, 0, Some(1)));
-    // A message starts during the download: staged, never installed.
-    assert_eq!(run(vec![true, false]).0, postponed);
-    assert_eq!(run(vec![true, false]).3, 0);
-    // Busy at the click: nothing is even downloaded. Unknown state is the same answer (`None`).
-    assert_eq!(run(vec![false]), (postponed.into(), 1, 0, 0, 0, None));
+    // Idle: installs with the lock held; the failed install releases it.
+    assert_eq!(run(true), ("Update failed: error".into(), 0, Some(1)));
+    // Busy or unknown state (`None`): never installed.
+    assert_eq!(run(false), ("Update postponed: message not sent".into(), 0, None));
 }

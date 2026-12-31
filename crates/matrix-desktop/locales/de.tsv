@@ -707,6 +707,10 @@ call	Missed	Verpasst
 # update
 	Update available · {version}	Update verfügbar · {version}
 	New version available · Update	Neue Version verfügbar · Aktualisieren
+	Restart to update	Zum Aktualisieren neu starten
+	Install update	Update installieren
+	Verifying…	Wird überprüft…
+	Downloading update	Update wird heruntergeladen
 	Update available, version {version}	Update verfügbar, Version {version}
 	Updated to {version}	Auf {version} aktualisiert
 	Update failed: restored {version}	Update fehlgeschlagen: {version} wiederhergestellt

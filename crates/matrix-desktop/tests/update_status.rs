@@ -9,7 +9,7 @@ fn wait_not_working() -> Status {
     let t = Instant::now();
     loop {
         let s = update::status();
-        if s != Status::Working || t.elapsed() > Duration::from_secs(20) { return s }
+        if !matches!(s, Status::Working | Status::Downloading { .. } | Status::Verifying) || t.elapsed() > Duration::from_secs(20) { return s }
         std::thread::sleep(Duration::from_millis(20));
     }
 }
@@ -30,9 +30,9 @@ fn status_machine_and_failures_never_touch_the_running_app() {
     update::shared_state().lock().unwrap().available = Some(offer.clone());
     assert_eq!(update::status(), Status::Available { version: offer.version.clone() });
 
-    // A message is still being sent: nothing starts, the offer stays, the row says why.
+    // A message still being sent does not concern a download (only the restart asks for the lock).
     update::start_update(dirs.clone(), || None::<()>);
-    assert_eq!(wait_not_working(), Status::Error("Update postponed: message not sent".into()));
+    assert_eq!(wait_not_working(), Status::Error("Update failed: error".into()));
     assert!(update::shared_state().lock().unwrap().available.is_some(), "offer kept for a later click");
 
     // Real attempt that fails: back to a single error line, not «working», process alive, offer kept.

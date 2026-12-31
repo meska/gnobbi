@@ -710,6 +710,10 @@ call	Missed	未接
 # update
 	Update available · {version}	有可用更新 · {version}
 	New version available · Update	有新版本可用 · 更新
+	Restart to update	重启以更新
+	Install update	安装更新
+	Verifying…	正在验证…
+	Downloading update	正在下载更新
 	Update available, version {version}	有可用更新，版本 {version}
 	Updated to {version}	已更新到 {version}
 	Update failed: restored {version}	更新失败：已恢复到 {version}

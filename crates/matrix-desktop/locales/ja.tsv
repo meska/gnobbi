@@ -634,6 +634,10 @@ call	Missed	不在着信
 	{name} is in use: close other copies of Gnobbi or the antivirus, then try again	{name} は使用中です。他の Gnobbi またはウイルス対策ソフトを閉じて、もう一度お試しください
 	Update available · {version}	アップデートがあります · {version}
 	New version available · Update	新しいバージョンがあります · 更新
+	Restart to update	再起動して更新
+	Install update	更新をインストール
+	Verifying…	確認中…
+	Downloading update	更新をダウンロード中
 	Update available, version {version}	アップデートがあります（バージョン {version}）
 	Updated to {version}	{version} に更新しました
 	Update failed: restored {version}	アップデートに失敗しました: {version} に復元しました

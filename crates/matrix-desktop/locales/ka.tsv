@@ -710,6 +710,10 @@ call	Missed	გამოტოვებული
 # update
 	Update available · {version}	ხელმისაწვდომია განახლება · {version}
 	New version available · Update	ხელმისაწვდომია ახალი ვერსია · განახლება
+	Restart to update	გადატვირთვა განახლებისთვის
+	Install update	განახლების დაყენება
+	Verifying…	მოწმდება…
+	Downloading update	განახლება იტვირთება
 	Update available, version {version}	ხელმისაწვდომია განახლება, ვერსია {version}
 	Updated to {version}	განახლდა ვერსიამდე {version}
 	Update failed: restored {version}	განახლება ვერ მოხერხდა: აღდგა {version}
