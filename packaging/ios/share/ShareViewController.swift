@@ -22,6 +22,8 @@ private func tr(_ key: String) -> String { NSLocalizedString(key, comment: "") }
 /// One chat row of the Rust search.
 private struct Row {
     let tag: String, label: String, room: String, name: String, conversation: String
+    /// File of the chat's sealed picture (`share-avatars/`); nil = initials.
+    let avatar: String?
 }
 
 /// One shared file, already copied out of the provider (the system deletes its file when the callback returns).
@@ -41,9 +43,55 @@ private func initials(_ s: String) -> String {
     return words.compactMap { $0.first.map(String.init) }.joined().uppercased()
 }
 
+/// The store passphrase of a row's account (`tag` = `<catalog>:<worker>:<dir>`): the app's Keychain item, shared through the
+/// keychain access group (same as the notification extension).
+private func secret(tag: String) -> String? {
+    let parts = tag.split(separator: ":", maxSplits: 2).map(String.init)
+    guard parts.count == 3 else { return nil }
+    for account in ["profile-id:\(parts[2]):account-\(parts[1])", "account-id:\(parts[1])"] {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: keychainService,
+                                    kSecAttrAccount as String: account, kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
+        var item: CFTypeRef?
+        if SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess, let data = item as? Data { return String(data: data, encoding: .utf8) }
+    }
+    return nil
+}
+
+/// The chats' real pictures: the sealed thumbnails the app publishes in the App Group, opened in memory only (nothing is written),
+/// one at a time off the main thread, when a cell asks. The cache is keyed by file name, which changes with chat and picture.
+private final class Avatars {
+    private let queue = DispatchQueue(label: "net.meskatech.gnobbi.share.avatars", qos: .userInitiated)
+    /// An empty image marks a picture that cannot be read: it is not tried again.
+    private let cache = NSCache<NSString, UIImage>()
+
+    /// `done` runs on the main thread, at once when the picture is cached.
+    func picture(_ file: String, tag: String, base: URL, pixels: CGFloat, done: @escaping (UIImage) -> Void) {
+        if let image = cache.object(forKey: file as NSString) { return done(image) }
+        queue.async { [cache] in
+            let image = cache.object(forKey: file as NSString) ?? Self.open(file, tag: tag, base: base, pixels: pixels) ?? UIImage()
+            cache.setObject(image, forKey: file as NSString)
+            DispatchQueue.main.async { done(image) }
+        }
+    }
+
+    private static func open(_ file: String, tag: String, base: URL, pixels: CGFloat) -> UIImage? {
+        guard let pass = secret(tag: tag) else { return nil }
+        var out: UnsafeMutablePointer<UInt8>?
+        var len = 0
+        guard gnobbi_share_avatar(base.path, pass, file, &out, &len) == 0, let out else { return nil }
+        let png = Data(bytes: out, count: len)
+        gnobbi_nse_free_bytes(out, len)
+        guard let src = CGImageSourceCreateWithData(png as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceShouldCacheImmediately: true, kCGImageSourceThumbnailMaxPixelSize: pixels] as CFDictionary) else { return nil }
+        return UIImage(cgImage: cg)
+    }
+}
+
 private final class ChatCell: UICollectionViewCell {
     static let id = "chat"
-    private let avatar = UILabel(), badge = UILabel(), name = UILabel(), ring = UIView()
+    private let avatar = UILabel(), badge = UILabel(), name = UILabel(), ring = UIView(), photo = UIImageView()
+    /// The picture this cell is waiting for: a reused cell ignores the one of its earlier chat.
+    private var file: String?
     override init(frame: CGRect) {
         super.init(frame: frame)
         for l in [avatar, badge] {
@@ -53,14 +101,17 @@ private final class ChatCell: UICollectionViewCell {
         avatar.font = .systemFont(ofSize: 20, weight: .semibold); avatar.layer.cornerRadius = 28
         badge.font = .systemFont(ofSize: 10, weight: .bold); badge.layer.cornerRadius = 11
         badge.layer.borderWidth = 2; badge.layer.borderColor = UIColor.systemBackground.cgColor
+        photo.contentMode = .scaleAspectFill; photo.clipsToBounds = true; photo.layer.cornerRadius = 28; photo.translatesAutoresizingMaskIntoConstraints = false
         ring.layer.cornerRadius = 33; ring.layer.borderWidth = 3; ring.layer.borderColor = UIColor.tintColor.cgColor
         ring.isHidden = true; ring.translatesAutoresizingMaskIntoConstraints = false
         name.font = .preferredFont(forTextStyle: .caption1); name.adjustsFontForContentSizeCategory = true
         name.numberOfLines = 2; name.textAlignment = .center; name.translatesAutoresizingMaskIntoConstraints = false
-        for v in [ring, avatar, badge, name] { contentView.addSubview(v) }
+        for v in [ring, avatar, photo, badge, name] { contentView.addSubview(v) }
         NSLayoutConstraint.activate([
             avatar.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 10), avatar.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
             avatar.widthAnchor.constraint(equalToConstant: 56), avatar.heightAnchor.constraint(equalToConstant: 56),
+            photo.topAnchor.constraint(equalTo: avatar.topAnchor), photo.bottomAnchor.constraint(equalTo: avatar.bottomAnchor),
+            photo.leadingAnchor.constraint(equalTo: avatar.leadingAnchor), photo.trailingAnchor.constraint(equalTo: avatar.trailingAnchor),
             ring.centerXAnchor.constraint(equalTo: avatar.centerXAnchor), ring.centerYAnchor.constraint(equalTo: avatar.centerYAnchor),
             ring.widthAnchor.constraint(equalToConstant: 66), ring.heightAnchor.constraint(equalToConstant: 66),
             badge.widthAnchor.constraint(equalToConstant: 22), badge.heightAnchor.constraint(equalToConstant: 22),
@@ -71,8 +122,16 @@ private final class ChatCell: UICollectionViewCell {
         isAccessibilityElement = true
     }
     required init?(coder: NSCoder) { fatalError() }
-    func show(_ r: Row, accounts: Int) {
-        avatar.text = initials(r.name); avatar.backgroundColor = color(r.room)
+    func show(_ r: Row, accounts: Int, avatars: Avatars, base: URL?) {
+        avatar.text = initials(r.name); avatar.backgroundColor = color(r.room); photo.image = nil
+        file = r.avatar
+        if let wanted = r.avatar, let base {
+            avatars.picture(wanted, tag: r.tag, base: base, pixels: 56 * traitCollection.displayScale) { [weak self] image in
+                guard let self, self.file == wanted, image.size != .zero else { return }
+                // No initials behind a transparent picture.
+                self.photo.image = image; self.avatar.text = nil; self.avatar.backgroundColor = .clear
+            }
+        }
         badge.isHidden = accounts < 2; badge.text = initials(r.label); badge.backgroundColor = color(r.tag)
         name.text = r.name
         accessibilityLabel = accounts < 2 ? r.name : "\(r.name), \(r.label)"
@@ -86,6 +145,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     private let caption = UITextField(), send = UIButton(configuration: .filled()), thumb = UIImageView(), spin = UIActivityIndicatorView(style: .medium)
     private var grid: UICollectionView!
     private var rows: [Row] = [], accounts = 0
+    private let avatars = Avatars()
     private var items: [Item] = [], skipped = 0, loaded = false
     private var chosen: Row?, sentCount = 0, busy = false
     private var parts: [UIView] = []
@@ -186,7 +246,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         accounts = json["accounts"] as? Int ?? 0
         rows = (json["rows"] as? [[String: Any]] ?? []).compactMap { r in
             guard let tag = r["tag"] as? String, let room = r["room"] as? String, let name = r["name"] as? String else { return nil }
-            return Row(tag: tag, label: r["label"] as? String ?? "", room: room, name: name, conversation: r["conversation"] as? String ?? "")
+            return Row(tag: tag, label: r["label"] as? String ?? "", room: room, name: name, conversation: r["conversation"] as? String ?? "", avatar: r["avatar"] as? String)
         }
         suggest = json["suggest"] as? Bool ?? false
         // A tapped suggestion opens on its chat, of its account. One that no longer exists leaves the plain picker.
@@ -200,7 +260,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     func collectionView(_ v: UICollectionView, numberOfItemsInSection s: Int) -> Int { rows.count }
     func collectionView(_ v: UICollectionView, cellForItemAt i: IndexPath) -> UICollectionViewCell {
         let c = v.dequeueReusableCell(withReuseIdentifier: ChatCell.id, for: i) as! ChatCell
-        c.show(rows[i.item], accounts: accounts)
+        c.show(rows[i.item], accounts: accounts, avatars: avatars, base: base)
         return c
     }
     func collectionView(_ v: UICollectionView, didSelectItemAt i: IndexPath) {
@@ -316,7 +376,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
             var pictureLen = 0
             let parts = chosen.tag.split(separator: ":", maxSplits: 2).map(String.init)
             if parts.count != 3 { code = 1 }
-            else if let pass = Self.secret(account: "profile-id:\(parts[2]):account-\(parts[1])") ?? Self.secret(account: "account-id:\(parts[1])") {
+            else if let pass = secret(tag: chosen.tag) {
                 for i in start..<items.count {
                     DispatchQueue.main.async { self.summary.text = items.count == 1 ? items[i].name : String(format: tr("Sending %d of %d"), i + 1, items.count) }
                     var out: UnsafeMutablePointer<CChar>?
@@ -362,13 +422,4 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
 
     private func show(error text: String) { error.text = text; error.isHidden = false; showPanel(); UIAccessibility.post(notification: .announcement, argument: text) }
     private func clearError() { error.isHidden = true; error.text = nil; showPanel() }
-
-    /// The store passphrase: the app's Keychain item, shared through the keychain access group (same as the notification extension).
-    private static func secret(account: String) -> String? {
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: keychainService,
-                                    kSecAttrAccount as String: account, kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
-        var item: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess, let data = item as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
-    }
 }
