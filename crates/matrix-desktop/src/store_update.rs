@@ -4,6 +4,23 @@
 use crate::Preferences;
 use std::{future::Future, sync::Mutex};
 
+/// What the update control shows. Lives here, not in `update`: that module does not exist on iOS.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Status {
+    Idle,
+    Available { version: String },
+    /// `total` is `None` when the size is not known.
+    Downloading { received: u64, total: Option<u64> },
+    /// Every byte is here: hash, signature and self-test are running.
+    Verifying,
+    /// Downloaded and verified: the next press installs.
+    Ready,
+    /// Installing.
+    Working,
+    /// One line, already localized.
+    Error(String),
+}
+
 /// What the button shows and opens: the store version and its `trackViewUrl`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Announced { pub version: String, pub url: String }

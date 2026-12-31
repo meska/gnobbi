@@ -63,22 +63,7 @@ pub fn indicator(state: &Mutex<stage::UpdateState>) -> Option<String> {
     version.filter(|_| !LATER.load(Ordering::Relaxed)).cloned()
 }
 
-/// What the UI shows.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Status {
-    Idle,
-    Available { version: String },
-    /// `total` is `None` when the size is not known.
-    Downloading { received: u64, total: Option<u64> },
-    /// Every byte is here: hash, signature and self-test are running.
-    Verifying,
-    /// Downloaded and verified: the next press installs.
-    Ready,
-    /// Installing.
-    Working,
-    /// One line, already localized.
-    Error(String),
-}
+pub use crate::store_update::Status;
 
 pub fn status() -> Status {
     status_of(&shared_state())

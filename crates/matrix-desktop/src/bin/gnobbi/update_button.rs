@@ -3,7 +3,7 @@ use crate::list::rgb;
 use eframe::egui;
 use matrix_desktop::i18n::t as tr;
 use matrix_desktop::{AppDirs, DesignTokens};
-use matrix_desktop::update::Status;
+use matrix_desktop::store_update::Status;
 
 /// Real state and the same action as the «Update» row in settings (`start_update` holds the unsent-message guard).
 #[cfg(any(target_os = "linux", target_os = "windows", target_os = "android", target_os = "macos"))]
