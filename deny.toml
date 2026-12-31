@@ -45,9 +45,6 @@ ignore = [
     { id = "RUSTSEC-2026-0370", reason = "unmaintained zvariant remains required by zbus and AT-SPI" },
     # zvariant_derive is required by zvariant and zbus macros; revisit with the zbus migration.
     { id = "RUSTSEC-2026-0372", reason = "unmaintained zvariant_derive remains required by zvariant and zbus macros" },
-    # zbus is pinned to 5.19.1, which carries the fix (zbus changelog, 2026-12-28), but the advisory still lists only
-    # >= 6.9.0 as patched. zbus 6 is out of reach: accesskit_unix and atspi require 5. Drop when the advisory lists 5.19.1.
-    { id = "RUSTSEC-2026-0724", reason = "fixed in the locked zbus 5.19.1; the advisory database does not list the 5.x backport yet" },
 ]
 
 [sources]

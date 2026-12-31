@@ -45,7 +45,7 @@ windows = { version = "=0.62.2", features = ["Foundation", "Graphics_Capture", "
 # The screen: the portal behind libwebrtc's capturer answers through GLib; the bus says when it dies.
 [target.'cfg(target_os = "linux")'.dependencies]
 glib = "=0.22.11"
-zbus = { version = "=5.19.1", default-features = false, features = ["async-io", "blocking-api"] }
+zbus = { version = "=5.19.2", default-features = false, features = ["async-io", "blocking-api"] }
 
 # The `jni` of livekit's own Android entry points (the app's JNI code is on a newer one).
 [target.'cfg(target_os = "android")'.dependencies]

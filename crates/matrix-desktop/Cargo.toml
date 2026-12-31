@@ -135,7 +135,7 @@ libc = "=0.2.192"
 # StatusNotifierItem over D-Bus (ksni); the libappindicator default would need GTK.
 tray-icon = { version = "=0.29.0", default-features = false, features = ["ksni"] }
 # Is a StatusNotifierWatcher on the bus? (already in the tree through ksni)
-zbus = { version = "=5.19.1", default-features = false, features = ["blocking-api"] }
+zbus = { version = "=5.19.2", default-features = false, features = ["blocking-api"] }
 
 [dev-dependencies]
 # tests/push_preview.rs runs the iOS extension's real entry point against the settings the app saves.

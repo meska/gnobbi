@@ -23,7 +23,7 @@ xcrun swiftc -O -target $swift_target -sdk "$sdkpath" -module-name GnobbiNSE -pa
   -framework UserNotifications -framework Intents -framework Security -framework CoreFoundation -framework SystemConfiguration -lc++ -lresolv \
   -o "$appex/GnobbiNSE"
 strip -x "$appex/GnobbiNSE"
-cp "$here/nse/Info.plist" "$appex/Info.plist"
+cp "$here/nse/Info.plist" "$appex/Info.plist"; cp "$here/../apple/PrivacyInfo.xcprivacy" "$appex/"
 pb=/usr/libexec/PlistBuddy; p=$appex/Info.plist
 $pb -c "Set :CFBundleVersion $build" -c "Set :CFBundleShortVersionString $version" -c "Set :CFBundleSupportedPlatforms:0 $platform" "$p"
 # The simulator host is the sim build of the app (a different id): an extension id must extend its host's.

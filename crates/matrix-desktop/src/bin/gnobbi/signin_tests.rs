@@ -138,3 +138,22 @@ fn sign_in_fields_keep_their_purpose_when_shown_and_take_pasted_text_unchanged()
         }
     }
 }
+
+/// Store rule for apps with user content: the terms are accepted by signing in, and the line is on the form.
+#[test]
+fn the_sign_in_form_shows_the_terms_line() {
+    let ctx = crate::icons::test_context();
+    let mut app = app();
+    for _ in 0..200 {
+        frame(&ctx, &mut app, vec![]);
+        if matches!(form(&mut app).status(), FormStatus::Prompt(_)) { break; }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    for _ in 0..4 { frame(&ctx, &mut app, vec![]); }
+    let t = app.tokens.clone();
+    let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 900.))), ..Default::default() };
+    let mut out = ctx.run_ui(input, |ui| app.sign_in(ui, &t));
+    out.textures_delta.clear();
+    let line = i18n::t("By signing in you accept the Terms of Use");
+    assert!(out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(text) if text.galley.text() == line)), "terms line not painted");
+}

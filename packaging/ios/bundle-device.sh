@@ -14,6 +14,9 @@ IPHONEOS_DEPLOYMENT_TARGET=17.0 CARGO_TARGET_DIR=$t cargo build --locked --profi
 app=$t/ios-device/Gnobbi.app; rm -rf "$app" "$t/ios-device/work"; mkdir -p "$app" "$t/ios-device/work"
 cp "$t/$triple/dist-ios/gnobbi" "$app/gnobbi"; cp "$here/Info-device.plist" "$app/Info.plist"; cp -R "$here/en.lproj" "$here/it.lproj" "$app/" # localized InfoPlist.strings (location prompt)
 cp "$here/ring.caf" "$app/" # the notification extension's call sound, looked up in the app bundle
+cp "$here/../apple/PrivacyInfo.xcprivacy" "$app/"
+# MIT/Apache/BSD ask for their notices to travel with the binary
+cp "$root/THIRD_PARTY_NOTICES.md" "$root/LICENSE-MIT" "$root/LICENSE-APACHE" "$app/"; cp "$LK_CUSTOM_WEBRTC/LICENSE.md" "$app/LICENSE-libwebrtc.md"
 w=$t/ios-device/work
 pb=/usr/libexec/PlistBuddy; p=$app/Info.plist
 $pb -c "Set :CFBundleVersion $build" -c "Set :CFBundleShortVersionString $version" "$p"

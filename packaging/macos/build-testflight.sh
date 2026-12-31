@@ -24,6 +24,7 @@ cp "$bin" "$APP/Contents/MacOS/Gnobbi"
 "$root/packaging/macos/info-plist.sh" "$BID" "$VERSION" "$BUILD" > "$APP/Contents/Info.plist"
 cp "$PROFILE" "$APP/Contents/embedded.provisionprofile"
 cp "$root/packaging/macos/Gnobbi.icns" "$APP/Contents/Resources/Gnobbi.icns"
+cp "$root/packaging/apple/PrivacyInfo.xcprivacy" "$APP/Contents/Resources/"
 cp "$root/THIRD_PARTY_NOTICES.md" "$root/LICENSE-MIT" "$root/LICENSE-APACHE" "$APP/Contents/Resources/"
 # libwebrtc's own notices, for a build with calls
 [ -z "${LK_CUSTOM_WEBRTC:-}" ] || cp "$LK_CUSTOM_WEBRTC/LICENSE.md" "$APP/Contents/Resources/LICENSE-libwebrtc.md"

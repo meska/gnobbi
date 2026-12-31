@@ -3905,6 +3905,15 @@ fn sign_in_form(ui: &mut egui::Ui, s: &mut Session, trust: Option<&[u8]>, t: &De
         forgot::clear_done(ui.ctx());
         s.submit();
     }
+    if !unlock {
+        ui.add_space(m.gap);
+        let text = RichText::new(i18n::t("By signing in you accept the Terms of Use")).size(m.secondary).color(rgb(t.accent));
+        if ui.add_sized([width, height], egui::Label::new(text).sense(egui::Sense::click())).clicked()
+            && let Some(url) = matrix_desktop::SafeWebUrl::parse(matrix_desktop::build_info::TERMS_URL)
+        {
+            drop(matrix_desktop::open_url(&url));
+        }
+    }
     #[cfg(target_os = "android")]
     if credentials[0].0.is_finite() && credentials[1].0.is_finite() {
         let k = ui.ctx().pixels_per_point();

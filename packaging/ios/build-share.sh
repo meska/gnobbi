@@ -25,7 +25,7 @@ xcrun swiftc -O -target $swift_target -sdk "$sdkpath" -module-name GnobbiShare -
   -framework UIKit -framework Intents -framework ImageIO -framework UniformTypeIdentifiers -framework Security -framework CoreFoundation -framework SystemConfiguration -lc++ -lresolv \
   -o "$appex/GnobbiShare"
 strip -x "$appex/GnobbiShare"
-cp "$here/share/Info.plist" "$appex/Info.plist"; cp -R "$here/share/it.lproj" "$appex/"
+cp "$here/share/Info.plist" "$appex/Info.plist"; cp -R "$here/share/it.lproj" "$appex/"; cp "$here/../apple/PrivacyInfo.xcprivacy" "$appex/"
 pb=/usr/libexec/PlistBuddy; p=$appex/Info.plist
 $pb -c "Set :CFBundleVersion $build" -c "Set :CFBundleShortVersionString $version" -c "Set :CFBundleSupportedPlatforms:0 $platform" "$p"
 # The simulator host is the sim build of the app (a different id): an extension id must extend its host's.

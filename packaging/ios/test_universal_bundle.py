@@ -36,6 +36,15 @@ class UniversalBundleTest(unittest.TestCase):
             with self.subTest(name=ext), (HERE / ext / "Info.plist").open("rb") as f:
                 self.assertEqual(plistlib.load(f)["UIDeviceFamily"], [1, 2])
 
+    def test_privacy_manifest_is_packaged_everywhere(self):
+        with (HERE.parent / "apple/PrivacyInfo.xcprivacy").open("rb") as f:
+            manifest = plistlib.load(f)
+        self.assertIs(manifest["NSPrivacyTracking"], False)
+        self.assertTrue(all(t["NSPrivacyAccessedAPITypeReasons"] for t in manifest["NSPrivacyAccessedAPITypes"]))
+        for script in ("bundle-device.sh", "build-nse.sh", "build-share.sh", "../macos/build-testflight.sh"):
+            with self.subTest(name=script):
+                self.assertIn("PrivacyInfo.xcprivacy", (HERE / script).read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()

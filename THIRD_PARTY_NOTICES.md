@@ -955,10 +955,10 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - yeslogic-fontconfig-sys 6.0.1 — MIT — https://github.com/yeslogic/fontconfig-rs
 - yoke 0.8.3 — Unicode-3.0 — https://github.com/unicode-org/icu4x
 - yoke-derive 0.8.4 — Unicode-3.0 — https://github.com/unicode-org/icu4x
-- zbus 5.19.1 — MIT — https://github.com/z-galaxy/zbus/
+- zbus 5.19.2 — MIT — https://github.com/z-galaxy/zbus/
 - zbus-lockstep 0.5.2 — MIT — https://github.com/luukvanderduim/zbus-lockstep
 - zbus-lockstep-macros 0.5.2 — MIT — https://github.com/luukvanderduim/zbus-lockstep
-- zbus_macros 5.19.1 — MIT — https://github.com/z-galaxy/zbus/
+- zbus_macros 5.19.2 — MIT — https://github.com/z-galaxy/zbus/
 - zbus_names 4.3.4 — MIT — https://github.com/z-galaxy/zbus/
 - zbus_xml 5.2.1 — MIT — https://github.com/z-galaxy/zbus/
 - zcheapstr 1.1.0 — MIT — https://github.com/z-galaxy/zcheapstr/
@@ -981,9 +981,9 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - zstd-sys 2.2.0+zstd.1.6.0 — BSD-3-Clause AND BSD-2-Clause — https://github.com/gyscos/zstd-rs
 - zune-core 0.5.3 — MIT OR Apache-2.0 OR Zlib — https://github.com/etemesi254/zune-image
 - zune-jpeg 0.5.15 — MIT OR Apache-2.0 OR Zlib — https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg
-- zvariant 5.15.0 — MIT — https://github.com/z-galaxy/zbus/
+- zvariant 5.15.2 — MIT — https://github.com/z-galaxy/zbus/
 - zvariant_derive 5.15.0 — MIT — https://github.com/z-galaxy/zbus/
-- zvariant_utils 4.2.0 — MIT — https://github.com/z-galaxy/zbus/
+- zvariant_utils 4.2.1 — MIT — https://github.com/z-galaxy/zbus/
 
 ## rav1d 1.1.0 (BSD-2-Clause)
 

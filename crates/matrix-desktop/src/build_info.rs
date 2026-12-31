@@ -9,6 +9,8 @@ pub const COPYRIGHT: &str = "© 2026 Meskatech";
 
 /// The public repository, shown on the About screens.
 pub const GITHUB_URL: &str = "https://github.com/meska/gnobbi";
+/// Terms of use shown on the sign-in form (the app stores ask for them where users see each other's content).
+pub const TERMS_URL: &str = "https://gnobbi.meskatech.net/terms/";
 
 /// What build.rs puts in a value it could not find (no git, no GNOBBI_COMMIT); never shown on screen.
 const UNKNOWN: &str = "sconosciuto";
