@@ -1638,6 +1638,13 @@ pub struct Heights {
 }
 
 impl Heights {
+    /// Starts the list over with `first` (the first unread) a quarter down, under the «New messages» line.
+    pub fn open_at(&mut self, first: matrix_domain::EventId) {
+        *self = Self { restore: Some((first.clone(), 0.)), restore_unread: true, divider: Some(first), ..Default::default() };
+    }
+}
+
+impl Heights {
     /// The reader's position, only when the room is laid out (a half-opened room must not overwrite the saved one).
     pub fn position(&self) -> Option<Option<(matrix_domain::EventId, f32)>> {
         self.ready.then(|| self.pos.clone())

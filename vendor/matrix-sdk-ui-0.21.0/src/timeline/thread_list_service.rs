@@ -360,7 +360,14 @@ impl ThreadListService {
         timeline_event: TimelineEvent,
     ) -> Option<ThreadListItemEvent> {
         let event_id = timeline_event.event_id()?.to_owned();
-        let timestamp = timeline_event.timestamp()?;
+        // A bundled latest reply is clamped to its root's time by the SDK: read the event's own.
+        let timestamp = timeline_event
+            .raw()
+            .get_field::<MilliSecondsSinceUnixEpoch>("origin_server_ts")
+            .ok()
+            .flatten()
+            .map(|ts| ts.min(MilliSecondsSinceUnixEpoch::now()))
+            .or_else(|| timeline_event.timestamp())?;
         let sender = timeline_event.sender()?;
         let is_own = room.own_user_id() == sender;
         let sender_profile =

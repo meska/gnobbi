@@ -377,6 +377,7 @@ impl LiveOperations {
             | OperationResult::StickerEdited { .. }
             | OperationResult::PackPreview { .. }
             | OperationResult::Pinned { .. }
+            | OperationResult::ThreadList { .. }
             | OperationResult::PinSet { .. }
             | OperationResult::Members { .. }
             | OperationResult::SharedMedia { .. }

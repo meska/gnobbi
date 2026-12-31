@@ -45,6 +45,8 @@ pub struct ThreadState {
     /// The first page of replies has arrived (until then `history` holds at most the root).
     pub loaded: bool,
     at_start: bool,
+    /// The first full page has placed the reader (on the first unread reply); later reads leave them there.
+    placed: bool,
     pub heights: crate::timeline::Heights,
     pub failed: bool,
     pub draft: String,
@@ -94,7 +96,7 @@ impl ThreadState {
     /// A panel just opened: `seed` is the root as the room's timeline holds it (shown at once), the first
     /// read asks the cache alone (`want` 0).
     pub fn open(root: EventId, seed: Option<matrix_desktop::DemoHistory>) -> Self {
-        Self { root, views: Default::default(), history: seed, loaded: false, at_start: false, heights: Default::default(), failed: false, draft: String::new(), attachment: None, reply_to: None, menu: None, want: 0, growing: None, stalled: false, tail_visible: false, read_views: Default::default(), read_target: None, read_pending: false, read_public: None, read_at: None, next_read: std::time::Instant::now(), pending: None, following: None, follow_asked: None }
+        Self { root, views: Default::default(), history: seed, loaded: false, at_start: false, placed: false, heights: Default::default(), failed: false, draft: String::new(), attachment: None, reply_to: None, menu: None, want: 0, growing: None, stalled: false, tail_visible: false, read_views: Default::default(), read_target: None, read_pending: false, read_public: None, read_at: None, next_read: std::time::Instant::now(), pending: None, following: None, follow_asked: None }
     }
 
     /// Time for a read. One in flight is not cancelled by the next (its answer would be thrown away): the next waits for it,
@@ -137,6 +139,11 @@ impl ThreadState {
             rows.project_local(page.local);
             self.history = Some(rows);
             self.at_start = page.at_start;
+        }
+        if !cached && !std::mem::replace(&mut self.placed, true) && let Some(first) = page.first_unread {
+            self.heights.open_at(first);
+            // Not read from where it was: the receipt waits until the newest reply is in view again.
+            self.tail_visible = false;
         }
         self.loaded |= !cached;
         self.failed = false;
@@ -469,6 +476,10 @@ pub struct Session {
     /// The «Poll results» screen of one poll.
     pub poll_votes: Option<PollVotesScreen>,
     pub thread: Option<ThreadState>,
+    /// The open room's threads and how many are unread, followed live (`WatchThreads`).
+    pub threads: matrix_engine::thread_watch::ThreadList,
+    /// `(latest_ts_ms, root)` of the thread «next unread» last went to.
+    thread_cursor: Option<(u64, EventId)>,
     pub verification: Option<matrix_desktop::DeviceVerification>,
     ver_route: Option<(matrix_engine::Sender<matrix_engine::verification::VerificationCommand>, Receiver<matrix_engine::verification::VerificationEvent>)>,
     /// Whether the server lets this account change its (name, picture); None until it has answered.
@@ -918,6 +929,8 @@ impl Session {
             poll_open: false,
             poll_votes: None,
             thread: None,
+            threads: Default::default(),
+            thread_cursor: None,
             verification: None,
             ver_route,
             profile_caps: None,
@@ -2341,6 +2354,8 @@ impl Session {
             self.draft = scope.as_ref().and_then(|s| self.drafts.remove(s)).unwrap_or_default();
             (self.pins, self.pins_may, self.pins_open) = Default::default();
             self.op_queue.push(OperationCommand::WatchPinned { scope: scope.clone() });
+            (self.threads, self.thread_cursor) = Default::default();
+            self.op_queue.push(OperationCommand::WatchThreads { scope: scope.clone() });
             self.draft_scope = scope;
         }
         changed |= self.drive_operations();
@@ -2994,7 +3009,8 @@ impl Session {
             self.op_queue.push(OperationCommand::ThreadFollow { scope: scope.clone(), root: th.root.clone(), set: None });
         }
         if let (Some(th), Some(scope)) = (&mut self.thread, &self.draft_scope) {
-            if !focused || !th.tail_visible || th.read_public.is_some_and(|previous| previous != public) {
+            // Before the full page the reader is not placed yet: nothing is read.
+            if !focused || !th.loaded || !th.tail_visible || th.read_public.is_some_and(|previous| previous != public) {
                 th.read_views.cancel();
                 th.read_pending = false;
                 th.read_at = None;
@@ -3432,6 +3448,12 @@ impl Session {
                     self.pins.set(entries.iter().cloned());
                     self.pins_may = *may_pin;
                     self.pins_open &= self.pins.count() > 0;
+                }
+                return Some(true);
+            }
+            OperationResult::ThreadList { scope, list } => {
+                if self.draft_scope.as_ref() == Some(scope) {
+                    self.threads = list.clone();
                 }
                 return Some(true);
             }
@@ -4264,6 +4286,19 @@ impl Session {
         self.search_open = false;
     }
 
+    /// Opens the next unread thread of the room (see `thread_nav` for the order); nothing when none is.
+    #[allow(dead_code)] // its button comes with the thread screens
+    pub fn open_next_unread_thread(&mut self) {
+        let after = self.thread_cursor.as_ref().map(|(ts, root)| (*ts, root.as_str()));
+        let Some(next) = matrix_desktop::thread_nav::next_unread(&self.threads.threads, after) else { return };
+        let (ts, root) = (next.latest_ts_ms, next.root.clone());
+        self.thread_cursor = Some((ts, root.clone()));
+        // Already open (the only unread one, not yet read): it keeps its place and draft.
+        if self.thread.as_ref().is_none_or(|th| th.root != root) {
+            self.open_thread(root);
+        }
+    }
+
     pub fn follow_thread(&mut self, follow: bool) {
         if let (Some(th), Some(scope)) = (&self.thread, self.draft_scope.clone()) {
             self.op_queue.push(OperationCommand::ThreadFollow { scope, root: th.root.clone(), set: Some(follow) });
@@ -4370,6 +4405,7 @@ impl Session {
         if self.draft_scope.is_some() {
             (self.pins, self.pins_open) = Default::default();
             self.op_queue.push(OperationCommand::WatchPinned { scope: self.draft_scope.clone() });
+            self.op_queue.push(OperationCommand::WatchThreads { scope: self.draft_scope.clone() });
         }
     }
 

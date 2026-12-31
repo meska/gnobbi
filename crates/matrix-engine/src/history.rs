@@ -471,6 +471,8 @@ pub struct ThreadPage {
     pub at_start: bool,
     /// The thread's own unsent replies (the send queue's local echoes), oldest first: «in invio» or failed until the server's copy comes in `replies`.
     pub local: Vec<LocalEcho>,
+    /// The oldest reply not read yet when the page was made (`None`: all read): where an opened thread starts.
+    pub first_unread: Option<EventId>,
 }
 
 /// How many people reacted to a message with one emoji.

@@ -7,13 +7,22 @@ use matrix_sdk_ui::timeline::thread_list_service::{ThreadListItemEvent, ThreadLi
 
 pub use crate::history::ThreadPage;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ThreadSummary {
     pub root: EventId,
     pub root_sender: String,
+    pub root_name: Option<String>,
     pub root_body: Option<String>,
     pub latest_sender: Option<String>,
+    pub latest_name: Option<String>,
     pub latest_body: Option<String>,
+    /// When the newest reply (the root, without one) was sent: the list's order.
+    pub latest_ts_ms: u64,
     pub num_replies: u32,
+    /// Something the room's badge counts is unread in this thread.
+    pub unread: bool,
+    /// An unread reply names us.
+    pub mention: bool,
 }
 
 /// Follows (`set` = Some(true)) or unfollows a thread, then reports whether it is followed now; `None` when the
@@ -135,6 +144,13 @@ pub(crate) async fn open(
         tokio::time::sleep(std::time::Duration::from_millis(150)).await;
         main = loaded(room, &main_timeline).await;
     }
+    // More unread than held: page back to the first of them (read after the pages above, which recount).
+    let unread = crate::thread_badge::unread_replies(room, &root_id).await;
+    let whole = |now: &crate::room_sync::Loaded| now.rows.iter().any(|r| r.event_id == *root);
+    if want > 0 && !offline && !whole(&now) && (now.rows.len() as u64) < unread {
+        // shortcut: at most 400 replies back; a longer unread tail starts at the oldest one held.
+        now = fill(room, &thread, unread.min(400) as usize, cache).await.0;
+    }
     // No `annotate_unread` here: it paginates every thread in view (network) and the read below zeroes this one.
     let mut root_row = main.rows.into_iter().find(|r| r.event_id == *root);
     let count = known_count(timelines, room, &root_id, &now).await.flatten();
@@ -146,8 +162,9 @@ pub(crate) async fn open(
     if let Some(info) = root_row.as_mut().and_then(|r| r.thread.as_mut()) {
         info.num_replies = count;
     }
+    let first_unread = crate::thread_watch::first_unread(&now.rows, unread);
     // `now.local`: the thread Timeline's own unsent replies, shown «in invio» until the server's copy replaces them.
-    Ok(ThreadPage { root: root_row, replies: now.rows, reactions: now.reactions, at_start: now.at_start, local: now.local })
+    Ok(ThreadPage { root: root_row, replies: now.rows, reactions: now.reactions, at_start: now.at_start, local: now.local, first_unread })
 }
 
 /// The thread panel's request: same as `open`, from the account client and a scope. Page only:
@@ -411,23 +428,42 @@ async fn body(room: &matrix_sdk::Room, event: &ThreadListItemEvent) -> Option<St
     })
 }
 
-pub(crate) async fn list(room: matrix_sdk::Room) -> Result<Vec<ThreadSummary>, HistoryError> {
-    // shortcut: one page and no live updates; the list view subscribes to the service.
+/// The server's list, newest activity first as it sends it; unread flags are the caller's. Pages until the
+/// `wanted` threads are in it.
+pub(crate) async fn list(room: &matrix_sdk::Room, wanted: &[matrix_sdk::ruma::OwnedEventId]) -> Result<Vec<ThreadSummary>, HistoryError> {
+    use matrix_sdk_ui::timeline::{TimelineDetails, thread_list_service::ThreadListPaginationState};
     let service = ThreadListService::new(room.clone());
-    service.paginate().await.map_err(|_| HistoryError::Transport)?;
+    // shortcut: at most 5 pages; an unread thread further down is counted but not listed.
+    for _ in 0..5 {
+        service.paginate().await.map_err(|_| HistoryError::Transport)?;
+        let done = matches!(service.pagination_state(), ThreadListPaginationState::Idle { end_reached: true });
+        if done || wanted.iter().all(|w| service.items().iter().any(|i| i.root_event.event_id == *w)) {
+            break;
+        }
+    }
+    let name = |e: &ThreadListItemEvent| match &e.sender_profile {
+        TimelineDetails::Ready(profile) => profile.display_name.clone(),
+        _ => None,
+    };
     let mut out = Vec::new();
     for i in service.items().iter() {
-        let latest_body = match &i.latest_event {
-            Some(e) => body(&room, e).await,
+        let latest = i.latest_event.as_ref();
+        let latest_body = match latest {
+            Some(e) => body(room, e).await,
             None => None,
         };
         out.push(ThreadSummary {
             root: EventId::new(i.root_event.event_id.as_str()),
             root_sender: i.root_event.sender.to_string(),
-            root_body: body(&room, &i.root_event).await,
-            latest_sender: i.latest_event.as_ref().map(|e| e.sender.to_string()),
+            root_name: name(&i.root_event),
+            root_body: body(room, &i.root_event).await,
+            latest_sender: latest.map(|e| e.sender.to_string()),
+            latest_name: latest.and_then(name),
             latest_body,
+            latest_ts_ms: latest.unwrap_or(&i.root_event).timestamp.0.into(),
             num_replies: i.num_replies,
+            unread: false,
+            mention: false,
         });
     }
     Ok(out)

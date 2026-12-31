@@ -86,6 +86,32 @@ fn thread_replies_count_in_the_room_badge() {
             }};
         }
         let scope = RoomScope { account_id: account, room_id: RoomId::new(room.clone()) };
+        // The open room's thread list, as the app follows it.
+        type Lists = tokio::sync::mpsc::UnboundedReceiver<crate::operations::OperationResult>;
+        let watch_threads = |sync: &RoomSync| -> (crate::pinned::Following, Lists) {
+            let (out, lists) = tokio::sync::mpsc::unbounded_channel();
+            (crate::thread_watch::follow(sync.live_handles_for_test().0, account, scope.clone(), out), lists)
+        };
+        /// Syncs until the watch publishes a list with these `(unread, mentioned)`, and returns it.
+        async fn listed(sync: &mut RoomSync, lists: &mut tokio::sync::mpsc::UnboundedReceiver<crate::operations::OperationResult>, last: &mut crate::thread_watch::ThreadList, want: (u32, u32)) -> crate::thread_watch::ThreadList {
+            for _ in 0..30 {
+                let _ = sync.sliding_round().await;
+                tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+                while let Ok(crate::operations::OperationResult::ThreadList { list, .. }) = lists.try_recv() {
+                    *last = list;
+                }
+                if (last.unread, last.mentioned) == want {
+                    break;
+                }
+            }
+            eprintln!("THREADS want={want:?} got={last:?}");
+            assert_eq!((last.unread, last.mentioned), want, "threads (unread, mentioned)");
+            last.clone()
+        }
+        /// `(root, unread, mention)` in list order.
+        fn flags(list: &crate::thread_watch::ThreadList) -> Vec<(&str, bool, bool)> {
+            list.threads.iter().map(|t| (t.root.as_str(), t.unread, t.mention)).collect()
+        }
         macro_rules! follow {
             ($root:expr, $on:expr) => {{
                 let got = crate::threads::follow(&client, account, &scope, $root, Some($on)).await;
@@ -132,7 +158,9 @@ fn thread_replies_count_in_the_room_badge() {
         read_main!();
         step!("control_read", &room, (0, 0));
 
-        send("bob", &room, "reply-one", Some(&root), false).await;
+        let (watch, mut lists) = watch_threads(&sync);
+        let mut list = crate::thread_watch::ThreadList::default();
+        let reply_one = send("bob", &room, "reply-one", Some(&root), false).await;
         send("bob", &room, "reply-mention", Some(&root), true).await;
         step!("thread_reply_and_mention", &room, (2, 1));
         read_main!();
@@ -152,6 +180,12 @@ fn thread_replies_count_in_the_room_badge() {
         step!("followed_again_counts", &room, (4, 1));
         follow!(&quiet, false);
         step!("unfollowed_again", &room, (3, 1));
+        let now = listed(&mut sync, &mut lists, &mut list, (2, 1)).await;
+        assert!(!now.failed);
+        assert_eq!(flags(&now), [(quiet.as_str(), false, false), (other.as_str(), true, false), (root.as_str(), true, true)], "newest activity first");
+        let top = &now.threads[2];
+        assert_eq!((top.root_body.as_deref(), top.latest_body.as_deref(), top.latest_sender.as_deref()), (Some("root"), Some("reply-mention"), Some("@bob:matrix-desktop.test")));
+        assert!(top.latest_ts_ms > 0);
 
         // Muted room: main, thread reply and thread mention stay at zero.
         client.notification_settings().await
@@ -166,6 +200,8 @@ fn thread_replies_count_in_the_room_badge() {
         step!("muted_room", &muted, (0, 0));
 
         // Restart on the same store, with one reply sent while the client is closed.
+        drop(watch);
+        drop(lists);
         drop(sync);
         drop(client);
         send("bob", &room, "while-closed", Some(&root), false).await;
@@ -178,11 +214,21 @@ fn thread_replies_count_in_the_room_badge() {
         seen = Badges::new();
         step!("after_restart", &room, (4, 1));
 
+        let (watch, mut lists) = watch_threads(&sync);
+        list = Default::default();
+        listed(&mut sync, &mut lists, &mut list, (2, 1)).await;
+        let page = sync.open_thread(&scope, &root, 25).await.expect("SETUP: thread page");
+        assert_eq!(page.first_unread.as_ref(), Some(&reply_one), "opens on the oldest unread reply");
+
         read_thread!(&root, 3);
         step!("thread_read_clears_only_that_thread", &room, (1, 0));
+        let now = listed(&mut sync, &mut lists, &mut list, (1, 0)).await;
+        assert_eq!(now.threads.iter().find(|t| t.root == root).map(|t| t.unread), Some(false), "read threads stay listed");
         read_thread!(&other, 1);
         step!("all_threads_read", &room, (0, 0));
 
+        drop(watch);
+        drop(lists);
         drop(sync);
         let session = AccountStore::open(&stores, account)
             .unwrap()
@@ -194,8 +240,18 @@ fn thread_replies_count_in_the_room_badge() {
         step!("read_stays_after_restart", &room, (0, 0));
 
         // «Mark as read» on the room (not just opening it) reads the threads too.
-        send("bob", &room, "after-all", Some(&root), false).await;
+        let (watch, mut lists) = watch_threads(&sync);
+        list = Default::default();
+        listed(&mut sync, &mut lists, &mut list, (0, 0)).await;
+        let after_all = send("bob", &room, "after-all", Some(&root), false).await;
         step!("new_reply_counts", &room, (1, 0));
+        // The watch is live: the reply moves its thread to the top.
+        let now = listed(&mut sync, &mut lists, &mut list, (1, 0)).await;
+        assert_eq!(flags(&now)[0], (root.as_str(), true, false));
+        assert_eq!(now.threads[0].latest_body.as_deref(), Some("after-all"));
+        let page = sync.open_thread(&scope, &root, 25).await.expect("SETUP: thread page");
+        assert_eq!(page.first_unread.as_ref(), Some(&after_all), "only what arrived since the last read");
+        drop(watch);
         let (client, timelines) = sync.live_handles_for_test();
         crate::operations::mark_room(&client, &timelines, account, &scope, true, false, false)
             .await

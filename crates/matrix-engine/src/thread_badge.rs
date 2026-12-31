@@ -128,6 +128,65 @@ async fn unthreaded_read_at(room: &matrix_sdk::Room) -> Option<matrix_sdk::ruma:
     read_at
 }
 
+/// What one thread adds to the room's `(unread, mentions)`: a followed one (all, on a server without
+/// subscriptions) its notifications, an unfollowed one only its mentions. Also whether `count` changed.
+async fn share(room: &matrix_sdk::Room, root: &EventId, count: &mut Count, subscriptions: bool, read_at: u64) -> ((u64, u64), bool) {
+    use matrix_sdk::store::ThreadSubscriptionStatus;
+    if (count.notifications == 0 && count.mentions == 0) || count.latest <= read_at {
+        return ((0, 0), false);
+    }
+    let mut changed = false;
+    // Unknown counts, as in the notifications.
+    if subscriptions && let Ok(Some(s)) = room.client().state_store().load_thread_subscription(room.room_id(), root).await {
+        let unfollowed = s.status == ThreadSubscriptionStatus::Unsubscribed;
+        changed = std::mem::replace(&mut count.unfollowed, unfollowed) != unfollowed;
+    }
+    let followed = !subscriptions || !count.unfollowed;
+    ((if followed { count.notifications } else { count.mentions }, count.mentions), changed)
+}
+
+fn silent(room: &matrix_sdk::Room) -> bool {
+    room.state() != matrix_sdk::RoomState::Joined || muted(room)
+}
+
+/// One remembered thread as the thread list sees it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct State {
+    pub unread: u64,
+    pub mentions: u64,
+    /// Newest cached event: a change means the server's list is stale.
+    pub latest: Option<OwnedEventId>,
+}
+
+/// The same threads and numbers the room badge adds up, one by one.
+pub(crate) async fn states(room: &matrix_sdk::Room) -> BTreeMap<OwnedEventId, State> {
+    let client = room.client();
+    let subscriptions = client.enabled_thread_subscriptions().await.unwrap_or(false);
+    let read_at = unthreaded_read_at(room).await.map_or(0, |ts| ts.get().into());
+    let events = client.event_cache();
+    let mut out = BTreeMap::new();
+    for (root, mut count) in load::<Roots>(room, &key(room)).await {
+        let (unread, mentions) = if silent(room) { (0, 0) } else { share(room, &root, &mut count, subscriptions, read_at).await.0 };
+        let mut latest = None;
+        if let Some(events) = &events
+            && let Ok((cache, _handles)) = events.thread(room.room_id(), &root).await
+            && let Ok((held, _)) = cache.subscribe().await
+        {
+            latest = held.last().and_then(|e| e.event_id().map(ToOwned::to_owned));
+        }
+        out.insert(root, State { unread, mentions, latest });
+    }
+    out
+}
+
+/// Replies of one thread not read yet, whatever the room counts: where a reader starts.
+pub(crate) async fn unread_replies(room: &matrix_sdk::Room, root: &EventId) -> u64 {
+    let mut count = Count::default();
+    count.refresh(room, root).await;
+    let read_at = unthreaded_read_at(room).await.map_or(0, |ts| ts.get().into());
+    if count.latest <= read_at { 0 } else { count.unread }
+}
+
 /// Tells the index about a thread the server has no subscription for: counting only reads the store, which
 /// holds nothing for it. A request at most: background tasks only.
 async fn look_up_subscription(room: &matrix_sdk::Room, root: &EventId, reports: &mpsc::UnboundedSender<Report>) {
@@ -412,8 +471,7 @@ impl Index {
     /// count their notifications, unfollowed ones only their mentions, a muted room nothing. No request;
     /// `stored`: only the counts kept in the state store, no thread is loaded.
     pub(crate) async fn unread(&mut self, room: &matrix_sdk::Room, stored: bool) -> (u64, u64) {
-        use matrix_sdk::store::ThreadSubscriptionStatus;
-        if room.state() != matrix_sdk::RoomState::Joined || muted(room) {
+        if silent(room) {
             return (0, 0);
         }
         let roots = self.roots(room).await;
@@ -431,17 +489,9 @@ impl Index {
         let read_at = unthreaded_read_at(room).await.map_or(0, |ts| ts.get().into());
         let mut total = (0, 0);
         for (root, count) in roots.iter_mut() {
-            if (count.notifications == 0 && count.mentions == 0) || count.latest <= read_at {
-                continue;
-            }
-            // Unknown counts, as in the notifications.
-            if subscriptions && let Ok(Some(s)) = client.state_store().load_thread_subscription(room.room_id(), root).await {
-                let unfollowed = s.status == ThreadSubscriptionStatus::Unsubscribed;
-                changed |= std::mem::replace(&mut count.unfollowed, unfollowed) != unfollowed;
-            }
-            let followed = !subscriptions || !count.unfollowed;
-            total.0 += if followed { count.notifications } else { count.mentions };
-            total.1 += count.mentions;
+            let ((unread, mentions), moved) = share(room, root, count, subscriptions, read_at).await;
+            changed |= moved;
+            total = (total.0 + unread, total.1 + mentions);
         }
         if changed {
             store(room, key(room), roots).await;

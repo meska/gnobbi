@@ -95,6 +95,7 @@ mod read_progress;
 #[cfg(feature = "sdk")]
 mod typing;
 #[cfg(feature = "sdk")]
+pub mod thread_watch;
 pub mod threads;
 #[cfg(feature = "sdk")]
 mod thread_counts;

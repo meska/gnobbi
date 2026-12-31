@@ -598,6 +598,8 @@ pub enum OperationCommand {
     RememberPlace { fix: matrix_domain::Fix, zoom: f64 },
     /// Follow the pinned events of this room (None: of no room); answered, now and on every change, with `OperationResult::Pinned`.
     WatchPinned { scope: Option<RoomScope> },
+    /// Follow the threads of the open room (`None` = stop); answered with `OperationResult::ThreadList` on every change.
+    WatchThreads { scope: Option<RoomScope> },
     /// Pin or unpin an event; answered with `OperationResult::PinSet`.
     SetPinned { scope: RoomScope, event: EventId, on: bool },
     /// One change of the sticker packs; answered with `OperationResult::StickerEdited`.
@@ -703,6 +705,10 @@ pub enum OperationResult {
         scope: RoomScope,
         entries: Vec<matrix_domain::pinned::PinnedEntry>,
         may_pin: bool,
+    },
+    ThreadList {
+        scope: RoomScope,
+        list: crate::thread_watch::ThreadList,
     },
     PinSet {
         scope: RoomScope,

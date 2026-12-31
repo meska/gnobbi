@@ -117,7 +117,7 @@ pub async fn may_pin(client: &Client, room: &Room) -> bool {
 }
 
 /// The watching task of `follow`; dropping it stops the task.
-pub struct Following(tokio::task::JoinHandle<()>);
+pub struct Following(pub(crate) tokio::task::JoinHandle<()>);
 
 impl Drop for Following {
     fn drop(&mut self) {

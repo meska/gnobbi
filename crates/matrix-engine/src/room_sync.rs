@@ -553,6 +553,7 @@ impl RoomListWorker {
                         // Join requests of the room whose info panel is open: one watch, replaced or closed by `WatchKnocks`.
                         let mut knocks: Option<(RoomScope, crate::knock_requests::Watch)> = None;
                         let mut _pinned: Option<crate::pinned::Following> = None;
+                        let mut _threads: Option<crate::pinned::Following> = None;
                         let (join_progress_tx, mut join_progress) = tokio::sync::mpsc::unbounded_channel::<OperationResult>();
                         // Once per start: where the last sent point was.
                         if let Some((fix, zoom)) = crate::location::last_place(&operation_client).await {
@@ -1344,6 +1345,10 @@ impl RoomListWorker {
                                     _pinned = scope.map(|scope| crate::pinned::follow(operation_client.clone(), account, scope, join_progress_tx.clone(), room_list.clone()));
                                     continue;
                                 }
+                                OperationCommand::WatchThreads { scope } => {
+                                    _threads = scope.map(|scope| crate::thread_watch::follow(operation_client.clone(), account, scope, join_progress_tx.clone()));
+                                    continue;
+                                }
                                 OperationCommand::SetPinned { scope, event, on } => {
                                     let client = operation_client.clone();
                                     joins.spawn(async move {
@@ -1830,12 +1835,14 @@ impl RoomSync {
         crate::threads::send_scoped(client, &self.timelines, self.session.account_id(), scope, root, reply_to, body, attachment).await?.await
     }
 
-    /// The room's threads, newest activity first (one `ThreadListService` page).
+    /// The room's threads, newest activity first, marked unread as the badge counts them.
     pub async fn thread_list(
         &self,
         scope: &RoomScope,
     ) -> Result<Vec<crate::threads::ThreadSummary>, crate::history::HistoryError> {
-        crate::threads::list(self.thread_room(scope)?).await
+        let room = self.thread_room(scope)?;
+        let listed = crate::threads::list(&room, &[]).await?;
+        Ok(crate::thread_watch::project(&listed, &crate::thread_badge::states(&room).await, false).threads)
     }
 
     fn thread_room(&self, scope: &RoomScope) -> Result<matrix_sdk::Room, crate::history::HistoryError> {

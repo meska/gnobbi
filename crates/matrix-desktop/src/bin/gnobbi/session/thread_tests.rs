@@ -151,7 +151,7 @@ fn replies(n: usize) -> Vec<HistoryEvent> {
 }
 
 fn page(root: Option<HistoryEvent>, replies: Vec<HistoryEvent>, at_start: bool) -> ThreadPage {
-    ThreadPage { root, replies, reactions: Vec::new(), at_start, local: Vec::new() }
+    ThreadPage { root, replies, reactions: Vec::new(), at_start, local: Vec::new(), first_unread: None }
 }
 
 /// A read goes out asking for `want` (what `queue_thread_requests` records).
@@ -331,4 +331,53 @@ fn the_thread_receipt_skips_an_unsent_reply_at_the_end() {
     s.queue_thread_requests();
     let target = s.op_queue.iter().find_map(|c| match c { ThreadRead { target, .. } => Some(target.clone()), _ => None });
     assert_eq!(target, Some(last_server));
+}
+
+fn page_with_unread(first: &str) -> ThreadPage {
+    ThreadPage { first_unread: Some(EventId::new(first)), ..page(Some(root_event(Some(3))), replies(3), true) }
+}
+
+/// The first full page places the thread on its first unread reply, once; the cached one does not.
+#[test]
+fn a_thread_opens_on_its_first_unread_reply() {
+    let mut th = state(seeded());
+    sent(&mut th, 0);
+    th.page(&scope(), Ok(Box::new(page_with_unread("$reply2:fixture.invalid"))));
+    assert_eq!(th.heights.restore, None, "the cache page is not the place yet");
+    sent(&mut th, 50);
+    th.tail_visible = true;
+    th.page(&scope(), Ok(Box::new(page_with_unread("$reply1:fixture.invalid"))));
+    let id = EventId::new("$reply1:fixture.invalid");
+    assert_eq!(th.heights.restore, Some((id.clone(), 0.)));
+    assert_eq!(th.heights.divider, Some(id));
+    assert!(th.heights.restore_unread && !th.tail_visible, "not read from the bottom before it is placed");
+    th.heights.restore = None;
+    sent(&mut th, 50);
+    th.page(&scope(), Ok(Box::new(page_with_unread("$reply2:fixture.invalid"))));
+    assert_eq!(th.heights.restore, None, "a re-read does not move the reader");
+}
+
+#[test]
+fn no_thread_receipt_goes_out_before_the_full_page() {
+    let mut s = thread_session();
+    s.reading = (true, s.reading.1, s.reading.2);
+    let mut th = state(seeded());
+    sent(&mut th, 0);
+    th.page(&scope(), Ok(Box::new(page(Some(root_event(Some(3))), replies(1), false))));
+    th.tail_visible = true;
+    s.thread = Some(th);
+    s.queue_thread_requests();
+    assert!(!s.op_queue.iter().any(|c| matches!(c, OperationCommand::ThreadRead { .. })));
+}
+
+#[test]
+fn next_unread_thread_opens_them_in_list_order() {
+    use matrix_engine::{thread_watch::ThreadList, threads::ThreadSummary};
+    let thread = |root: &str, ts: u64| ThreadSummary { root: EventId::new(root), root_sender: String::new(), root_name: None, root_body: None, latest_sender: None, latest_name: None, latest_body: None, latest_ts_ms: ts, num_replies: 1, unread: true, mention: false };
+    let mut s = thread_session();
+    s.threads = ThreadList { threads: vec![thread("$new", 30), thread("$old", 10)], unread: 2, ..Default::default() };
+    for want in ["$new", "$old", "$new"] {
+        s.open_next_unread_thread();
+        assert_eq!(s.thread.as_ref().map(|t| t.root.as_str()), Some(want));
+    }
 }

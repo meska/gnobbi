@@ -70,6 +70,7 @@ pub mod translation_models;
 // «Nuova versione» of the store builds (logic builds everywhere; the checker thread runs on Apple only).
 pub mod store_update;
 pub mod thread_badges;
+pub mod thread_nav;
 // In-app updater: Windows, Linux, the macOS Developer ID app (the DMG; the App Store/TestFlight build has a receipt and is left to Apple) and the Android `direct` flavor (iOS and the Play build go through the stores).
 #[cfg(any(target_os = "linux", target_os = "windows", target_os = "android", target_os = "macos"))]
 pub mod update;
