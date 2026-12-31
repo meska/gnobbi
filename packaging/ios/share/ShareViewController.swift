@@ -22,6 +22,8 @@ private func tr(_ key: String) -> String { NSLocalizedString(key, comment: "") }
 /// One chat row of the Rust search.
 private struct Row {
     let tag: String, label: String, room: String, name: String, conversation: String
+    /// File of the chat's sealed picture (`share-avatars/`); nil = initials.
+    let avatar: String?
 }
 
 /// One shared file, already copied out of the provider (the system deletes its file when the callback returns).
@@ -41,9 +43,55 @@ private func initials(_ s: String) -> String {
     return words.compactMap { $0.first.map(String.init) }.joined().uppercased()
 }
 
+/// The store passphrase of a row's account (`tag` = `<catalog>:<worker>:<dir>`): the app's Keychain item, shared through the
+/// keychain access group (same as the notification extension).
+private func secret(tag: String) -> String? {
+    let parts = tag.split(separator: ":", maxSplits: 2).map(String.init)
+    guard parts.count == 3 else { return nil }
+    for account in ["profile-id:\(parts[2]):account-\(parts[1])", "account-id:\(parts[1])"] {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: keychainService,
+                                    kSecAttrAccount as String: account, kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
+        var item: CFTypeRef?
+        if SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess, let data = item as? Data { return String(data: data, encoding: .utf8) }
+    }
+    return nil
+}
+
+/// The chats' real pictures: the sealed thumbnails the app publishes in the App Group, opened in memory only (nothing is written),
+/// one at a time off the main thread, when a cell asks. The cache is keyed by file name, which changes with chat and picture.
+private final class Avatars {
+    private let queue = DispatchQueue(label: "net.meskatech.gnobbi.share.avatars", qos: .userInitiated)
+    /// An empty image marks a picture that cannot be read: it is not tried again.
+    private let cache = NSCache<NSString, UIImage>()
+
+    /// `done` runs on the main thread, at once when the picture is cached.
+    func picture(_ file: String, tag: String, base: URL, pixels: CGFloat, done: @escaping (UIImage) -> Void) {
+        if let image = cache.object(forKey: file as NSString) { return done(image) }
+        queue.async { [cache] in
+            let image = cache.object(forKey: file as NSString) ?? Self.open(file, tag: tag, base: base, pixels: pixels) ?? UIImage()
+            cache.setObject(image, forKey: file as NSString)
+            DispatchQueue.main.async { done(image) }
+        }
+    }
+
+    private static func open(_ file: String, tag: String, base: URL, pixels: CGFloat) -> UIImage? {
+        guard let pass = secret(tag: tag) else { return nil }
+        var out: UnsafeMutablePointer<UInt8>?
+        var len = 0
+        guard gnobbi_share_avatar(base.path, pass, file, &out, &len) == 0, let out else { return nil }
+        let png = Data(bytes: out, count: len)
+        gnobbi_nse_free_bytes(out, len)
+        guard let src = CGImageSourceCreateWithData(png as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceShouldCacheImmediately: true, kCGImageSourceThumbnailMaxPixelSize: pixels] as CFDictionary) else { return nil }
+        return UIImage(cgImage: cg)
+    }
+}
+
 private final class ChatCell: UICollectionViewCell {
     static let id = "chat"
-    private let avatar = UILabel(), badge = UILabel(), name = UILabel(), ring = UIView()
+    private let avatar = UILabel(), badge = UILabel(), name = UILabel(), ring = UIView(), photo = UIImageView()
+    /// The picture this cell is waiting for: a reused cell ignores the one of its earlier chat.
+    private var file: String?
     override init(frame: CGRect) {
         super.init(frame: frame)
         for l in [avatar, badge] {
@@ -53,14 +101,17 @@ private final class ChatCell: UICollectionViewCell {
         avatar.font = .systemFont(ofSize: 20, weight: .semibold); avatar.layer.cornerRadius = 28
         badge.font = .systemFont(ofSize: 10, weight: .bold); badge.layer.cornerRadius = 11
         badge.layer.borderWidth = 2; badge.layer.borderColor = UIColor.systemBackground.cgColor
+        photo.contentMode = .scaleAspectFill; photo.clipsToBounds = true; photo.layer.cornerRadius = 28; photo.translatesAutoresizingMaskIntoConstraints = false
         ring.layer.cornerRadius = 33; ring.layer.borderWidth = 3; ring.layer.borderColor = UIColor.tintColor.cgColor
         ring.isHidden = true; ring.translatesAutoresizingMaskIntoConstraints = false
         name.font = .preferredFont(forTextStyle: .caption1); name.adjustsFontForContentSizeCategory = true
         name.numberOfLines = 2; name.textAlignment = .center; name.translatesAutoresizingMaskIntoConstraints = false
-        for v in [ring, avatar, badge, name] { contentView.addSubview(v) }
+        for v in [ring, avatar, photo, badge, name] { contentView.addSubview(v) }
         NSLayoutConstraint.activate([
             avatar.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 10), avatar.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
             avatar.widthAnchor.constraint(equalToConstant: 56), avatar.heightAnchor.constraint(equalToConstant: 56),
+            photo.topAnchor.constraint(equalTo: avatar.topAnchor), photo.bottomAnchor.constraint(equalTo: avatar.bottomAnchor),
+            photo.leadingAnchor.constraint(equalTo: avatar.leadingAnchor), photo.trailingAnchor.constraint(equalTo: avatar.trailingAnchor),
             ring.centerXAnchor.constraint(equalTo: avatar.centerXAnchor), ring.centerYAnchor.constraint(equalTo: avatar.centerYAnchor),
             ring.widthAnchor.constraint(equalToConstant: 66), ring.heightAnchor.constraint(equalToConstant: 66),
             badge.widthAnchor.constraint(equalToConstant: 22), badge.heightAnchor.constraint(equalToConstant: 22),
@@ -71,8 +122,16 @@ private final class ChatCell: UICollectionViewCell {
         isAccessibilityElement = true
     }
     required init?(coder: NSCoder) { fatalError() }
-    func show(_ r: Row, accounts: Int) {
-        avatar.text = initials(r.name); avatar.backgroundColor = color(r.room)
+    func show(_ r: Row, accounts: Int, avatars: Avatars, base: URL?) {
+        avatar.text = initials(r.name); avatar.backgroundColor = color(r.room); photo.image = nil
+        file = r.avatar
+        if let wanted = r.avatar, let base {
+            avatars.picture(wanted, tag: r.tag, base: base, pixels: 56 * traitCollection.displayScale) { [weak self] image in
+                guard let self, self.file == wanted, image.size != .zero else { return }
+                // No initials behind a transparent picture.
+                self.photo.image = image; self.avatar.text = nil; self.avatar.backgroundColor = .clear
+            }
+        }
         badge.isHidden = accounts < 2; badge.text = initials(r.label); badge.backgroundColor = color(r.tag)
         name.text = r.name
         accessibilityLabel = accounts < 2 ? r.name : "\(r.name), \(r.label)"
@@ -86,8 +145,10 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     private let caption = UITextField(), send = UIButton(configuration: .filled()), thumb = UIImageView(), spin = UIActivityIndicatorView(style: .medium)
     private var grid: UICollectionView!
     private var rows: [Row] = [], accounts = 0
+    private let avatars = Avatars()
     private var items: [Item] = [], skipped = 0, loaded = false
     private var chosen: Row?, sentCount = 0, busy = false
+    private var parts: [UIView] = []
     /// The chat of a tapped suggestion, until it is picked (or found to be gone); `suggest` = donations are allowed.
     private var suggested: String?, suggest = false
     private let base = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)?
@@ -123,26 +184,47 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         caption.adjustsFontForContentSizeCategory = true; caption.accessibilityLabel = tr("Caption"); caption.returnKeyType = .done
         caption.addTarget(self, action: #selector(dismissKeyboard), for: .editingDidEndOnExit)
         send.configuration?.title = tr("Send"); send.addTarget(self, action: #selector(doSend), for: .touchUpInside)
-        send.configuration?.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { var a = $0; a.font = .preferredFont(forTextStyle: .headline); return a }
+        send.configuration?.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { [panel] in var a = $0; a.font = .preferredFont(forTextStyle: .headline, compatibleWith: panel.traitCollection); return a }
         spin.hidesWhenStopped = true; spin.accessibilityLabel = tr("Sending")
         panel.axis = .vertical; panel.spacing = 10; panel.isLayoutMarginsRelativeArrangement = true; panel.layoutMargins = UIEdgeInsets(top: 12, left: 16, bottom: 12, right: 16)
         panel.backgroundColor = .secondarySystemBackground; panel.isHidden = true; panel.translatesAutoresizingMaskIntoConstraints = false
+        // Above these sizes the search bar, the panel and the keyboard would leave no room for a whole chat row.
+        view.maximumContentSizeCategory = .accessibilityMedium; panel.maximumContentSizeCategory = .extraExtraExtraLarge
         let go = UIStackView(arrangedSubviews: [send, spin]); go.spacing = 12; go.alignment = .center
-        for v in [head, caption, go] { panel.addArrangedSubview(v) }
-        error.translatesAutoresizingMaskIntoConstraints = false
-        for v in [search, grid!, error, panel] { view.addSubview(v) }
+        parts = [head, caption, go]
+        for v in [error] + parts { panel.addArrangedSubview(v); v.isHidden = true }
+        // The panel lies over the grid and runs down to the sheet's edge; its margins keep the content in the safe area.
+        view.keyboardLayoutGuide.usesBottomSafeArea = false
+        for v in [search, grid!, panel] { view.addSubview(v) }
         let g = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
             bar.topAnchor.constraint(equalTo: g.topAnchor), bar.leadingAnchor.constraint(equalTo: view.leadingAnchor), bar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             search.topAnchor.constraint(equalTo: bar.bottomAnchor), search.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 8), search.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -8),
             grid.topAnchor.constraint(equalTo: search.bottomAnchor), grid.leadingAnchor.constraint(equalTo: view.leadingAnchor), grid.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            error.topAnchor.constraint(equalTo: grid.bottomAnchor, constant: 6), error.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16), error.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-            panel.topAnchor.constraint(equalTo: error.bottomAnchor, constant: 6), panel.leadingAnchor.constraint(equalTo: view.leadingAnchor), panel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            grid.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            panel.leadingAnchor.constraint(equalTo: view.leadingAnchor), panel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             panel.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
         ])
         suggested = (extensionContext?.intent as? INSendMessageIntent)?.conversationIdentifier
         reload()
         loadItems()
+    }
+
+    /// The grid is as tall as the sheet: what the panel or the keyboard covers becomes scroll space, so the last row can be seen whole.
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        panel.layoutIfNeeded()
+        // `center` and `bounds`, not `frame`: the slide-up transform must not count.
+        let edge = panel.center.y + (panel.isHidden ? 1 : -1) * panel.bounds.height / 2
+        let inset = max(0, grid.frame.maxY - edge - grid.safeAreaInsets.bottom)
+        guard abs(inset - grid.contentInset.bottom) > 0.5 else { return }
+        grid.contentInset.bottom = inset; grid.verticalScrollIndicatorInsets.bottom = inset
+        revealChosen()
+    }
+
+    private func revealChosen() {
+        guard let i = grid.indexPathsForSelectedItems?.first, let cell = grid.layoutAttributesForItem(at: i) else { return }
+        grid.scrollRectToVisible(cell.frame, animated: false)
     }
 
     private static func layout(_ t: UITraitCollection) -> UICollectionViewLayout {
@@ -164,7 +246,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         accounts = json["accounts"] as? Int ?? 0
         rows = (json["rows"] as? [[String: Any]] ?? []).compactMap { r in
             guard let tag = r["tag"] as? String, let room = r["room"] as? String, let name = r["name"] as? String else { return nil }
-            return Row(tag: tag, label: r["label"] as? String ?? "", room: room, name: name, conversation: r["conversation"] as? String ?? "")
+            return Row(tag: tag, label: r["label"] as? String ?? "", room: room, name: name, conversation: r["conversation"] as? String ?? "", avatar: r["avatar"] as? String)
         }
         suggest = json["suggest"] as? Bool ?? false
         // A tapped suggestion opens on its chat, of its account. One that no longer exists leaves the plain picker.
@@ -172,13 +254,13 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         suggested = nil
         if accounts == 0 { show(error: tr("Sign in to Gnobbi first")) }
         grid.reloadData()
-        if let c = chosen, let i = rows.firstIndex(where: { $0.room == c.room && $0.tag == c.tag }) { grid.selectItem(at: IndexPath(item: i, section: 0), animated: false, scrollPosition: []) }
+        if let c = chosen, let i = rows.firstIndex(where: { $0.room == c.room && $0.tag == c.tag }) { grid.selectItem(at: IndexPath(item: i, section: 0), animated: false, scrollPosition: []); view.layoutIfNeeded(); revealChosen() }
     }
 
     func collectionView(_ v: UICollectionView, numberOfItemsInSection s: Int) -> Int { rows.count }
     func collectionView(_ v: UICollectionView, cellForItemAt i: IndexPath) -> UICollectionViewCell {
         let c = v.dequeueReusableCell(withReuseIdentifier: ChatCell.id, for: i) as! ChatCell
-        c.show(rows[i.item], accounts: accounts)
+        c.show(rows[i.item], accounts: accounts, avatars: avatars, base: base)
         return c
     }
     func collectionView(_ v: UICollectionView, didSelectItemAt i: IndexPath) {
@@ -249,7 +331,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     }
 
     private func updatePanel() {
-        panel.isHidden = chosen == nil
+        for v in parts { v.isHidden = chosen == nil }
         if let first = items.first {
             thumb.image = first.thumb ?? UIImage(systemName: first.symbol); thumb.contentMode = first.thumb == nil ? .center : .scaleAspectFill
             summary.text = items.count == 1 ? first.name : String(format: tr("%d files"), items.count)
@@ -260,6 +342,18 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         else if skipped > 0 { show(error: String(format: tr("%d skipped: too large or not supported"), skipped)) }
         send.isEnabled = chosen != nil && !items.isEmpty && !busy
         panel.accessibilityLabel = chosen.map { String(format: tr("Send to %@"), $0.name) }
+        showPanel()
+    }
+
+    /// The panel is there for a chosen chat or an error; it slides up when it appears.
+    private func showPanel() {
+        let hide = chosen == nil && error.isHidden
+        guard hide != panel.isHidden else { view.setNeedsLayout(); return }
+        panel.isHidden = hide
+        view.setNeedsLayout(); view.layoutIfNeeded()
+        guard !hide, view.window != nil, !UIAccessibility.isReduceMotionEnabled else { return }
+        panel.transform = CGAffineTransform(translationX: 0, y: panel.bounds.height)
+        UIView.animate(withDuration: 0.22, delay: 0, options: .curveEaseOut) { self.panel.transform = .identity }
     }
 
     // MARK: send
@@ -282,7 +376,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
             var pictureLen = 0
             let parts = chosen.tag.split(separator: ":", maxSplits: 2).map(String.init)
             if parts.count != 3 { code = 1 }
-            else if let pass = Self.secret(account: "profile-id:\(parts[2]):account-\(parts[1])") ?? Self.secret(account: "account-id:\(parts[1])") {
+            else if let pass = secret(tag: chosen.tag) {
                 for i in start..<items.count {
                     DispatchQueue.main.async { self.summary.text = items.count == 1 ? items[i].name : String(format: tr("Sending %d of %d"), i + 1, items.count) }
                     var out: UnsafeMutablePointer<CChar>?
@@ -326,15 +420,6 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
 
     private func cleanup() { for i in items { try? FileManager.default.removeItem(at: i.url.deletingLastPathComponent()) } }
 
-    private func show(error text: String) { error.text = text; error.isHidden = false; UIAccessibility.post(notification: .announcement, argument: text) }
-    private func clearError() { error.isHidden = true; error.text = nil }
-
-    /// The store passphrase: the app's Keychain item, shared through the keychain access group (same as the notification extension).
-    private static func secret(account: String) -> String? {
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: keychainService,
-                                    kSecAttrAccount as String: account, kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
-        var item: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess, let data = item as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
-    }
+    private func show(error text: String) { error.text = text; error.isHidden = false; showPanel(); UIAccessibility.post(notification: .announcement, argument: text) }
+    private func clearError() { error.isHidden = true; error.text = nil; showPanel() }
 }

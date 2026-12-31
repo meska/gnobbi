@@ -1,10 +1,16 @@
 //! iOS: the chats the system suggests in the share sheet. The app donates one `INSendMessageIntent` per send and deletes the
 //! donations of what may no longer be suggested (`gnobbi_share::write_index`). Names and pictures only, never message content.
-use std::path::Path;
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+    sync::mpsc,
+};
 
 use block2::RcBlock;
 use gnobbi_share::suggest::{Suggestion, suggestion};
 use matrix_desktop::notification_avatar;
+use matrix_engine::avatar::AvatarPicture;
+use zeroize::Zeroizing;
 use objc2::AnyThread;
 use objc2_foundation::{NSData, NSError, NSString};
 use objc2_intents::{INImage, INInteraction, INInteractionDirection, INOutgoingMessageType, INSendMessageIntent, INSpeakableString};
@@ -15,6 +21,71 @@ use crate::session::Session;
 pub fn tag(data: &Path, root: &Path, s: &Session) -> Option<String> {
     let dir = root.strip_prefix(data).ok()?.to_string_lossy().into_owned();
     Some(matrix_engine::push::account_of(&matrix_engine::push::AccountTag { catalog: s.catalog_id?, dir }, s.account?))
+}
+
+/// The passphrase that seals the account's pictures in the App Group.
+pub fn secret(data: &Path, s: &Session, tag: &str) -> Option<Zeroizing<String>> {
+    matrix_engine::keychain::AccountKeychain::new().store_passphrase(&data.join(gnobbi_share::store_path(tag)?), s.account?)
+}
+
+/// Room and contact pictures on their way to the room index: asked to the engine's avatar source (cache first, capped while
+/// received), shrunk, and handed to `gnobbi_share::write_index`, which seals them.
+pub struct Pictures {
+    tx: mpsc::Sender<AvatarPicture>,
+    rx: mpsc::Receiver<AvatarPicture>,
+    // shortcut: an answer that never comes (worker stopped) is not asked again until the next launch.
+    asked: HashSet<String>,
+    waiting: usize,
+    /// PNG by `mxc`, taken by the next publish.
+    pub ready: HashMap<String, Vec<u8>>,
+}
+
+impl Default for Pictures {
+    fn default() -> Self {
+        let (tx, rx) = mpsc::channel();
+        Pictures { tx, rx, asked: Default::default(), waiting: 0, ready: Default::default() }
+    }
+}
+
+impl Pictures {
+    pub fn ask(&mut self, s: &Session, mxc: &str) {
+        if !self.asked.contains(mxc) && s.request_avatar(mxc, self.tx.clone()) {
+            self.asked.insert(mxc.to_owned());
+            self.waiting += 1;
+        }
+    }
+
+    /// True once every picture asked for has answered and at least one is there: publish again.
+    pub fn arrived(&mut self) -> bool {
+        while let Ok(p) = self.rx.try_recv() {
+            self.waiting = self.waiting.saturating_sub(1);
+            if let Some(png) = p.rgba.and_then(small_png) {
+                self.ready.insert(p.mxc, png);
+            } else if p.retry {
+                // Offline or a server error: asked again at the next publish.
+                self.asked.remove(&p.mxc);
+            }
+        }
+        self.waiting == 0 && !self.ready.is_empty()
+    }
+
+    /// After a publish: what it took is on disk; a picture that changes later is asked again under its new `mxc`.
+    pub fn published(&mut self) {
+        for (mxc, _) in self.ready.drain() {
+            self.asked.remove(&mxc);
+        }
+    }
+}
+
+fn small_png((w, h, rgba): (u32, u32, Vec<u8>)) -> Option<Vec<u8>> {
+    let mut image = image::RgbaImage::from_raw(w, h, rgba)?;
+    let side = gnobbi_share::AVATAR_MAX_SIDE;
+    if w.max(h) > side {
+        image = image::imageops::thumbnail(&image, (w * side / w.max(h)).max(1), (h * side / w.max(h)).max(1));
+    }
+    let mut png = std::io::Cursor::new(Vec::new());
+    image.write_to(&mut png, image::ImageFormat::Png).ok()?;
+    Some(png.into_inner())
 }
 
 /// A send left this account for `scope`: donates the chat, with its picture when it arrives in time.

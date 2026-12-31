@@ -1,11 +1,12 @@
 //! Chat picker data of the iOS share extension. The app writes `share-index.json` (the rooms of every account, no message
-//! content) into the App Group; the extension asks `gnobbi_share_search` for the rows to show. Search and order are
+//! content) into the App Group, with their pictures sealed under each account's passphrase (`share-avatars/`); the extension asks `gnobbi_share_search` for the rows to show. Search and order are
 //! matrix-engine's `share::share_targets`, the same code every platform uses: no search logic in Swift.
 use matrix_domain::{AccountId, RoomId, RoomScope};
 use matrix_engine::{RoomInfo, RoomSummary, share::share_targets};
+use matrix_sdk_store_encryption::StoreCipher;
 use serde_json::{Value, json};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     ffi::{CStr, CString, c_char},
     io,
     path::Path,
@@ -15,6 +16,7 @@ use std::{
 pub use gnobbi_nse::{gnobbi_nse_free, gnobbi_nse_free_bytes, gnobbi_nse_peak_footprint, gnobbi_share_send};
 
 pub use gnobbi_nse::suggest::{self, INDEX_FILE};
+pub use gnobbi_nse::store_path;
 const VERSION: u64 = 1;
 
 /// One account of the index: `tag` is the `gnobbi_account` of its pushes (`<catalog>:<worker>:<dir>`, which store to open),
@@ -25,39 +27,160 @@ pub struct IndexAccount<'a> {
     pub rooms: &'a [RoomSummary],
     /// False while the account's room list has not arrived yet (app start, back from the background): what was published stays.
     pub loaded: bool,
+    /// The account's store passphrase (shared Keychain): seals its pictures. None = not readable now, what was published stays.
+    pub secret: Option<&'a str>,
+}
+
+/// Folder of the sealed pictures, beside the index.
+pub const AVATAR_DIR: &str = "share-avatars";
+/// Pictures published over all accounts, most recently active chats first; the others show initials.
+pub const AVATAR_MAX_COUNT: usize = 100;
+/// Longest side of a picture, in pixels.
+pub const AVATAR_MAX_SIDE: u32 = 96;
+/// Cap of one PNG before sealing: a 96 px RGBA one stored uncompressed still fits.
+pub const AVATAR_MAX_BYTES: usize = 40 * 1024;
+
+pub struct Published {
+    /// Conversation identifiers that may no longer be suggested: their donations must be deleted. None = there was no
+    /// index of this format to compare with (older versions donated under no group): every donation must be deleted.
+    pub gone: Option<Vec<String>>,
+    /// `(tag, mxc)` of the pictures wanted and not published yet: fetch them and publish again with them.
+    pub missing: Vec<(String, String)>,
+}
+
+/// The PNG of a published row's `avatar`, opened with the account's passphrase. None = show the initials.
+pub fn read_avatar(dir: &Path, secret: &str, file: &str) -> Option<Vec<u8>> {
+    // The name comes from a file on disk: only the shape `write_index` makes.
+    if file.len() != 64 || !file.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let path = dir.join(AVATAR_DIR).join(file);
+    if std::fs::metadata(&path).ok()?.len() > 4 * AVATAR_MAX_BYTES as u64 {
+        return None;
+    }
+    let mut sealed: Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    let exported: Vec<u8> = serde_json::from_value(sealed["c"].take()).ok()?;
+    let value = serde_json::from_value(sealed["v"].take()).ok()?;
+    StoreCipher::import_with_key(secret.as_bytes(), &exported).ok()?.decrypt_value_base64_data(value).ok()
+}
+
+fn within_caps(png: &[u8]) -> bool {
+    let side = |at: usize| png.get(at..at + 4).map(|b| u32::from_be_bytes(b.try_into().unwrap()));
+    png.len() <= AVATAR_MAX_BYTES && png.starts_with(b"\x89PNG") && [16, 20].iter().all(|&at| side(at).is_some_and(|s| s <= AVATAR_MAX_SIDE))
+}
+
+/// A fresh cipher per file, wrapped with the account's passphrase (random, so HKDF is enough: no slow derivation in the extension).
+fn seal(path: &Path, secret: &str, png: &[u8]) -> Option<()> {
+    let cipher = StoreCipher::new().ok()?;
+    let sealed = json!({"c": cipher.export_with_key(secret.as_bytes()).ok()?, "v": cipher.encrypt_value_base64_data(png.to_vec()).ok()?});
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, sealed.to_string()).ok()?;
+    std::fs::rename(tmp, path).ok()
+}
+
+/// Gives each row of `list` its `avatar`, newest chats first up to the cap. `mxcs`: what the loaded rows want, by (tag, room).
+fn publish_avatars(dir: &Path, list: &mut [Value], mxcs: &HashMap<(String, String), (String, String)>, pictures: &HashMap<String, Vec<u8>>) -> Vec<(String, String)> {
+    let avatars = dir.join(AVATAR_DIR);
+    // Best effort: without the folder every write fails and the rows stay with initials.
+    let _ = std::fs::create_dir_all(&avatars);
+    let exists = |file: &str| avatars.join(file).is_file();
+    let mut rows: Vec<(String, &mut Value)> = list
+        .iter_mut()
+        .flat_map(|a| {
+            let tag = a["tag"].as_str().unwrap_or_default().to_owned();
+            a["rooms"].as_array_mut().into_iter().flatten().map(move |r| (tag.clone(), r))
+        })
+        .collect();
+    rows.sort_by_key(|(_, r)| std::cmp::Reverse(r["ts"].as_u64()));
+    let mut missing = Vec::new();
+    let mut taken = 0;
+    for (tag, row) in rows {
+        let room = row["id"].as_str().unwrap_or_default().to_owned();
+        let kept = row["avatar"].as_str().filter(|f| exists(f)).map(str::to_owned);
+        let file = match mxcs.get(&(tag.clone(), room.clone())) {
+            _ if taken == AVATAR_MAX_COUNT => None,
+            Some((mxc, secret)) => {
+                let file = suggest::conversation_id(&suggest::conversation_id(&tag, &room), &format!("{mxc}\0{secret}"));
+                let ready = exists(&file) || pictures.get(mxc).filter(|p| within_caps(p)).and_then(|p| seal(&avatars.join(&file), secret, p)).is_some();
+                if !ready && !pictures.contains_key(mxc) {
+                    missing.push((tag.clone(), mxc.clone()));
+                }
+                // Until the new picture is there, the one published before.
+                ready.then_some(file).or(kept)
+            }
+            None => kept,
+        };
+        // A wanted picture counts against the cap before it arrives: the next chat does not take its place.
+        if file.is_some() || mxcs.contains_key(&(tag, room)) && taken < AVATAR_MAX_COUNT {
+            taken += 1;
+        }
+        match file {
+            Some(f) => row["avatar"] = f.into(),
+            None => {
+                row.as_object_mut().map(|o| o.remove("avatar"));
+            }
+        }
+    }
+    missing
+}
+
+/// Deletes every picture the index does not reference: left rooms, signed-out accounts, replaced pictures, leftovers.
+fn sweep_avatars(dir: &Path, index: &Value) {
+    let used: HashSet<&str> = index["accounts"].as_array().into_iter().flatten().flat_map(|a| a["rooms"].as_array().into_iter().flatten()).filter_map(|r| r["avatar"].as_str()).collect();
+    for entry in std::fs::read_dir(dir.join(AVATAR_DIR)).into_iter().flatten().flatten() {
+        if !entry.file_name().to_str().is_some_and(|n| used.contains(n)) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// Publishes the index (all accounts, replacing the old file; a rename, so a reader never sees half of it). An account that is
 /// signed in but not there yet (missing, or not `loaded`) keeps what was published. `suggest`: previews and notifications are shown.
-/// Returns the conversation identifiers that may no longer be suggested: their donations must be deleted. None = there was no
-/// index of this format to compare with (older versions donated under no group): every donation must be deleted.
-pub fn write_index(dir: &Path, accounts: &[IndexAccount], suggest: bool) -> io::Result<Option<Vec<String>>> {
+/// `pictures`: PNG by `mxc`, for those [`Published::missing`] asked before.
+pub fn write_index(dir: &Path, accounts: &[IndexAccount], suggest: bool, pictures: &HashMap<String, Vec<u8>>) -> io::Result<Published> {
     let old: Value = std::fs::read(dir.join(INDEX_FILE)).ok().and_then(|b| serde_json::from_slice(&b).ok()).filter(|v: &Value| v["version"] == VERSION).unwrap_or_default();
     let published = old["accounts"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let mut mxcs = HashMap::new();
     let mut list: Vec<Value> = accounts
         .iter()
         .map(|a| {
             if !a.loaded && let Some(kept) = published.iter().find(|o| o["tag"] == a.tag) {
                 return kept.clone();
             }
+            // What was published per room, kept until the wanted picture is sealed.
+            let before: HashMap<&str, &str> = published.iter().find(|o| o["tag"] == a.tag).and_then(|o| o["rooms"].as_array()).into_iter().flatten().filter_map(|r| Some((r["id"].as_str()?, r["avatar"].as_str()?))).collect();
             let rooms: Vec<_> = a
                 .rooms
                 .iter()
                 .filter(|r| !r.info.pending() && !r.info.is_space)
-                .map(|r| json!({"id": r.scope.room_id.as_str(), "name": r.name, "ts": r.info.last_event_ts, "dm": r.info.dm_user_id}))
+                .map(|r| {
+                    let id = r.scope.room_id.as_str();
+                    let mut row = json!({"id": id, "name": r.name, "ts": r.info.last_event_ts, "dm": r.info.dm_user_id});
+                    if let Some(mxc) = &r.info.avatar {
+                        if let Some(&file) = before.get(id) {
+                            row["avatar"] = file.into();
+                        }
+                        if let Some(secret) = a.secret {
+                            mxcs.insert((a.tag.to_owned(), id.to_owned()), (mxc.clone(), secret.to_owned()));
+                        }
+                    }
+                    row
+                })
                 .collect();
             json!({"tag": a.tag, "label": a.label, "rooms": rooms})
         })
         .collect();
     // Signed out = the sealed session is gone (logout deletes it).
-    let signed_in = |tag: &str| gnobbi_nse::store_path(tag).is_some_and(|p| dir.join(p).join("session.sealed").exists());
+    let signed_in = |tag: &str| store_path(tag).is_some_and(|p| dir.join(p).join("session.sealed").exists());
     list.extend(published.iter().filter(|o| o["tag"].as_str().is_some_and(|tag| !accounts.iter().any(|a| a.tag == tag) && signed_in(tag))).cloned());
+    let missing = publish_avatars(dir, &mut list, &mxcs, pictures);
     let new = json!({"version": VERSION, "suggest": suggest, "accounts": list});
     let tmp = dir.join(format!("{INDEX_FILE}.tmp"));
     std::fs::write(&tmp, new.to_string())?;
     std::fs::rename(tmp, dir.join(INDEX_FILE))?;
+    sweep_avatars(dir, &new);
     let kept = suggestable(&new);
-    Ok(old.get("suggest").map(|_| suggestable(&old).into_iter().filter(|id| !kept.contains(id)).collect()))
+    Ok(Published { gone: old.get("suggest").map(|_| suggestable(&old).into_iter().filter(|id| !kept.contains(id)).collect()), missing })
 }
 
 fn suggestable(index: &Value) -> HashSet<String> {
@@ -71,7 +194,7 @@ fn suggestable(index: &Value) -> HashSet<String> {
         .collect()
 }
 
-/// Rows for `query`, best first: `{"accounts": n, "suggest": bool, "rows": [{tag, label, account, room, name, dm, ts, conversation}]}`. None when there is no
+/// Rows for `query`, best first: `{"accounts": n, "suggest": bool, "rows": [{tag, label, account, room, name, dm, ts, conversation, avatar}]}`. None when there is no
 /// index (no account signed in, or the app never ran with the group): the shell shows «sign in first».
 pub fn search(dir: &Path, query: &str) -> Option<Value> {
     let index: Value = serde_json::from_slice(&std::fs::read(dir.join(INDEX_FILE)).ok()?).ok()?;
@@ -98,11 +221,12 @@ pub fn search(dir: &Path, query: &str) -> Option<Value> {
         })
         .collect();
     let refs: Vec<&[RoomSummary]> = rooms.iter().map(Vec::as_slice).collect();
+    let files: Vec<HashMap<&str, &str>> = accounts.iter().map(|a| a["rooms"].as_array().into_iter().flatten().filter_map(|r| Some((r["id"].as_str()?, r["avatar"].as_str()?))).collect()).collect();
     let rows: Vec<_> = share_targets(&refs, query)
         .into_iter()
         .map(|t| {
             let (a, r) = (&accounts[t.account], &rooms[t.account][t.room]);
-            json!({"tag": a["tag"], "label": a["label"], "account": t.account, "room": r.scope.room_id.as_str(), "name": r.name, "dm": r.info.dm_user_id.is_some(), "ts": r.info.last_event_ts, "conversation": suggest::conversation_id(a["tag"].as_str().unwrap_or_default(), r.scope.room_id.as_str())})
+            json!({"tag": a["tag"], "label": a["label"], "avatar": files[t.account].get(r.scope.room_id.as_str()), "account": t.account, "room": r.scope.room_id.as_str(), "name": r.name, "dm": r.info.dm_user_id.is_some(), "ts": r.info.last_event_ts, "conversation": suggest::conversation_id(a["tag"].as_str().unwrap_or_default(), r.scope.room_id.as_str())})
         })
         .collect();
     Some(json!({"accounts": accounts.len(), "suggest": index["suggest"] == true, "rows": rows}))
@@ -120,6 +244,32 @@ pub unsafe extern "C" fn gnobbi_share_search(data_dir: *const c_char, query: *co
     match std::panic::catch_unwind(|| search(Path::new(&dir), &query)) {
         Ok(Some(v)) => {
             unsafe { *out = CString::new(v.to_string()).unwrap_or_default().into_raw() };
+            0
+        }
+        _ => 1,
+    }
+}
+
+/// C ABI of [`read_avatar`].
+///
+/// # Safety
+/// Strings valid NUL-terminated; `out` and `len` valid pointers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gnobbi_share_avatar(data_dir: *const c_char, secret: *const c_char, file: *const c_char, out: *mut *mut u8, len: *mut usize) -> i32 {
+    unsafe {
+        *out = std::ptr::null_mut();
+        *len = 0;
+    }
+    let s = |p: *const c_char| unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned();
+    let (dir, secret, file) = (s(data_dir), s(secret), s(file));
+    match std::panic::catch_unwind(|| read_avatar(Path::new(&dir), &secret, &file)) {
+        Ok(Some(png)) => {
+            // The layout `gnobbi_nse_free_bytes` frees: a boxed slice.
+            let png = png.into_boxed_slice();
+            unsafe {
+                *len = png.len();
+                *out = Box::into_raw(png).cast();
+            }
             0
         }
         _ => 1,
@@ -153,7 +303,7 @@ mod tests {
         knock.info.knocked = true;
         let a = [room("1", "Anna Rossi", Some(10), Some("@arossi:x.org")), room("2", "Family", Some(30), None), invite, knock];
         let b = [room("3", "Famiglia", Some(50), None)];
-        write_index(&dir, &[IndexAccount { tag: "1:1:accounts/1", label: "@a:x.org", rooms: &a, loaded: true }, IndexAccount { tag: "2:2:accounts/2", label: "@b:y.org", rooms: &b, loaded: true }], true).unwrap();
+        write_index(&dir, &[IndexAccount { tag: "1:1:accounts/1", label: "@a:x.org", rooms: &a, loaded: true, secret: None }, IndexAccount { tag: "2:2:accounts/2", label: "@b:y.org", rooms: &b, loaded: true, secret: None }], true, &HashMap::new()).unwrap();
 
         let all = search(&dir, "").unwrap();
         assert_eq!(all["accounts"], 2);
@@ -171,7 +321,7 @@ mod tests {
         assert_eq!(names(&got), [(0, "Anna Rossi".into())]);
 
         // No accounts: an index with nothing to pick. No file: None (the shell asks the user to sign in).
-        write_index(&dir, &[], true).unwrap();
+        write_index(&dir, &[], true, &HashMap::new()).unwrap();
         assert!(search(&dir, "").unwrap()["rows"].as_array().unwrap().is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(search(&dir, "").is_none());
@@ -185,8 +335,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("gnobbi-share-resolve-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let rooms = [room("1", "Anna", Some(1), Some("@anna:x.org"))];
-        let accounts = ["1:1:accounts/1", "2:2:accounts/2"].map(|tag| IndexAccount { tag, label: tag, rooms: &rooms, loaded: true });
-        write_index(&dir, &accounts, true).unwrap();
+        let accounts = ["1:1:accounts/1", "2:2:accounts/2"].map(|tag| IndexAccount { tag, label: tag, rooms: &rooms, loaded: true, secret: None });
+        write_index(&dir, &accounts, true, &HashMap::new()).unwrap();
         let all = search(&dir, "").unwrap();
         assert_eq!(all["suggest"], true);
         let rows = all["rows"].as_array().unwrap();
@@ -211,15 +361,15 @@ mod tests {
         }
         let two = [room("1", "Anna", Some(2), None), room("2", "Family", Some(1), None)];
         let one = [room("3", "Work", Some(3), None)];
-        let account = |tag, rooms, loaded| IndexAccount { tag, label: "l", rooms, loaded };
+        let account = |tag, rooms, loaded| IndexAccount { tag, label: "l", rooms, loaded, secret: None };
         let id = |tag, n: &str| suggest::conversation_id(tag, &format!("!{n}:t.invalid"));
         let sorted = |mut v: Vec<String>| { v.sort(); v };
-        let publish = |accounts: &[IndexAccount], on| sorted(write_index(&dir, accounts, on).unwrap().expect("an index of this format"));
+        let publish = |accounts: &[IndexAccount], on| sorted(write_index(&dir, accounts, on, &HashMap::new()).unwrap().gone.expect("an index of this format"));
 
         // No index yet, or one of a version that donated without groups: what it donated cannot be listed, so everything goes.
-        assert_eq!(write_index(&dir, &[account(a, &two, true)], true).unwrap(), None);
+        assert_eq!(write_index(&dir, &[account(a, &two, true)], true, &HashMap::new()).unwrap().gone, None);
         std::fs::write(dir.join(INDEX_FILE), r#"{"version":1,"accounts":[]}"#).unwrap();
-        assert_eq!(write_index(&dir, &[account(a, &two, true)], true).unwrap(), None);
+        assert_eq!(write_index(&dir, &[account(a, &two, true)], true, &HashMap::new()).unwrap().gone, None);
         assert!(publish(&[account(a, &two, true), account(b, &one, true)], true).is_empty());
         // Left room.
         assert_eq!(publish(&[account(a, &two[..1], true), account(b, &one, true)], true), [id(a, "2")]);
@@ -238,6 +388,138 @@ mod tests {
         assert_eq!(suggest::suggestion(&dir, a, "!1:t.invalid"), None);
         assert!(publish(&[account(a, &two, true)], true).is_empty());
         assert!(suggest::suggestion(&dir, a, "!1:t.invalid").is_some());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    const SECRET: &str = "0123456789abcdef0123456789abcdef";
+
+    /// Header of a PNG of `side` px padded to `len` bytes: the publisher looks at nothing else.
+    fn png(side: u32, len: usize) -> Vec<u8> {
+        let mut p = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+        p.extend(side.to_be_bytes());
+        p.extend(side.to_be_bytes());
+        p.resize(len, 7);
+        p
+    }
+
+    fn pictured(id: &str, ts: u64, mxc: Option<&str>) -> RoomSummary {
+        let mut r = room(id, id, Some(ts), None);
+        r.info.avatar = mxc.map(Into::into);
+        r
+    }
+
+    fn fresh(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("gnobbi-share-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn files(dir: &Path) -> Vec<String> {
+        std::fs::read_dir(dir.join(AVATAR_DIR)).map(|d| d.map(|e| e.unwrap().file_name().into_string().unwrap()).collect()).unwrap_or_default()
+    }
+
+    fn avatar_of(dir: &Path, room: &str) -> Option<String> {
+        search(dir, "").unwrap()["rows"].as_array().unwrap().iter().find(|r| r["name"] == room).unwrap()["avatar"].as_str().map(str::to_owned)
+    }
+
+    fn publish(dir: &Path, rooms: &[RoomSummary], loaded: bool, pictures: &[(&str, Vec<u8>)]) -> Published {
+        let pictures = pictures.iter().map(|(m, p)| (m.to_string(), p.clone())).collect();
+        write_index(dir, &[IndexAccount { tag: "1:1:accounts/1", label: "l", rooms, loaded, secret: Some(SECRET) }], true, &pictures).unwrap()
+    }
+
+    #[test]
+    fn pictures_are_asked_sealed_referenced_and_read_back_through_the_c_abi() {
+        let dir = fresh("avatar");
+        let rooms = [pictured("1", 2, Some("mxc://s/a")), pictured("2", 1, None)];
+        assert_eq!(publish(&dir, &rooms, true, &[]).missing, [("1:1:accounts/1".to_owned(), "mxc://s/a".to_owned())]);
+        assert_eq!(avatar_of(&dir, "1"), None, "not arrived yet");
+
+        let picture = png(96, 300);
+        assert!(publish(&dir, &rooms, true, &[("mxc://s/a", picture.clone())]).missing.is_empty());
+        let file = avatar_of(&dir, "1").expect("referenced by the row");
+        assert_eq!(avatar_of(&dir, "2"), None, "a room without a picture");
+        assert_eq!(files(&dir), [file.clone()]);
+        let sealed = std::fs::read(dir.join(AVATAR_DIR).join(&file)).unwrap();
+        assert!(!sealed.windows(4).any(|w| w == b"IHDR"), "no plaintext on disk");
+        assert_eq!(read_avatar(&dir, SECRET, &file), Some(picture.clone()));
+        assert_eq!(read_avatar(&dir, "another secret, another account", &file), None);
+        assert_eq!(read_avatar(&dir, SECRET, "../share-index.json"), None);
+
+        let c = |s: &str| CString::new(s).unwrap();
+        let (d, p, f) = (c(dir.to_str().unwrap()), c(SECRET), c(&file));
+        let (mut out, mut len) = (std::ptr::null_mut(), 0usize);
+        assert_eq!(unsafe { gnobbi_share_avatar(d.as_ptr(), p.as_ptr(), f.as_ptr(), &mut out, &mut len) }, 0);
+        assert_eq!(unsafe { std::slice::from_raw_parts(out, len) }, picture);
+        unsafe { gnobbi_nse_free_bytes(out, len) };
+        assert_eq!(unsafe { gnobbi_share_avatar(d.as_ptr(), p.as_ptr(), c("0").as_ptr(), &mut out, &mut len) }, 1);
+        assert!(out.is_null() && len == 0);
+
+        // Published once: no new request, the same file.
+        assert!(publish(&dir, &rooms, true, &[]).missing.is_empty());
+        assert_eq!(avatar_of(&dir, "1"), Some(file.clone()));
+        // A new picture: the old one stays until it arrives, then goes.
+        let changed = [pictured("1", 2, Some("mxc://s/b"))];
+        assert_eq!(publish(&dir, &changed, true, &[]).missing.len(), 1);
+        assert_eq!(avatar_of(&dir, "1"), Some(file.clone()));
+        publish(&dir, &changed, true, &[("mxc://s/b", png(64, 200))]);
+        let second = avatar_of(&dir, "1").unwrap();
+        assert_ne!(second, file);
+        assert_eq!(files(&dir), [second]);
+        // Removed from the room: nothing is left.
+        publish(&dir, &[pictured("1", 2, None)], true, &[]);
+        assert_eq!((avatar_of(&dir, "1"), files(&dir).len()), (None, 0));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn size_and_count_caps() {
+        let dir = fresh("caps");
+        let two = [pictured("side", 2, Some("mxc://s/side")), pictured("bytes", 1, Some("mxc://s/bytes"))];
+        publish(&dir, &two, true, &[("mxc://s/side", png(97, 100)), ("mxc://s/bytes", png(96, AVATAR_MAX_BYTES + 1))]);
+        assert_eq!((avatar_of(&dir, "side"), avatar_of(&dir, "bytes"), files(&dir).len()), (None, None, 0));
+
+        let many: Vec<_> = (0..AVATAR_MAX_COUNT as u64 + 3).map(|i| pictured(&i.to_string(), i, Some("mxc://s/a"))).collect();
+        let got = publish(&dir, &many, true, &[("mxc://s/a", png(96, 100))]);
+        assert!(got.missing.is_empty());
+        assert_eq!(files(&dir).len(), AVATAR_MAX_COUNT);
+        assert_eq!(avatar_of(&dir, "2"), None, "the least recently active have none");
+        assert!(avatar_of(&dir, "3").is_some());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn pictures_go_with_the_room_the_account_and_as_orphans() {
+        let dir = fresh("wipe");
+        let tag = "1:1:accounts/1";
+        let sealed = dir.join(gnobbi_nse::store_path(tag).unwrap()).join("session.sealed");
+        std::fs::create_dir_all(sealed.parent().unwrap()).unwrap();
+        std::fs::write(&sealed, b"x").unwrap();
+        let rooms = [pictured("1", 2, Some("mxc://s/a")), pictured("2", 1, Some("mxc://s/b"))];
+        let both = [("mxc://s/a", png(96, 100)), ("mxc://s/b", png(96, 100))];
+        publish(&dir, &rooms, true, &both);
+        assert_eq!(files(&dir).len(), 2);
+        // App start, list not there yet: rows and pictures stay. Same for an account not known yet.
+        publish(&dir, &[], false, &[]);
+        write_index(&dir, &[], true, &HashMap::new()).unwrap();
+        assert_eq!((files(&dir).len(), avatar_of(&dir, "1").is_some()), (2, true));
+        // Left room, and a leftover nobody references.
+        std::fs::write(dir.join(AVATAR_DIR).join("leftover.tmp"), b"x").unwrap();
+        publish(&dir, &rooms[..1], true, &[]);
+        assert_eq!(files(&dir), [avatar_of(&dir, "1").unwrap()]);
+        // Logout: the sealed session is gone.
+        std::fs::remove_file(&sealed).unwrap();
+        write_index(&dir, &[], false, &HashMap::new()).unwrap();
+        assert!(files(&dir).is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_index_without_the_field_still_reads() {
+        let dir = fresh("old");
+        std::fs::write(dir.join(INDEX_FILE), r#"{"version":1,"suggest":true,"accounts":[{"tag":"1:1:accounts/1","label":"l","rooms":[{"id":"!1:t.invalid","name":"Anna","ts":1,"dm":null}]}]}"#).unwrap();
+        assert_eq!(avatar_of(&dir, "Anna"), None);
+        assert!(suggest::suggestion(&dir, "1:1:accounts/1", "!1:t.invalid").is_some());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
