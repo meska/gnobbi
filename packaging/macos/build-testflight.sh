@@ -6,12 +6,12 @@
 #   "Apple Distribution", "3rd Party Mac Developer Installer" identities and a Mac App Store provisioning
 #   profile named "Gnobbi Mac App Store" in ~/Library/MobileDevice/Provisioning Profiles.
 # Usage: packaging/macos/build-testflight.sh [output-dir]       -> output-dir/Gnobbi.app (signed, sandboxed) and Gnobbi.pkg
-# Env: GNOBBI_BUILD (integer, default = commit count), GNOBBI_VERSION (default 0.1.0)
+# Env: GNOBBI_BUILD (integer, default = commit count), GNOBBI_VERSION (default 1.0.1)
 set -eu
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
 OUT=${1:-$root/artifacts/macos}
 TEAM=T4RJLVSR79; BID=net.meskatech.gnobbi; APPID="$TEAM.$BID"
-VERSION=${GNOBBI_VERSION:-0.3.1}
+VERSION=${GNOBBI_VERSION:-1.0.1}
 BUILD=${GNOBBI_BUILD:-$(git -C "$root" rev-list --count HEAD)}
 bin="${CARGO_TARGET_DIR:-$root/target}/dist/gnobbi"
 [ -x "$bin" ] || { echo "build first: cargo build --locked -p matrix-desktop --features mac-vault,stt-whisper,stt-apple,mt-local,calls --profile dist" >&2; exit 1; }
