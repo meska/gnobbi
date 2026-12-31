@@ -234,7 +234,7 @@ pub fn receive(slot: &mut Option<MemberList>, answer: Result<MemberList, ()>) {
 fn pending(ui: &mut egui::Ui, list: &MemberList, t: &DesignTokens) -> Option<Act> {
     if list.failed {
         let retry = egui::Frame::NONE.inner_margin(egui::Margin::symmetric(16, 0))
-            .show(ui, |ui| crate::loading::error_line(ui, i18n::t("Couldn't load members"), true, rgb(t.error), Align::Center))
+            .show(ui, |ui| crate::loading::error_line(ui, i18n::t("Couldn't load members"), true, rgb(t.error)))
             .inner;
         return retry.then_some(Act::Retry);
     }

@@ -2849,12 +2849,13 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
             }
         }
         if let Some(link) = acts.previous.clone().filter(|_| ui.is_rect_visible(band)) {
-            ui.scope_builder(egui::UiBuilder::new().max_rect(band).layout(egui::Layout::left_to_right(Align::Center).with_main_align(Align::Center)), |ui| {
+            // One line in the fixed band: the state from the reading side, the button at the far end.
+            ui.scope_builder(egui::UiBuilder::new().max_rect(band.shrink2(Vec2::new(12., 0.))).layout(crate::dir::row_rev(Align::Center)), |ui| {
                 let label = crate::icons::with_label(crate::icons::Icon::ArrowUp, i18n::t("Previous room"));
-                ui.add_space(((band.width() - ui.painter().layout_job(label.clone()).size().x) / 2.).max(0.));
                 acts.open_previous |= ui.add_enabled(!link.busy, egui::Button::new(label).frame(false)).clicked();
                 if let Some(line) = link.line {
-                    ui.label(RichText::new(line).color(if link.failed { ui.visuals().error_fg_color } else { ui.visuals().weak_text_color() }));
+                    let color = if link.failed { ui.visuals().error_fg_color } else { ui.visuals().weak_text_color() };
+                    ui.with_layout(crate::dir::row(Align::Center), |ui| ui.add(egui::Label::new(RichText::new(line).color(color)).truncate()));
                 }
             });
         }

@@ -197,9 +197,11 @@ fn show_bar(ui: &mut egui::Ui, scope: &str, draft: &mut String, mode: Mode, mut 
             let red = ui.visuals().error_fg_color;
             ui.label(crate::icons::rich(Icon::Record, true, crate::metrics::get().icon).color(red));
             ui.colored_label(red, format!("{}:{:02}", secs / 60, secs % 60));
-            if ui.button(i18n::t("Send note")).clicked() {
-                *voice = Some(VoiceAct::Send);
-            }
+            ui.with_layout(crate::dir::row_rev(egui::Align::Center), |ui| {
+                if ui.button(i18n::t("Send note")).clicked() {
+                    *voice = Some(VoiceAct::Send);
+                }
+            });
         });
         if cancelled {
             *voice = Some(VoiceAct::Cancel);

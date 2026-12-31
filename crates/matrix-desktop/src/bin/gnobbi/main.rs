@@ -2910,11 +2910,15 @@ impl App {
                     let (busy, error) = (join.is_some_and(|j| j.is_running()), join.and_then(|j| j.error()));
                     let line = join.and_then(|j| j.line());
                     let mut go = false;
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(i18n::t("This room has been replaced"));
-                        if target.is_some() && ui.add_enabled(!busy, egui::Button::new(i18n::t("Go to the new room"))).clicked() { go = true; }
+                    egui::Frame::NONE.inner_margin(egui::Margin::symmetric(12, 4)).show(ui, |ui| {
+                        let label = i18n::t("Go to the new room");
+                        let width = if target.is_some() { metrics::button_width(ui, label) } else { 0. };
+                        go = metrics::action_row(ui, i18n::t("This room has been replaced"), width, |ui| {
+                            target.is_some() && ui.add_enabled(!busy, egui::Button::new(label).min_size(egui::Vec2::splat(metrics::button()))).clicked()
+                        });
                         if let Some(line) = line.filter(|_| busy || error.is_some()) {
-                            ui.label(egui::RichText::new(line).color(if error.is_some() { ui.visuals().error_fg_color } else { ui.visuals().weak_text_color() }));
+                            let color = if error.is_some() { ui.visuals().error_fg_color } else { ui.visuals().weak_text_color() };
+                            ui.with_layout(dir::col(), |ui| ui.add(egui::Label::new(egui::RichText::new(line).color(color)).wrap()));
                         }
                     });
                     if let (true, Some(id)) = (go, target) { s.open_chain_room(&id); }

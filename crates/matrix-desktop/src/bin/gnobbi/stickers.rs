@@ -503,11 +503,15 @@ pub fn room_packs_box(ui: &mut egui::Ui, panel: &mut Panel, scope: &matrix_domai
         Some(RoomPacks::Ready(list)) if !list.is_empty() => {
             ui.add_space(4.);
             for p in list {
-                ui.horizontal_wrapped(|ui| {
-                    ui.add_space(8.);
-                    ui.label(RichText::new(&p.name).strong());
-                    ui.label(RichText::new(i18n::plural(p.stickers.len() as u64, "{n} image", "{n} images")).color(ui.visuals().weak_text_color()));
-                    if ui.add_enabled(!panel.busy, egui::Button::new(i18n::t("Add pack")).min_size(Vec2::new(0., crate::metrics::button()))).clicked() {
+                egui::Frame::NONE.inner_margin(egui::Margin::symmetric(8, 0)).show(ui, |ui| {
+                    let mut text = egui::text::LayoutJob::default();
+                    RichText::new(&p.name).strong().append_to(&mut text, ui.style(), egui::FontSelection::Default, egui::Align::Center);
+                    let count = i18n::plural(p.stickers.len() as u64, "{n} image", "{n} images");
+                    RichText::new(count).color(ui.visuals().weak_text_color()).append_to(&mut text, ui.style(), egui::FontSelection::Default, egui::Align::Center);
+                    text.sections.last_mut().expect("count").leading_space = ui.spacing().item_spacing.x;
+                    let label = i18n::t("Add pack");
+                    let width = crate::metrics::button_width(ui, label);
+                    if crate::metrics::action_row(ui, text, width, |ui| ui.add_enabled(!panel.busy, egui::Button::new(label).min_size(Vec2::new(0., crate::metrics::button()))).clicked()) {
                         add = Some(p.id.clone());
                     }
                 });
@@ -691,13 +695,10 @@ fn take_paste(ui: &egui::Ui, panel: &mut Panel) {
 
 fn error_line(ui: &mut egui::Ui, panel: &mut Panel) {
     if let Some(error) = panel.error {
-        // Icon first, right-aligned: the wrapping text takes what is left and never pushes it off the edge.
-        ui.horizontal(|ui| ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if crate::info::close_icon(ui, i18n::t("Close")).clicked() {
-                panel.error = None;
-            }
-            ui.add(egui::Label::new(egui::RichText::new(error).color(ui.visuals().error_fg_color)).wrap());
-        }));
+        let text = egui::RichText::new(error).color(ui.visuals().error_fg_color);
+        if crate::metrics::action_row(ui, text, crate::metrics::button(), |ui| crate::info::close_icon(ui, i18n::t("Close")).clicked()) {
+            panel.error = None;
+        }
     }
 }
 
@@ -1124,38 +1125,43 @@ fn manage(ctx: &egui::Context, panel: &mut Panel, textures: &Avatars, t: &Design
                     });
                 }
                 if let Some(on) = p.shared {
-                    ui.horizontal_wrapped(|ui| {
-                        if !on {
-                            if ui.add_enabled(!busy, egui::Button::new(i18n::t("Share pack"))).clicked() {
-                                m.share = Some(p.id.clone());
-                            }
-                            return;
+                    let width = |ui: &egui::Ui, labels: &[&str]| labels.iter().map(|l| crate::metrics::button_width(ui, *l)).sum::<f32>() + labels.len().saturating_sub(1) as f32 * ui.spacing().item_spacing.x;
+                    // Buttons come from the far end inwards: the last in reading order first.
+                    if !on {
+                        let w = width(ui, &[i18n::t("Share pack")]);
+                        if crate::metrics::action_row(ui, "", w, |ui| ui.add_enabled(!busy, egui::Button::new(i18n::t("Share pack"))).clicked()) {
+                            m.share = Some(p.id.clone());
                         }
-                        ui.label(RichText::new(i18n::t("Shared")).color(rgb(t.secondary)));
-                        if let Some(link) = p.link.clone() {
-                            if ui.button(i18n::t("Copy link")).clicked() {
-                                crate::touch_menu::note_copy();
-                                ctx.copy_text(link.clone());
+                    } else {
+                        let link = p.link.clone();
+                        let labels = [i18n::t("Copy link"), i18n::t("Send in a chat"), i18n::t("Stop sharing")];
+                        let w = width(ui, &labels[if link.is_some() { 0 } else { 2 }..]);
+                        crate::metrics::action_row(ui, RichText::new(i18n::t("Shared")).color(rgb(t.secondary)), w, |ui| {
+                            if ui.add_enabled(!busy, egui::Button::new(i18n::t("Stop sharing"))).clicked() {
+                                act = Some(Act::Edit(PackEdit::Share { pack: p.id.clone(), on: false }));
                             }
-                            if ui.button(i18n::t("Send in a chat")).clicked() {
-                                panel.send_link = Some(link);
+                            if let Some(link) = link {
+                                if ui.button(i18n::t("Send in a chat")).clicked() {
+                                    panel.send_link = Some(link.clone());
+                                }
+                                if ui.button(i18n::t("Copy link")).clicked() {
+                                    crate::touch_menu::note_copy();
+                                    ctx.copy_text(link);
+                                }
                             }
-                        }
-                        if ui.add_enabled(!busy, egui::Button::new(i18n::t("Stop sharing"))).clicked() {
-                            act = Some(Act::Edit(PackEdit::Share { pack: p.id.clone(), on: false }));
-                        }
-                    });
+                        });
+                    }
                     if !on && m.share.as_deref() == Some(p.id.as_str()) {
                         ui.label(i18n::t("Anyone with the link will be able to see and use all the stickers in this pack and receive the ones you add. Copies already downloaded cannot be taken back."));
-                        ui.horizontal(|ui| {
+                        ui.horizontal(|ui| ui.with_layout(crate::dir::row_rev(egui::Align::Center), |ui| {
+                            if ui.button(i18n::t("Cancel")).clicked() {
+                                m.share = None;
+                            }
                             if ui.add_enabled(!busy, egui::Button::new(i18n::t("Share"))).clicked() {
                                 act = Some(Act::Edit(PackEdit::Share { pack: p.id.clone(), on: true }));
                                 m.share = None;
                             }
-                            if ui.button(i18n::t("Cancel")).clicked() {
-                                m.share = None;
-                            }
-                        });
+                        }));
                     }
                 }
                 let favourite = m.picked.as_ref().is_some_and(|(s, _)| panel.local.is_favourite(s, matrix_engine::stickers::is_gif_pack(&p.id)));

@@ -53,6 +53,14 @@ impl State {
     }
 }
 
+/// The buttons of a request, at the far end of their line, with the page's margin.
+fn end_row(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    ui.horizontal(|ui| ui.with_layout(crate::dir::row_rev(egui::Align::Center), |ui| {
+        ui.add_space(f32::from(crate::metrics::PAGE_MARGIN));
+        add(ui);
+    }));
+}
+
 /// The «Richieste di ingresso (N)» line, with the badge while requests are unseen; the list under it when open.
 pub fn show(ui: &mut egui::Ui, k: &mut State, avatars: &crate::avatar::Avatars, t: &DesignTokens) -> Option<Act> {
     let mut act = None;
@@ -94,20 +102,20 @@ pub fn show(ui: &mut egui::Ui, k: &mut State, avatars: &crate::avatar::Avatars, 
                 });
             });
             let asking = k.declining.as_ref().is_some_and(|(u, _)| *u == r.user_id);
-            ui.horizontal(|ui| {
-                ui.add_space(16. + 36.);
+            // Buttons at the far end, added from there inwards: «Accept» reads first.
+            end_row(ui, |ui| {
+                if off {
+                    ui.spinner();
+                }
                 ui.add_enabled_ui(!off, |ui| {
-                    if crate::touch_list::tapped(&ui.button(i18n::t("Accept"))) {
-                        act = Some(Act::Accept(r.user_id.clone()));
-                    }
                     if !asking && crate::touch_list::tapped(&ui.button(RichText::new(i18n::t("Decline")).color(rgb(t.error)))) {
                         k.declining = Some((r.user_id.clone(), String::new()));
                         ui.memory_mut(|m| m.request_focus(egui::Id::new(("decline-reason", &r.user_id))));
                     }
+                    if crate::touch_list::tapped(&ui.button(i18n::t("Accept"))) {
+                        act = Some(Act::Accept(r.user_id.clone()));
+                    }
                 });
-                if off {
-                    ui.spinner();
-                }
             });
             if let Some((_, reason)) = k.declining.as_mut().filter(|(u, _)| *u == r.user_id) {
                 let mut decided = None;
@@ -115,13 +123,12 @@ pub fn show(ui: &mut egui::Ui, k: &mut State, avatars: &crate::avatar::Avatars, 
                     ui.add_space(16. + 36.);
                     ui.add_sized([(ui.available_width() - 16.).max(0.), crate::metrics::button()], crate::metrics::line(reason).id(egui::Id::new(("decline-reason", &r.user_id))).hint_text(i18n::t("Reason")));
                 });
-                ui.horizontal(|ui| {
-                    ui.add_space(16. + 36.);
-                    if ui.add_enabled(!off, egui::Button::new(RichText::new(i18n::t("Decline")).color(rgb(t.error)))).clicked() {
-                        decided = Some(true);
-                    }
+                end_row(ui, |ui| {
                     if ui.button(i18n::t("Cancel")).clicked() {
                         decided = Some(false);
+                    }
+                    if ui.add_enabled(!off, egui::Button::new(RichText::new(i18n::t("Decline")).color(rgb(t.error)))).clicked() {
+                        decided = Some(true);
                     }
                 });
                 match decided {

@@ -149,7 +149,7 @@ pub fn show(ui: &mut egui::Ui, room: &SidebarRoom, members: Option<&crate::membe
             match members_block(false, members_failed) {
                 MembersBlock::Failed => {
                     egui::Frame::NONE.inner_margin(egui::Margin::symmetric(16, 0)).show(ui, |ui| {
-                        out.retry_members = crate::loading::error_line(ui, i18n::t("Couldn't load members"), true, rgb(t.error), egui::Align::Center);
+                        out.retry_members = crate::loading::error_line(ui, i18n::t("Couldn't load members"), true, rgb(t.error));
                     });
                 }
                 _ => { ui.vertical_centered(|ui| ui.spinner()); }
@@ -602,15 +602,9 @@ pub fn card(ui: &mut egui::Ui, id: &str, status: Option<&str>, p: &matrix_engine
                     copy_button(ui, "mxid", id);
                 });
             });
-            ui.horizontal_wrapped(|ui| {
-                ui.label(i18n::t("Profile link"));
-                copy_button(ui, "link", &format!("https://matrix.to/#/{id}"));
-            });
+            crate::metrics::action_row(ui, i18n::t("Profile link"), crate::metrics::button(), |ui| copy_button(ui, "link", &format!("https://matrix.to/#/{id}")));
             if let Some(json) = copy_json {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(i18n::t("Copy user"));
-                    copy_button(ui, "user-json", json);
-                });
+                crate::metrics::action_row(ui, i18n::t("Copy user"), crate::metrics::button(), |ui| copy_button(ui, "user-json", json));
             }
             match p.verified {
                 Some(true) => ui.label(i18n::t("Verified")),

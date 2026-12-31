@@ -424,7 +424,7 @@ fn scroll_rows(ui: &mut egui::Ui, len: usize, more: More, asked: &mut Option<usi
             More::Loading => {
                 ui.spinner();
             }
-            More::Failed(e) => retry = crate::loading::error_line(ui, Status::Error(e).text(), true, crate::list::rgb(t.error), egui::Align::Center),
+            More::Failed(e) => retry = crate::loading::error_line(ui, Status::Error(e).text(), true, crate::list::rgb(t.error)),
             _ => {}
         }
     });

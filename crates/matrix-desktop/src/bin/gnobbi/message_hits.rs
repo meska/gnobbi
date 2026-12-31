@@ -219,7 +219,7 @@ pub(crate) fn show<'a>(ui: &mut egui::Ui, section: &Section<'_>, origin: impl Fn
         Section::Searching => ghosts(ui, 3, waited.unwrap_or_default(), t),
         Section::Failed => {
             egui::Frame::NONE.inner_margin(egui::Margin::symmetric(16, 0)).show(ui, |ui| {
-                if crate::loading::error_line(ui, i18n::t("Search failed"), true, rgb(t.error), egui::Align::Min) {
+                if crate::loading::error_line(ui, i18n::t("Search failed"), true, rgb(t.error)) {
                     out = Some(Out::Retry);
                 }
             });

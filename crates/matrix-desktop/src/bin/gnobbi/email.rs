@@ -84,17 +84,22 @@ pub fn body(ui: &mut egui::Ui, f: &mut Fields, view: &EmailView, busy: bool, t: 
     let mut command = None;
     ui.add_space(m.gap);
     for address in &view.emails {
-        ui.horizontal_wrapped(|ui| ui.add(egui::Label::new(RichText::new(address).color(rgb(t.text))).wrap()));
+        let shown = RichText::new(address).color(rgb(t.text));
+        let remove = crate::metrics::button_width(ui, tr("Remove"));
         if f.remove.as_deref() == Some(address) {
-            ui.label(tr("Remove this address?"));
-            if button(ui, tr("Remove"), true, !busy, t) {
-                command = Some(EmailCommand::Remove(address.clone()));
-                f.remove = None;
-            }
-            if button(ui, tr("Cancel"), false, true, t) {
-                f.remove = None;
-            }
-        } else if button(ui, tr("Remove"), false, !busy, t) {
+            ui.with_layout(crate::dir::col(), |ui| ui.add(egui::Label::new(shown).wrap()));
+            let width = remove + ui.spacing().item_spacing.x + crate::metrics::button_width(ui, tr("Cancel"));
+            // From the far end inwards: «Remove» reads first.
+            crate::metrics::action_row(ui, tr("Remove this address?"), width, |ui| {
+                if button(ui, tr("Cancel"), false, true, t) {
+                    f.remove = None;
+                }
+                if button(ui, tr("Remove"), true, !busy, t) {
+                    command = Some(EmailCommand::Remove(address.clone()));
+                    f.remove = None;
+                }
+            });
+        } else if crate::metrics::action_row(ui, shown, remove, |ui| button(ui, tr("Remove"), false, !busy, t)) {
             f.remove = Some(address.clone());
         }
         ui.add_space(m.gap);

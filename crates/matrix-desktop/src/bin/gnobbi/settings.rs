@@ -145,7 +145,7 @@ fn choice_row(ui: &mut egui::Ui, scope: &str, label: &str, selected: &str, cut: 
         let mut name = None;
         // Not `wrapped_label`: its row layout takes all the height it is offered, a gap under every choice.
         row.elastic(natural.min(width), |ui| name = Some(ui.add(egui::Label::new(label).wrap()).id));
-        row.fixed(|ui| {
+        row.end(|ui| {
             let mut list = egui::ComboBox::from_id_salt(scope).selected_text(selected).width(CHOICE_WIDTH.min(width));
             if cut {
                 ui.set_max_width(CHOICE_WIDTH.min(width));
@@ -162,6 +162,14 @@ fn choice_row(ui: &mut egui::Ui, scope: &str, label: &str, selected: &str, cut: 
 
 const CHOICE_WIDTH: f32 = 150.;
 
+/// The state of the updater and, when it can be asked, «Update». True when pressed.
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "android", target_os = "macos"))]
+fn update_line(ui: &mut egui::Ui, text: String, offer: bool) -> bool {
+    let label = tr("Update");
+    let width = if offer { crate::metrics::button_width(ui, label) } else { 0. };
+    crate::metrics::action_row(ui, text, width, |ui| offer && ui.button(label).clicked())
+}
+
 /// One line: «Update available · v» with «Update», or «Updating…», or the error line. Nothing when idle.
 #[cfg(any(target_os = "linux", target_os = "windows", target_os = "android", target_os = "macos"))]
 fn update_row(ui: &mut egui::Ui, dirs: Option<&AppDirs>) {
@@ -170,32 +178,22 @@ fn update_row(ui: &mut egui::Ui, dirs: Option<&AppDirs>) {
     match status {
         Status::Idle => {}
         Status::Available { version } => {
-            ui.horizontal(|ui| {
-                ui.with_layout(crate::dir::row_rev(egui::Align::Center), |ui| {
-                    if ui.button(tr("Update")).clicked()
-                        && let Some(d) = dirs
-                    {
-                        update::start_update(d.clone(), matrix_engine::lock_for_update);
-                    }
-                    ui.add(egui::Label::new(update::indicator_row(&version)).wrap());
-                });
-            });
+            if update_line(ui, update::indicator_row(&version), true)
+                && let Some(d) = dirs
+            {
+                update::start_update(d.clone(), matrix_engine::lock_for_update);
+            }
         }
         Status::Working => {
             ui.label(tr("Updating…"));
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(500)); // the worker thread cannot wake the UI
         }
         Status::Error(line) => {
-            ui.horizontal(|ui| {
-                ui.with_layout(crate::dir::row_rev(egui::Align::Center), |ui| {
-                    if update::retryable() && ui.button(tr("Update")).clicked()
-                        && let Some(d) = dirs
-                    {
-                        update::start_update(d.clone(), matrix_engine::lock_for_update);
-                    }
-                    ui.add(egui::Label::new(line).wrap());
-                });
-            });
+            if update_line(ui, line, update::retryable())
+                && let Some(d) = dirs
+            {
+                update::start_update(d.clone(), matrix_engine::lock_for_update);
+            }
             ui.ctx().request_repaint_after(std::time::Duration::from_secs(2));
         }
     }

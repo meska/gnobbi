@@ -211,6 +211,11 @@ fn width(ui: &Ui, label: &str) -> f32 {
     (text + 2. * ui.spacing().button_padding.x).max(h) + crate::metrics::get().gap + h
 }
 
+/// What `offer` takes on one line.
+pub fn offer_width(ui: &Ui, what: &Download) -> f32 {
+    width(ui, &what.label())
+}
+
 /// The download button and, beside it, the «i» that opens the box. True when the download was asked.
 pub fn offer(ui: &mut Ui, what: &Download) -> bool {
     let h = crate::metrics::button();

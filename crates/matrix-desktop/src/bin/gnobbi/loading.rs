@@ -279,14 +279,16 @@ impl Line {
     }
 }
 
-/// A failure and (with `retry`) «Retry» on one line, from the `align` edge or centred; the button goes under the text only when
-/// both do not fit, on the same edge. True when pressed.
-pub fn error_line(ui: &mut egui::Ui, text: &str, retry: bool, ink: Color32, align: egui::Align) -> bool {
-    action_line(ui, text, retry.then(|| i18n::t("Retry")), ink, align)
+/// A failure and (with `retry`) «Retry», laid out by `metrics::action_row`. True when pressed.
+pub fn error_line(ui: &mut egui::Ui, text: &str, retry: bool, ink: Color32) -> bool {
+    let (label, side) = (i18n::t("Retry"), crate::metrics::button());
+    let width = if retry { crate::metrics::button_width(ui, label) } else { 0. };
+    crate::metrics::action_row(ui, egui::RichText::new(text).color(ink), width, |ui| retry && ui.add(egui::Button::new(label).min_size(Vec2::splat(side))).clicked())
 }
 
-/// `error_line` with a button of its own (`action`: its label).
-pub fn action_line(ui: &mut egui::Ui, text: &str, action: Option<&str>, ink: Color32, align: egui::Align) -> bool {
+/// A failure and its button (`action`: the label) in the middle of an otherwise empty page: centred, the button under the text when
+/// both do not fit. Not for bars and rows: those follow `metrics::action_row`. True when pressed.
+pub fn action_line(ui: &mut egui::Ui, text: &str, action: Option<&str>, ink: Color32) -> bool {
     let (retry, label, side) = (action.is_some(), action.unwrap_or_default(), crate::metrics::button());
     let width = |s: &str, style: egui::TextStyle| ui.painter().layout_no_wrap(s.into(), style.resolve(ui.style()), Color32::WHITE).size().x;
     let button = if retry { (width(label, egui::TextStyle::Button) + 2. * ui.spacing().button_padding.x).max(side) + ui.spacing().item_spacing.x } else { 0. };
@@ -295,13 +297,12 @@ pub fn action_line(ui: &mut egui::Ui, text: &str, action: Option<&str>, ink: Col
     if free >= 0. {
         crate::dir::wrapped(ui, crate::dir::rtl(), |ui| {
             if retry { ui.set_row_height(side); }
-            if align == egui::Align::Center { ui.add_space((free / 2.).floor()); }
+            ui.add_space((free / 2.).floor());
             ui.colored_label(ink, text);
             add(ui)
         }).inner
     } else {
-        let layout = if align == egui::Align::Center { egui::Layout::top_down(align) } else { crate::dir::col() };
-        ui.with_layout(layout, |ui| {
+        ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
             ui.add(egui::Label::new(egui::RichText::new(text).color(ink)).wrap());
             add(ui)
         }).inner
@@ -472,16 +473,30 @@ mod tests {
         assert!(find(&band, retry).width() <= side + 0.5, "the fixed band keeps one row");
     }
 
+    /// The rule of banners, bars and rows: text from the reading side, button at the far end, on one line when both fit,
+    /// else under the text and still at the end; mirrored right to left.
     #[test]
-    fn an_error_line_that_does_not_fit_puts_retry_under_the_text_and_centred() {
+    fn a_row_keeps_the_text_at_the_start_and_the_button_at_the_end() {
+        use matrix_desktop::i18n;
         let t = matrix_desktop::Theme::Dark.tokens();
         let text = "Nachrichten konnten nicht geladen werden";
-        let out = crate::media_cards::probe::bounds(Vec2::new(200., 400.), |ui| {
-            error_line(ui, text, true, rgb(t.error), egui::Align::Center);
-        });
-        let find = |name: &str| out.iter().find(|n| n.1 == name).unwrap_or_else(|| panic!("no «{name}»: {out:?}")).2;
-        let (a, b) = (find(text), find(i18n::t("Retry")));
-        assert!(b.top() >= a.bottom() - 0.5 && (a.center().x - b.center().x).abs() < 2., "{a:?} {b:?}");
+        let mut wrong = Vec::new();
+        for lang in ["en", "ar"] {
+            i18n::apply(i18n::Preference::Fixed(lang), None);
+            for width in [800., 200.] {
+                let out = crate::media_cards::probe::bounds(Vec2::new(width, 400.), |ui| {
+                    crate::dir::scope(ui, |ui| { error_line(ui, i18n::t(text), true, rgb(t.error)); });
+                });
+                let find = |name: &str| out.iter().find(|n| n.1 == name).unwrap_or_else(|| panic!("no «{name}»: {out:?}")).2;
+                let (a, b) = (find(i18n::t(text)), find(i18n::t("Retry")));
+                let (start, end) = if lang == "ar" { (width - a.right(), b.left()) } else { (a.left(), width - b.right()) };
+                // The root ui of the probe has its own 8 pt margin.
+                let lines = if width > 500. { (a.center().y - b.center().y).abs() < 2. } else { b.top() >= a.bottom() - 0.5 };
+                if start > 9. || end > 9. || !lines { wrong.push(format!("{lang} {width}: text {a:?} button {b:?}")); }
+            }
+        }
+        i18n::apply(i18n::Preference::Fixed("en"), None);
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     fn ms(n: u64) -> Duration {
