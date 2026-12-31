@@ -1,8 +1,6 @@
-//! Threads of a room, only the look: the header button with its badge (`head_button`), the list of the room's threads (`list`)
-//! and the round button over the composer that goes to the next unread thread (`float`).
-//! The caller owns the threads (latest activity first) and acts on what comes back. Nothing here reads the room or opens a thread.
-// shortcut: only the demo calls these until the room is wired to them; drop the line then.
-#![cfg_attr(not(any(debug_assertions, test)), allow(dead_code))]
+//! Threads of a room: the header button with its badge (`head_button`), the list of the room's threads (`list`) and the round
+//! button over the composer that goes to the next unread thread (`float`). Those three only draw; `show_list` ties the list to
+//! the open room's session, the header and the timeline do the same for the two buttons.
 use crate::avatar::Avatar;
 use crate::icons::Icon;
 use crate::list::{one_line, rgb};
@@ -138,6 +136,55 @@ pub fn float(ui: &mut egui::Ui, area: Rect, obscured: f32, above: bool, unread: 
     let resp = disc(ui, c, id, Icon::Chats, &unread.spoken(i18n::t("Next unread thread")), t);
     crate::list::pill(ui, c - Vec2::new(0., DISC / 2. + 6.), &text, rgb(t.accent), rgb(t.on_accent));
     resp.clicked()
+}
+
+/// The counts of the badge and the round button: the engine's own, as the room's badge adds them up.
+pub fn unread(list: &matrix_engine::thread_watch::ThreadList) -> Unread {
+    Unread { threads: list.unread, mentions: list.mentioned }
+}
+
+/// The open room's threads as the list draws them. The server gives no picture: it comes from the messages already on screen
+/// when the one who started the thread wrote one (else initials).
+fn rows(s: &crate::session::Session) -> Vec<Row> {
+    let known: Vec<_> = s.messages.as_ref().map_or(&[][..], |m| m.events()).iter().filter_map(|e| e.sender.as_ref()).collect();
+    let name = |id: &str, name: &Option<String>| name.clone().unwrap_or_else(|| id.trim_start_matches('@').split(':').next().unwrap_or_default().to_owned());
+    // No text: deleted, not decryptable, or not a message.
+    let text = |body: &Option<String>| body.as_deref().map_or_else(|| i18n::t("Message unavailable").to_owned(), crate::list::clean_single_line);
+    s.threads.threads.iter().map(|th| {
+        let root_sender = name(&th.root_sender, &th.root_name);
+        Row {
+            key: th.root.as_str().to_owned(),
+            initials: matrix_desktop::initials(&root_sender),
+            root_sender,
+            color: matrix_desktop::AVATAR_FALLBACK,
+            avatar: crate::avatar::lookup(&s.avatars, known.iter().find(|h| h.id == th.root_sender).and_then(|h| h.avatar.as_deref())),
+            root: text(&th.root_body),
+            last_sender: th.latest_sender.as_deref().map_or_else(String::new, |id| name(id, &th.latest_name)),
+            preview: th.latest_sender.as_ref().map_or_else(String::new, |_| text(&th.latest_body)),
+            time: matrix_desktop::time_fmt::list_stamp(th.latest_ts_ms),
+            unread: th.unread,
+            mention: th.mention,
+        }
+    }).collect()
+}
+
+/// The list of the open room, when open.
+pub fn show_list(ctx: &egui::Context, s: &mut crate::session::Session, t: &DesignTokens) {
+    if !s.threads_open { return; }
+    let rows = rows(s);
+    let content = match s.threads_wait {
+        Some(since) => Content::Loading(since.elapsed()),
+        None => Content::Rows { rows: &rows, failed: s.threads.failed },
+    };
+    match list(ctx, &content, t) {
+        Some(ListAction::Close) => s.threads_open = false,
+        Some(ListAction::Open(i)) => {
+            s.threads_open = false;
+            s.open_thread(matrix_domain::EventId::new(rows[i].key.clone()));
+        }
+        Some(ListAction::Retry) => s.watch_threads(),
+        None => {}
+    }
 }
 
 /// The threads of the room: a card over the app in a wide window, the whole screen on a phone.
@@ -387,6 +434,8 @@ pub fn fixture(state: &str) -> Vec<Row> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use matrix_domain::{AccountId, EventId, RoomId, RoomScope};
+    use matrix_engine::thread_watch::ThreadList;
 
     /// A few frames of `draw`, the last ones with `events`.
     fn run(ctx: &egui::Context, screen: Vec2, events: Vec<Vec<egui::Event>>, mut draw: impl FnMut(&mut egui::Ui)) {
@@ -474,6 +523,117 @@ mod tests {
                 run(&ctx, screen, vec![], |ui| action = list(ui.ctx(), &content, &matrix_desktop::DARK));
                 assert!(action.is_none() && first(&ctx).is_none(), "{screen:?}");
             }
+        }
+        crate::mobile::FORCE_TOUCH.set(false);
+    }
+
+    fn summary(root: &str, ts: u64, unread: bool, mention: bool) -> matrix_engine::threads::ThreadSummary {
+        matrix_engine::threads::ThreadSummary {
+            root: EventId::new(root), root_sender: "@anna:x.invalid".into(), root_name: Some("Anna".into()), root_body: Some(format!("root {root}\nsecond line")),
+            latest_sender: Some("@luca:x.invalid".into()), latest_name: None, latest_body: Some("reply".into()), latest_ts_ms: ts, num_replies: 1, unread, mention,
+        }
+    }
+
+    /// A session with one open room, at rest.
+    fn session(name: &str) -> (crate::session::Session, std::path::PathBuf, RoomScope) {
+        use matrix_engine::{RoomInfo, RoomListDiff, RoomSummary};
+        let dir = std::env::temp_dir().join(format!("gnobbi-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let dirs = matrix_desktop::AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") };
+        let mut s = crate::session::Session::start(&dirs, dir.join("root"), None).expect("session");
+        s.sidebar = matrix_desktop::Sidebar::connected(AccountId::new(1));
+        let scope = RoomScope { account_id: AccountId::new(1), room_id: RoomId::new("!g:t.invalid") };
+        s.sidebar.apply_diff(RoomListDiff::Upsert(Box::new(RoomSummary { scope: scope.clone(), name: "Family".into(), unread: 0, info: RoomInfo { joined_members: 3, preview: Some("x".into()), ..Default::default() } })));
+        s.rest_in(&scope, 30);
+        (s, dir, scope)
+    }
+
+    #[test]
+    fn the_rows_are_the_rooms_threads_in_order_with_their_marks() {
+        let _only = crate::suspend::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut s, dir, _) = session("thread-rows");
+        let mut gone = summary("$gone", 10, false, false);
+        (gone.root_name, gone.root_body, gone.latest_body) = (None, None, None);
+        s.threads.threads = vec![summary("$new", 20, true, true), gone];
+        let rows = rows(&s);
+        assert_eq!(rows.iter().map(|r| (r.key.as_str(), r.unread, r.mention)).collect::<Vec<_>>(), [("$new", true, true), ("$gone", false, false)]);
+        let first = &rows[0];
+        assert_eq!((first.root_sender.as_str(), first.root.as_str(), first.last_sender.as_str(), first.preview.as_str()), ("Anna", "root $new second line", "luca", "reply"));
+        assert_eq!(first.time, matrix_desktop::time_fmt::list_stamp(20));
+        let gone = i18n::t("Message unavailable");
+        assert_eq!((rows[1].root_sender.as_str(), rows[1].root.as_str(), rows[1].preview.as_str()), ("anna", gone, gone));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Header button, list, a tap on a row, the round button twice, Back and a change of room, through the whole app.
+    #[test]
+    fn the_app_wires_the_header_the_list_and_the_round_button_to_the_room() {
+        use eframe::App as _;
+        let _only = crate::suspend::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        // Wide, a phone, and that phone at a large system text size (the header has one button more).
+        for screen in [Vec2::new(1280., 800.), Vec2::new(436., 860.), Vec2::new(291., 573.)] {
+            crate::mobile::FORCE_TOUCH.set(screen.x < 500.);
+            let (s, dir, scope) = session("thread-wiring");
+            let mut app = crate::App::new(None, dir.join("root"), None, None, false);
+            app.session = Some(s);
+            let ctx = crate::icons::test_context();
+            let mut frame = eframe::Frame::_new_kittest();
+            let mut pass = |app: &mut crate::App, events| {
+                let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, screen)), events, ..Default::default() };
+                let mut out = ctx.run_ui(input, |ui| { app.logic(ui.ctx(), &mut frame); app.ui(ui, &mut frame); });
+                out.textures_delta.clear();
+            };
+            macro_rules! settle { () => { for _ in 0..4 { pass(&mut app, vec![]); } } }
+            macro_rules! press { ($id:expr) => {{
+                let at = ctx.read_response($id).unwrap_or_else(|| panic!("not on screen at {screen:?}: {}", stringify!($id))).rect.center();
+                for events in tap(at) { pass(&mut app, events); }
+                settle!();
+            }} }
+            let open = |app: &crate::App| app.session.as_ref().unwrap().thread.as_ref().map(|t| t.root.as_str().to_owned());
+            settle!();
+            // A narrow window starts on the chat list.
+            app.list_open = false;
+            let s = app.session.as_mut().unwrap();
+            s.threads = ThreadList { threads: vec![summary("$new", 30, true, false), summary("$read", 20, false, false), summary("$old", 10, true, false)], unread: 2, ..Default::default() };
+            s.threads_wait = None;
+            // The chat slides over the list on a wall clock, from the first frame that sees it.
+            pass(&mut app, vec![]);
+            std::thread::sleep(Duration::from_millis(500));
+            settle!();
+
+            let head = ctx.read_response(egui::Id::unique(HEAD_ID)).map(|r| r.rect);
+            assert!(head.is_some_and(|r| Rect::from_min_size(Pos2::ZERO, screen).contains_rect(r)), "{screen:?}: {head:?}");
+            press!(egui::Id::unique(HEAD_ID));
+            assert!(app.session.as_ref().unwrap().threads_open, "{screen:?}");
+            press!(egui::Id::unique(("threads-row", &"$read".to_owned())));
+            assert_eq!(open(&app).as_deref(), Some("$read"), "{screen:?}");
+            assert!(!app.session.as_ref().unwrap().threads_open, "{screen:?}");
+
+            for want in ["$new", "$old"] {
+                // One column: the thread covers the chat, the reader goes back first. Wide: the button stays beside the open thread.
+                if screen.x < 500. { app.session.as_mut().unwrap().thread = None; }
+                settle!();
+                press!(egui::Id::unique(FLOAT_ID));
+                assert_eq!(open(&app).as_deref(), Some(want), "{screen:?}");
+            }
+
+            app.session.as_mut().unwrap().thread = None;
+            settle!();
+            press!(egui::Id::unique(HEAD_ID));
+            let key = if screen.x < 500. { egui::Key::BrowserBack } else { egui::Key::Escape };
+            pass(&mut app, vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
+            settle!();
+            let s = app.session.as_mut().unwrap();
+            assert!(!s.threads_open && !app.list_open && s.thread.is_none(), "{screen:?}: Back closes the list only");
+
+            s.threads_open = true;
+            s.sidebar.apply_diff(matrix_engine::RoomListDiff::Upsert(Box::new(matrix_engine::RoomSummary { scope: RoomScope { room_id: RoomId::new("!other:t.invalid"), ..scope.clone() }, name: "Other".into(), unread: 0, info: Default::default() })));
+            s.rest_in(&RoomScope { room_id: RoomId::new("!other:t.invalid"), ..scope }, 1);
+            settle!();
+            let s = app.session.as_ref().unwrap();
+            assert!(!s.threads_open && s.threads.threads.is_empty() && s.threads_wait.is_some(), "{screen:?}: another room starts over");
+            drop(app);
+            let _ = std::fs::remove_dir_all(dir);
         }
         crate::mobile::FORCE_TOUCH.set(false);
     }

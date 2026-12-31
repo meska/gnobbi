@@ -49,6 +49,10 @@ pub struct CallOffer {
 pub struct Acts {
     /// Set by the app before drawing: what the call rows may offer.
     pub calls: CallOffer,
+    /// Set by the app before drawing: the room's unread threads, for the round button over «go to bottom».
+    pub threads: crate::thread_list::Unread,
+    /// That button was pressed.
+    pub next_thread: bool,
     /// «Answer» (true) or «Call back» (false) of a call row was pressed.
     pub call: Option<(matrix_domain::EventId, bool)>,
     #[cfg(feature = "stt-whisper")]
@@ -3119,6 +3123,9 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
             ui.ctx().request_repaint();
         }
     }
+    // «Next unread thread», over «go to bottom» while that one is there.
+    let above = !(heights.at_bottom && !heights.detached) && heights.ready && !events.is_empty();
+    acts.next_thread = crate::thread_list::float(ui, out.inner_rect, obscured, above, acts.threads, t);
     (first, near_top(out.state.offset().y, out.inner_rect.height()), menu, save, thread)
 }
 

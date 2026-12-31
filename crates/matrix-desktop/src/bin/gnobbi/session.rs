@@ -478,6 +478,10 @@ pub struct Session {
     pub thread: Option<ThreadState>,
     /// The open room's threads and how many are unread, followed live (`WatchThreads`).
     pub threads: matrix_engine::thread_watch::ThreadList,
+    /// The «Threads» list of the open room is on screen.
+    pub threads_open: bool,
+    /// Since when the room's threads are awaited; None once the engine has answered.
+    pub threads_wait: Option<std::time::Instant>,
     /// `(latest_ts_ms, root)` of the thread «next unread» last went to.
     thread_cursor: Option<(u64, EventId)>,
     pub verification: Option<matrix_desktop::DeviceVerification>,
@@ -930,6 +934,8 @@ impl Session {
             poll_votes: None,
             thread: None,
             threads: Default::default(),
+            threads_open: false,
+            threads_wait: None,
             thread_cursor: None,
             verification: None,
             ver_route,
@@ -2354,7 +2360,8 @@ impl Session {
             self.draft = scope.as_ref().and_then(|s| self.drafts.remove(s)).unwrap_or_default();
             (self.pins, self.pins_may, self.pins_open) = Default::default();
             self.op_queue.push(OperationCommand::WatchPinned { scope: scope.clone() });
-            (self.threads, self.thread_cursor) = Default::default();
+            (self.threads, self.thread_cursor, self.threads_open) = Default::default();
+            self.threads_wait = scope.as_ref().map(|_| std::time::Instant::now());
             self.op_queue.push(OperationCommand::WatchThreads { scope: scope.clone() });
             self.draft_scope = scope;
         }
@@ -3453,7 +3460,12 @@ impl Session {
             }
             OperationResult::ThreadList { scope, list } => {
                 if self.draft_scope.as_ref() == Some(scope) {
-                    self.threads = list.clone();
+                    let mut list = list.clone();
+                    // A new read that failed brings no rows: the last known ones stay.
+                    if list.failed && list.threads.is_empty() {
+                        list.threads = std::mem::take(&mut self.threads.threads);
+                    }
+                    (self.threads, self.threads_wait) = (list, None);
                 }
                 return Some(true);
             }
@@ -4286,8 +4298,12 @@ impl Session {
         self.search_open = false;
     }
 
+    /// Follows the open room's threads from the start: the server's list is read again («Retry»).
+    pub fn watch_threads(&mut self) {
+        self.op_queue.push(OperationCommand::WatchThreads { scope: self.draft_scope.clone() });
+    }
+
     /// Opens the next unread thread of the room (see `thread_nav` for the order); nothing when none is.
-    #[allow(dead_code)] // its button comes with the thread screens
     pub fn open_next_unread_thread(&mut self) {
         let after = self.thread_cursor.as_ref().map(|(ts, root)| (*ts, root.as_str()));
         let Some(next) = matrix_desktop::thread_nav::next_unread(&self.threads.threads, after) else { return };
@@ -4405,7 +4421,7 @@ impl Session {
         if self.draft_scope.is_some() {
             (self.pins, self.pins_open) = Default::default();
             self.op_queue.push(OperationCommand::WatchPinned { scope: self.draft_scope.clone() });
-            self.op_queue.push(OperationCommand::WatchThreads { scope: self.draft_scope.clone() });
+            self.watch_threads();
         }
     }
 

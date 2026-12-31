@@ -1322,6 +1322,7 @@ impl App {
                     else if session.space_view.is_some() { session.space_view = None; }
                     else if session.date.calendar.is_some() { session.date.calendar = None; }
                     else if session.menu.is_some() { session.close_menu(); }
+                    else if session.threads_open { session.threads_open = false; }
                     else if session.thread.is_some() { session.thread = None; }
                     else if session.main_profile() { session.profile = None; }
                     else if session.members_page { session.members_page = false; }
@@ -1331,7 +1332,7 @@ impl App {
                     else if session.search_open { session.search_open = false; }
                 }
             }
-            if self.rail.settings || self.rail.accounts || self.rail.customize || self.rail.call_audio || self.rail.call_test_open || self.rail.about || self.rail.password || self.rail.email || self.rail.speech_page || self.rail.ignored || self.pending_web.is_some() || session.new_open || session.explore.is_some() || session.quick_open || session.poll_open || session.poll_votes.is_some() || session.main_edit() || self.rail.devices || (session.viewer.is_some() && !session.viewer_in_window()) {
+            if self.rail.settings || self.rail.accounts || self.rail.customize || self.rail.call_audio || self.rail.call_test_open || self.rail.about || self.rail.password || self.rail.email || self.rail.speech_page || self.rail.ignored || self.pending_web.is_some() || session.new_open || session.explore.is_some() || session.quick_open || session.poll_open || session.poll_votes.is_some() || session.threads_open || session.main_edit() || self.rail.devices || (session.viewer.is_some() && !session.viewer_in_window()) {
                 if let Some(thread) = &mut session.thread { thread.tail_visible = false; }
             }
             // Narrow layout with the chat list on top: the selected room is not on screen.
@@ -2295,6 +2296,7 @@ impl App {
         if key && self.session.iter_mut().chain(self.parked.iter_mut().map(|p| &mut p.session)).any(|s| s.call_video.close_full()) { return None; }
         if key && self.session.as_mut().is_some_and(|s| s.close_viewer()) { return None; }
         if key && self.session.as_mut().is_some_and(|s| s.poll_votes.take().is_some()) { return None; }
+        if key && self.session.as_mut().is_some_and(|s| std::mem::take(&mut s.threads_open)) { return None; }
         let drag = if !(single && !self.list_open && !self.rail.any_drawer()) { None } else if key {
             let menu = self.session.as_ref().is_some_and(|s| s.lift.is_some());
             if !menu && composer::back_phone_panel(&ctx) { None } else { Some(mobile::BackDrag::Released(true)) }
@@ -2306,9 +2308,9 @@ impl App {
                 mobile::cancel_back_drag(ui.ctx());
                 None
             }
-            // The opaque poll-results page is on top: the swipe closes it and goes no further.
-            Some(s) if drag.is_some() && s.poll_votes.is_some() => {
-                s.poll_votes = None;
+            // An opaque page (poll results, the threads list) is on top: the swipe closes it and goes no further.
+            Some(s) if drag.is_some() && (s.poll_votes.is_some() || s.threads_open) => {
+                (s.poll_votes, s.threads_open) = (None, false);
                 mobile::cancel_back_drag(ui.ctx());
                 None
             }
@@ -3087,6 +3089,7 @@ impl App {
                 let mut acts = timeline::Acts { #[cfg(feature = "stt-whisper")] speech: s.speech.frame(), #[cfg(feature = "mt-local")] translate: s.translate.frame(), now_playing: s.audio_now(), flash_alpha: flash.as_ref().map_or(0., |id| s.flash.opacity_for(id, now, still)), flash_term: s.flash.term().map(str::to_owned), flash, lift: s.lift.as_ref().map(|l| (l.id.clone(), l.lifted())), wishes: s.ops.wishes().to_vec(), transfer: s.transfer(), saved: s.saved_ids(), auto: Some(s.auto_view()), previews: s.previews_view(), video_frames: s.video_frames(), origin_labels: s.origin_labels, ..Default::default() };
                 #[cfg(feature = "calls")]
                 { acts.calls = s.call_offer(s.sidebar.selected()); }
+                acts.threads = thread_list::unread(&s.threads);
                 let jump = s.search_jump.as_ref().and_then(|(id, _)| messages.events().iter().position(|e| e.id.id == matrix_domain::TimelineId::Server(id.clone())));
                 let room = s.sidebar.selected();
                 let members = room.map_or(3, |r| r.info.joined_members);
@@ -3142,6 +3145,7 @@ impl App {
                             acts.fetch = None;
                             acts.cancel_transfer = false;
                             acts.react = Default::default();
+                            acts.next_thread = false;
                             (None, None, None)
                         }
                     }
@@ -3173,6 +3177,7 @@ impl App {
                 if let Some(root) = thread {
                     s.open_thread(root);
                 }
+                if std::mem::take(&mut acts.next_thread) { s.open_next_unread_thread(); }
                 if let Some((id, video, name)) = acts.picture.take() { s.open_viewer(id, video, name); }
             if let Some((id, sticker, animated)) = acts.sticker.take() { s.open_sticker_sheet(id, sticker, animated); }
             if let Some(id) = acts.retry.take() { s.retry_send(&id); }
@@ -3226,6 +3231,7 @@ impl App {
             message_menu(ui.ctx(), s, t);
             touch_menu::show(ui.ctx(), s, t);
             pinned::show_list(ui.ctx(), s, t);
+            thread_list::show_list(ui.ctx(), s, t);
             if s.calendar_window().is_none() && let Some(cal) = &mut s.date.calendar && let Some(action) = calendar::show(ui.ctx(), cal, t) {
                 s.calendar_action(action, layout::compact(ui.ctx()));
             }
@@ -4719,7 +4725,8 @@ fn room_head(ui: &mut egui::Ui, t: &DesignTokens, mut s: Option<&mut session::Se
             }
         }
         // Buttons that would leave the title a few letters: «Search» and «Info» move into «⋮».
-        let buttons = if call { 4. } else { 3. };
+        // «Threads» stays in the bar (main window only): its badge must be seen.
+        let buttons = 3. + f32::from(u8::from(call)) + f32::from(u8::from(!window));
         let narrow = menu && ui.available_width() - buttons * (metrics::button() + ui.spacing().item_spacing.x) < TITLE_MIN;
         list::header_menu(ui, s, scope, window, narrow, (&mut *info, &mut *search), t);
         if !narrow {
@@ -4729,6 +4736,9 @@ fn room_head(ui: &mut egui::Ui, t: &DesignTokens, mut s: Option<&mut session::Se
             if icons::button(ui, icons::Icon::MagnifyingGlass, *search, i18n::t("Search in room")).clicked() {
                 (*search, *info) = (!*search, false);
             }
+        }
+        if menu && !window && thread_list::head_button(ui, thread_list::unread(&s.threads), s.threads_open, t).clicked() {
+            s.threads_open = !s.threads_open;
         }
         #[cfg(feature = "calls")]
         if match group {
