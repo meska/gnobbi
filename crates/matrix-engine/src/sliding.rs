@@ -186,6 +186,7 @@ pub async fn run(
     let mut updates = client.subscribe_to_all_room_updates();
     let mut session_changes = client.subscribe_to_session_changes();
     let mut ignored = client.subscribe_to_ignore_user_list_changes();
+    let timelines_changed = sync.timelines_changed();
     // Dropped with `run`, which aborts it.
     let mut refill = tokio::task::JoinSet::new();
     // A late key (to-device, backup) makes the SDK redecrypt cached events: only this update tells the open view to re-read.
@@ -271,6 +272,14 @@ pub async fn run(
                     || !emit(sender, RoomListEvent::IgnoreListChanged).await
                 {
                     return;
+                }
+            }
+            // A room was opened, or its readers moved: only those summaries are redone.
+            () = timelines_changed.notified() => {
+                for change in sync.refresh_receipts().await {
+                    if !emit(sender, RoomListEvent::Diff(change)).await {
+                        return;
+                    }
                 }
             }
             Some(alert) = alert_rx.recv() => {
