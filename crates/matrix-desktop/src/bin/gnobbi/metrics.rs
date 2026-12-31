@@ -375,6 +375,17 @@ mod tests {
         let (_, changed) = run(&mut text, vec![click(true)]);
         assert!(!changed && text.is_empty());
     }
+    /// Buttons too wide even for a line of their own: under the text, stacked, every one at the far end.
+    #[test]
+    fn action_row_stacks_the_buttons_that_do_not_fit_side_by_side() {
+        let out = crate::media_cards::probe::bounds(egui::vec2(120., 400.), |ui| {
+            action_row(ui, "Shared", 300., |ui| { let _ = ui.button("Stop sharing"); let _ = ui.button("Copy"); });
+        });
+        let find = |name: &str| out.iter().find(|n| n.1 == name).unwrap_or_else(|| panic!("no «{name}»: {out:?}")).2;
+        let (a, b) = (find("Stop sharing"), find("Copy"));
+        assert!(b.top() >= a.bottom() && (a.right() - b.right()).abs() < 1. && a.right() > 100., "{out:?}");
+    }
+
     /// The rects of the items of a row [fixed 200, elastic min 200, fixed 120, gap 8] in a `width` wide parent, after a few frames, plus the row's width.
     fn row_rects(width: f32) -> (Vec<egui::Rect>, f32) {
         let ctx = egui::Context::default();
