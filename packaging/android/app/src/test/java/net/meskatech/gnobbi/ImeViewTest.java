@@ -63,7 +63,7 @@ public class ImeViewTest {
         ((android.content.ClipboardManager) v.getContext().getSystemService(android.content.Context.CLIPBOARD_SERVICE))
                 .setPrimaryClip(android.content.ClipData.newPlainText("", pasted));
         for (boolean secret : new boolean[] {true, false}) {
-            v.setSecret(secret);
+            v.setKeyboard(secret ? ImeView.SECRET : ImeView.TEXT);
             EditorInfo ei = new EditorInfo();
             v.onCreateInputConnection(ei).performContextMenuAction(android.R.id.paste);
             assertEquals(secret ? android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD : 0, ei.inputType & android.text.InputType.TYPE_MASK_VARIATION);
@@ -72,6 +72,27 @@ public class ImeViewTest {
                     | android.text.InputType.TYPE_TEXT_FLAG_CAP_WORDS | android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS));
         }
         assertEquals(List.of(pasted, pasted), got);
+    }
+
+    @Test public void exactFieldsGetAKeyboardThatRewritesNothing() {
+        ImeView v = new ImeView(ApplicationProvider.getApplicationContext(), new ImeView.Sink() {
+            public void text(String s) {}
+            public void key(int code) {}
+            public void autofill(String u, String p) {}
+        });
+        int exact = android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+        int[][] cases = {
+            {ImeView.URI, exact | android.text.InputType.TYPE_TEXT_VARIATION_URI},
+            {ImeView.EMAIL, exact | android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS},
+            {ImeView.SECRET, exact | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD},
+            {ImeView.TEXT, exact | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE},
+        };
+        for (int[] c : cases) {
+            v.setKeyboard(c[0]);
+            EditorInfo ei = new EditorInfo();
+            v.onCreateInputConnection(ei);
+            assertEquals("kind " + c[0], c[1], ei.inputType);
+        }
     }
 
     /** The keyboard's own «Paste» button: the text of the system clipboard must reach the engine. */
@@ -102,6 +123,16 @@ public class ImeViewTest {
         c.sendKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL));
         c.deleteSurroundingText(2, 0);
         assertEquals(List.of("k:67", "k:67", "k:67"), got);
+    }
+
+    /** Gboard's number row (password fields) sends key events, not commitText. */
+    @Test public void printableKeysBecomeText() {
+        InputConnection c = connection();
+        for (int code : new int[] {KeyEvent.KEYCODE_2, KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_TAB}) {
+            c.sendKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, code));
+            c.sendKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, code));
+        }
+        assertEquals(List.of("t:2", "t:a", "t: ", "k:66", "k:61"), got);
     }
 
     @Test public void autofillAnswerReachesTheEngineWithBothValues() {
@@ -217,10 +248,10 @@ public class ImeViewTest {
             public void autofill(String u, String p) {}
         });
         Restarts.count = 0;
-        v.setSecret(true);
-        v.setSecret(true);
+        v.setKeyboard(ImeView.URI);
+        v.setKeyboard(ImeView.URI);
         assertEquals(1, Restarts.count);
-        v.setSecret(false);
+        v.setKeyboard(ImeView.SECRET);
         assertEquals(2, Restarts.count);
     }
 }

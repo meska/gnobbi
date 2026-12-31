@@ -172,6 +172,9 @@ pub fn page(ui: &mut egui::Ui, t: &DesignTokens) {
         ui.label(RichText::new(label).size(m.secondary).color(rgb(t.secondary)));
         ui.add_space(m.gap / 2.);
         let r = ui.add_enabled_ui(!busy, |ui| ui.add_sized([width, height], crate::metrics::line(text).id(egui::Id::new(("forgot-field", label))).password(secret).raw_input(!secret).margin(egui::Margin::symmetric(14, 0)))).inner;
+        if !secret {
+            crate::autofill::email_field(&r); // the page's only field in clear is the address
+        }
         ui.add_space(m.gap * 1.5);
         // Consumed: the next field must not see the same Enter and give its focus up.
         r.lost_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter))
@@ -242,6 +245,14 @@ mod tests {
             ctx.data_mut(|d| d.insert_temp::<Shared>(egui::Id::new(PAGE), Arc::new(Mutex::new(page_state))));
             assert_eq!(crate::exact_fields_tests::purposes(&ctx, |ui| page(ui, &matrix_desktop::LIGHT)), expected);
         }
+    }
+
+    #[test]
+    fn the_reset_address_gets_the_email_keyboard_on_android() {
+        let ctx = crate::exact_fields_tests::context();
+        let page_state = Page { machine: PasswordReset::new(), server: String::new(), trust: None, email: String::new(), new: String::new(), again: String::new(), inbox: mpsc::channel() };
+        ctx.data_mut(|d| d.insert_temp::<Shared>(egui::Id::new(PAGE), Arc::new(Mutex::new(page_state))));
+        assert_eq!(crate::exact_fields_tests::keyboard_told(&ctx, |ui| page(ui, &matrix_desktop::LIGHT)), Some(crate::autofill::EMAIL));
     }
 
     #[test]

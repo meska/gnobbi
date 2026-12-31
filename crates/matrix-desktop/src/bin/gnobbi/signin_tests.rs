@@ -157,3 +157,22 @@ fn the_sign_in_form_shows_the_terms_line() {
     let line = i18n::t("By signing in you accept the Terms of Use");
     assert!(out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(text) if text.galley.text() == line)), "terms line not painted");
 }
+
+/// Safety net for keyboards that add a space after a dot: none reaches the server field, typed or pasted.
+#[test]
+fn the_server_field_takes_no_spaces() {
+    let ctx = crate::icons::test_context();
+    let mut app = app();
+    for _ in 0..200 {
+        frame(&ctx, &mut app, vec![]);
+        if matches!(form(&mut app).status(), FormStatus::Prompt(_)) { break; }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    for _ in 0..4 { frame(&ctx, &mut app, vec![]); }
+    form(&mut app).homeserver.clear();
+    settle(&ctx, &mut app, tap(&ctx, field("Server")));
+    for text in ["matrix.", " ", "example. ", "org"] { settle(&ctx, &mut app, vec![egui::Event::Text(text.into())]); }
+    assert_eq!(form(&mut app).homeserver, "matrix.example.org");
+    settle(&ctx, &mut app, vec![egui::Event::Paste(" .test \n".into())]);
+    assert_eq!(form(&mut app).homeserver, "matrix.example.org.test");
+}
