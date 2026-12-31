@@ -125,6 +125,16 @@ public class ImeViewTest {
         assertEquals(List.of("k:67", "k:67", "k:67"), got);
     }
 
+    /** Gboard's number row (password fields) sends key events, not commitText. */
+    @Test public void printableKeysBecomeText() {
+        InputConnection c = connection();
+        for (int code : new int[] {KeyEvent.KEYCODE_2, KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_TAB}) {
+            c.sendKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, code));
+            c.sendKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, code));
+        }
+        assertEquals(List.of("t:2", "t:a", "t: ", "k:66", "k:61"), got);
+    }
+
     @Test public void autofillAnswerReachesTheEngineWithBothValues() {
         InputConnection unused = connection();
         ImeView v = new ImeView(ApplicationProvider.getApplicationContext(), new ImeView.Sink() {

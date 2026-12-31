@@ -27,7 +27,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * NativeActivity offers the IME no InputConnection, so Gboard sends raw key events and anything outside the key map
  * (€ • é, emoji) is lost. This 1x1 focused view gives it one. NO_SUGGESTIONS keeps Gboard from composing
  * (VISIBLE_PASSWORD did too, but hid the emoji key; checked on Gboard API 35): it commits finished text (commitText)
- * and sends DEL/ENTER as key events; the engine's text field does the editing.
+ * and sends DEL/ENTER (and the number row of password fields) as key events; the engine's text field does the editing.
  * This view serves every field, secret ones included (passwords, passphrase, recovery key), so IME_FLAG_NO_PERSONALIZED_LEARNING
  * stops the keyboard learning from them; NO_SUGGESTIONS alone is no protection.
  * It is also the Autofill host of the sign-in form: the egui fields are not Views, so the two it shows (user, password) are
@@ -196,7 +196,9 @@ final class ImeView extends View {
             public boolean sendKeyEvent(KeyEvent e) {
                 if (e.getAction() != KeyEvent.ACTION_DOWN) return true;
                 int code = e.getKeyCode();
+                int c = e.getUnicodeChar(); // Gboard's number row (password fields) types with key events
                 if (code == KeyEvent.KEYCODE_PASTE || (code == KeyEvent.KEYCODE_V && e.isCtrlPressed())) paste();
+                else if (c > 0 && !Character.isISOControl(c)) sink.text(new String(Character.toChars(c))); // c < 0: dead key
                 else sink.key(code);
                 return true;
             }
