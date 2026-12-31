@@ -4,7 +4,7 @@
 - **Android**: the same egui interface as desktop and iOS. Remaining: app icon and end-to-end push notifications through a push gateway.
 - **iOS**: continuous internal TestFlight builds. External testing waits for a stable build.
 - **Repository cleanup** ahead of wider public use.
-- **Voice and video calls** using MatrixRTC, compatible with Element Call. In development, off by default.
+- **Calls on iPhone**: incoming calls on the system call screen (CallKit).
 
 ## Next
 - **Accessibility**: screen reader support for dialogs, drawers and account rows, tested with real screen readers.
@@ -20,6 +20,17 @@
 - Non-standard protocols or formats, and Element's integration manager or identity server.
 
 ## Recently shipped
+- Voice and video calls (beta) using MatrixRTC, compatible with Element Call: direct and group calls on iOS, Android, macOS, Windows x64 and Linux x86_64; camera, screen sharing from desktop, full screen, audio settings and a call test.
+- On-device translation of messages, drafts and voice note transcripts; you can load your own translation models.
+- Transcription: choice of Whisper model, including your own file.
+- iOS share sheet: recent chats suggested, with room and contact pictures.
+- iOS: text fields behave like the system ones; choice of app icon.
+- Links to users and rooms in messages are tappable.
+- Customize: size of photo, video, GIF and album previews.
+- Go to a distant message without loading all the history in between; gallery jumps to a date.
+- Video: MKV with H.264 or HEVC on Apple platforms, fit or fill the screen; the Linux packages include a built-in player.
+- Status message: set yours and see other people's.
+- Linux: unread count on the launcher icon.
 - Go to date: open a room on a chosen day from a calendar in room search.
 - Media, files and links: opens from the chat menu; separate Photos and Videos tabs grouped by month; older history loads by itself; the panel keeps its place after switching apps.
 - Videos: Autoplay switch in the Videos tab; WebM (VP9/AV1 with Opus) plays on macOS and iOS where the system has a decoder; recordings show in the right orientation.
@@ -88,18 +99,5 @@
 - Device verification dialog shows which device it waits for and offers the recovery key after a timeout.
 - Desktop: attachments save into a Downloads folder per room; Save on pictures and videos is a download icon on the corner.
 - Chat stays still while a message menu is open; the last open room is restored at start.
-- Open a chat in its own window on desktop; paste file paths into the composer to attach the files (Linux, macOS).
-- Live location sharing, and sending or receiving a position on an OpenStreetMap map.
-- Typing indicators and online status in direct chats, tied to the read-receipts setting.
-- Chat backgrounds: Gnomes, Woods, Waves or none, in Settings > Appearance.
-- Poll results: see who voted for each option.
-- Sticker packs share by link; a link to a pack adds it; opening a room offers its packs.
-- File cards use icons for open, share, save, show in folder and download.
-- Phone composer redesigned: round attach and mic buttons, emoji button swaps the keyboard for the emoji and sticker panel; recent photos grid in the attach menu.
-- Verify a device with a QR code, using the phone camera on iOS and Android.
-- Room version upgrade, with a link between the old and the new room; join requests for moderators.
-- The spaces rail lists spaces of all accounts when the unified list is on; "Show rooms of all accounts" keeps the merged list when another account is picked.
-- Android: Save as and key export write to a chosen document; the copied recovery key is cleared from the clipboard.
-- Invitation screen shows the sender's picture; the recovery screen appears only when the server has something to recover.
 
-Last updated: 2026-12-28
+Last updated: 2026-12-31
