@@ -99,6 +99,8 @@ pub mod threads;
 #[cfg(feature = "sdk")]
 mod thread_counts;
 #[cfg(feature = "sdk")]
+mod thread_badge;
+#[cfg(feature = "sdk")]
 pub mod timeline_mirror;
 #[cfg(feature = "sdk")]
 pub mod user_search;
@@ -221,6 +223,9 @@ pub struct RoomInfo {
     pub knock_admin: bool,
     /// The power levels say the user cannot send messages here; false when unknown.
     pub read_only: bool,
+    /// The part of `unread` and `mentions` that sits in threads: reading the room does not clear it.
+    pub thread_unread: u64,
+    pub thread_mentions: u64,
     /// Observed public peer markers only; empty means no known marker, not unread.
     pub public_read_receipts: Vec<receipts::PublicReadReceipt>,
     pub topic: Option<String>,

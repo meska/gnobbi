@@ -198,6 +198,26 @@ diff -ruN a/src/error.rs b/src/error.rs
      /// Error at the HTTP layer.
      #[error(transparent)]
      Reqwest(#[from] ReqwestError),
+diff -ruN a/src/event_cache/caches/read_receipts.rs b/src/event_cache/caches/read_receipts.rs
+--- a/src/event_cache/caches/read_receipts.rs	2026-12-31 19:56:06.757935562 +0100
++++ b/src/event_cache/caches/read_receipts.rs	2026-12-31 19:56:06.758196646 +0100
+@@ -407,11 +407,12 @@
+         self.room_id
+     }
+
+-    fn filter(&self, _event: &TimelineEvent) -> bool {
++    fn filter(&self, event: &TimelineEvent) -> bool {
+         // This type is built from a `ThreadEventCacheState`. The thread event
+-        // cache contains all in-thread events for this particular thread. No
+-        // need to filter them.
+-        true
++        // cache contains all in-thread events for this particular thread, and
++        // (Gnobbi) after a back-pagination its root too, which the room's main
++        // timeline already counts.
++        event.event_id() != Some(self.thread_id)
+     }
+
+     fn receipt_thread_matches(&self, receipt_thread: &ReceiptThread) -> bool {
 diff -ruN a/src/event_cache/caches/room/mod.rs b/src/event_cache/caches/room/mod.rs
 --- a/src/event_cache/caches/room/mod.rs	2026-12-28 09:40:34
 +++ b/src/event_cache/caches/room/mod.rs	2026-12-28 09:40:34
@@ -297,8 +317,8 @@ diff -ruN a/src/event_cache/caches/room/mod.rs b/src/event_cache/caches/room/mod
 
      /// Try to find an event by ID in this room.
 diff -ruN a/src/event_cache/caches/room/state.rs b/src/event_cache/caches/room/state.rs
---- a/src/event_cache/caches/room/state.rs	2026-12-28 09:40:34
-+++ b/src/event_cache/caches/room/state.rs	2026-12-28 09:40:34
+--- a/src/event_cache/caches/room/state.rs	2026-12-31 19:56:06.796629672 +0100
++++ b/src/event_cache/caches/room/state.rs	2026-12-31 19:56:06.797311714 +0100
 @@ -59,7 +59,8 @@
          },
          subscriber::SubscribersHandle,
@@ -317,7 +337,28 @@ diff -ruN a/src/event_cache/caches/room/state.rs b/src/event_cache/caches/room/s
              // Handle redaction.
              self.maybe_apply_new_redaction(event).await?;
 
-@@ -787,6 +789,25 @@
+@@ -703,7 +705,19 @@
+                 // can't be decrypted.
+                 #[cfg(feature = "e2e-encryption")]
+                 redecryptor::try_decrypt_in_place(&mut bundled_thread, room.as_ref()).await;
+-                self.save_events([bundled_thread]).await?;
++                // Gnobbi: the bundled copy has no push actions: saved over the synced one it
++                // loses the notification and the highlight at the next recount.
++                let notified = match bundled_thread.event_id() {
++                    Some(id) => self
++                        .store
++                        .find_event(&self.state.room_id, id)
++                        .await?
++                        .is_some_and(|stored| stored.push_actions().is_some()),
++                    None => false,
++                };
++                if !notified {
++                    self.save_events([bundled_thread]).await?;
++                }
+             }
+         }
+
+@@ -787,6 +801,25 @@
          Ok(())
      }
 
@@ -343,7 +384,7 @@ diff -ruN a/src/event_cache/caches/room/state.rs b/src/event_cache/caches/room/s
      /// If the given event is a redaction, try to retrieve the to-be-redacted
      /// event in the chunk, and replace it by the redacted form.
      #[instrument(skip_all)]
-@@ -818,6 +839,8 @@
+@@ -818,6 +851,8 @@
              event.raw().cast_ref_unchecked::<SyncRoomRedactionEvent>(),
              &self.room_version_rules.redaction,
          ) {
@@ -353,8 +394,8 @@ diff -ruN a/src/event_cache/caches/room/state.rs b/src/event_cache/caches/room/s
              //
              // - either the event was an `AnyTimelineEvent` cast to
 diff -ruN a/src/event_cache/caches/thread/mod.rs b/src/event_cache/caches/thread/mod.rs
---- a/src/event_cache/caches/thread/mod.rs	2026-12-28 09:40:34
-+++ b/src/event_cache/caches/thread/mod.rs	2026-12-28 09:40:34
+--- a/src/event_cache/caches/thread/mod.rs	2026-12-31 21:58:06.660486658 +0100
++++ b/src/event_cache/caches/thread/mod.rs	2026-12-31 21:58:06.660932366 +0100
 @@ -84,6 +84,10 @@
 
      /// Update sender for this thread.
@@ -374,20 +415,33 @@ diff -ruN a/src/event_cache/caches/thread/mod.rs b/src/event_cache/caches/thread
              }),
          };
 
-@@ -231,6 +236,13 @@
-         trace!("added a thread event cache subscriber; new count: {}", subscribers_handle.count());
-
+@@ -233,6 +238,13 @@
          Ok((events, subscriber))
-+    }
-+
+     }
+
 +    /// Gnobbi: while `on`, back-pagination reads the saved chunks across the gaps (no network),
 +    /// so a thread whose live events each left a gap shows what the store holds when the
 +    /// server cannot be reached. The holes stay marked as gaps in memory.
 +    pub fn set_read_through_gaps(&self, on: bool) {
 +        self.inner.read_through_gaps.store(on, std::sync::atomic::Ordering::Relaxed);
++    }
++
+     /// Return a [`ThreadPagination`] useful for running back-pagination queries
+     /// in this thread.
+     pub fn pagination(&self) -> ThreadPagination {
+@@ -249,6 +261,12 @@
+         &self.inner.update_sender
      }
 
-     /// Return a [`ThreadPagination`] useful for running back-pagination queries
++    /// Gnobbi: adds newer replies the sync skipped, fetched by the caller (oldest first), as a limited sync
++    /// would: `prev_batch` is the token for the replies before them. Paging only goes back from the cache.
++    pub async fn push_missed(&self, events: Vec<crate::deserialized_responses::TimelineEvent>, prev_batch: Option<String>) -> Result<()> {
++        self.handle_timeline(Timeline { limited: true, prev_batch, events }, MaybeReceiptEventContent::none()).await
++    }
++
+     /// Handle an update from a joined room.
+     #[instrument(skip_all, fields(room_id = %self.inner.room_id, thread_root = %self.inner.thread_id))]
+     pub(super) async fn handle_joined_room_update(
 --- a/src/event_cache/caches/thread/pagination.rs	2026-12-29 08:32:47.566345209 +0100
 +++ b/src/event_cache/caches/thread/pagination.rs	2026-12-29 08:32:47.566992792 +0100
 @@ -101,9 +101,14 @@
@@ -670,6 +724,65 @@ diff -ruN a/src/event_cache/caches/thread/mod.rs b/src/event_cache/caches/thread
          Ok(Some(BackPaginationOutcome { reached_start, events, from_network: true }))
      }
  }
+diff -ruN a/src/event_cache/caches/thread/state.rs b/src/event_cache/caches/thread/state.rs
+--- a/src/event_cache/caches/thread/state.rs	2026-12-31 19:56:06.819387830 +0100
++++ b/src/event_cache/caches/thread/state.rs	2026-12-31 19:56:06.819589663 +0100
+@@ -52,6 +52,7 @@
+         },
+         EventLocation,
+         event_linked_chunk::{EventLinkedChunk, sort_positions_descending},
++        room::RoomEventCacheGenericUpdate,
+         read_receipts::{
+             MaybeReceiptEventContent, ThreadReadReceiptEventFilter, compute_unread_counts,
+         },
+@@ -494,7 +495,19 @@
+                 // can't be decrypted.
+                 #[cfg(feature = "e2e-encryption")]
+                 redecryptor::try_decrypt_in_place(&mut bundled_thread, room.as_ref()).await;
+-                self.save_events([bundled_thread]).await?;
++                // Gnobbi: the bundled copy has no push actions: saved over the synced one it
++                // loses the notification and the highlight at the next recount.
++                let notified = match bundled_thread.event_id() {
++                    Some(id) => self
++                        .store
++                        .find_event(&self.state.room_id, id)
++                        .await?
++                        .is_some_and(|stored| stored.push_actions().is_some()),
++                    None => false,
++                };
++                if !notified {
++                    self.save_events([bundled_thread]).await?;
++                }
+             }
+         }
+
+@@ -540,6 +553,11 @@
+             {
+                 error!(?self.state.room_id, ?self.state.thread_id, ?error, "Failed to update the `ThreadInfo`");
+             }
++
++            // Gnobbi: a thread's counters are not in the room's info, so nothing else tells a room list.
++            self.state.update_sender.send_generic(RoomEventCacheGenericUpdate {
++                room_id: self.state.room_id.clone(),
++            });
+         }
+
+         Ok(())
+diff -ruN a/src/event_cache/caches/thread/updates.rs b/src/event_cache/caches/thread/updates.rs
+--- a/src/event_cache/caches/thread/updates.rs	2026-12-31 19:56:06.840064114 +0100
++++ b/src/event_cache/caches/thread/updates.rs	2026-12-31 19:56:06.840295989 +0100
+@@ -68,6 +68,11 @@
+         }
+     }
+
++    /// Gnobbi: tell the room-level observers only.
++    pub(super) fn send_generic(&self, update: RoomEventCacheGenericUpdate) {
++        let _ = self.generic_sender.send(update);
++    }
++
+     /// Create a new [`Receiver`] of [`ThreadEventCacheUpdate`].
+     pub(super) fn new_thread_receiver(&self) -> Receiver<ThreadEventCacheUpdate> {
+         self.thread_sender.subscribe()
 diff -ruN a/src/event_cache/tasks.rs b/src/event_cache/tasks.rs
 --- a/src/event_cache/tasks.rs	2026-12-28 09:40:34
 +++ b/src/event_cache/tasks.rs	2026-12-28 09:40:34

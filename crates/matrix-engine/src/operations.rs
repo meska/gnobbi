@@ -1306,6 +1306,7 @@ pub(crate) async fn mark_room(
         .get_room(&id)
         .filter(|r| r.state() == matrix_sdk::RoomState::Joined)
         .ok_or(OperationError::Unavailable)?;
+    let mut threads_failed = None;
     if read {
         use matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType;
         let timeline = timelines
@@ -1316,7 +1317,19 @@ pub(crate) async fn mark_room(
         if main_only {
             crate::threads::mark_main(&room, &timeline, public).await.map_err(|_| OperationError::Transport)?;
         } else {
-            timeline.mark_as_read(kind).await.map_err(|_| OperationError::Transport)?;
+            timeline.mark_as_read(kind.clone()).await.map_err(|_| OperationError::Transport)?;
+            // «Mark as read» on the room reads its threads too.
+            // A thread that fails does not keep the others, or the fully-read marker, unread.
+            for root in crate::thread_badge::unread_roots(&room).await {
+                match timelines.thread(&room, &root).await {
+                    Ok(thread) => {
+                        if thread.mark_as_read(kind.clone()).await.is_err() {
+                            threads_failed = Some(OperationError::Transport);
+                        }
+                    }
+                    Err(_) => threads_failed = Some(OperationError::Unavailable),
+                }
+            }
         }
         timeline
             .mark_as_read(ReceiptType::FullyRead)
@@ -1325,7 +1338,8 @@ pub(crate) async fn mark_room(
     }
     room.set_unread_flag(!read)
         .await
-        .map_err(|_| OperationError::Transport)
+        .map_err(|_| OperationError::Transport)?;
+    threads_failed.map_or(Ok(()), Err)
 }
 
 /// Direct chat: the SDK writes `m.direct`; an existing DM with the user is returned instead of a duplicate.

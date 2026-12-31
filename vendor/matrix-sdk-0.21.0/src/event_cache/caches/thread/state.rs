@@ -52,6 +52,7 @@ use super::{
         },
         EventLocation,
         event_linked_chunk::{EventLinkedChunk, sort_positions_descending},
+        room::RoomEventCacheGenericUpdate,
         read_receipts::{
             MaybeReceiptEventContent, ThreadReadReceiptEventFilter, compute_unread_counts,
         },
@@ -494,7 +495,19 @@ impl<'a> StateLockWriteGuard<'a, ThreadEventCacheState> {
                 // can't be decrypted.
                 #[cfg(feature = "e2e-encryption")]
                 redecryptor::try_decrypt_in_place(&mut bundled_thread, room.as_ref()).await;
-                self.save_events([bundled_thread]).await?;
+                // Gnobbi: the bundled copy has no push actions: saved over the synced one it
+                // loses the notification and the highlight at the next recount.
+                let notified = match bundled_thread.event_id() {
+                    Some(id) => self
+                        .store
+                        .find_event(&self.state.room_id, id)
+                        .await?
+                        .is_some_and(|stored| stored.push_actions().is_some()),
+                    None => false,
+                };
+                if !notified {
+                    self.save_events([bundled_thread]).await?;
+                }
             }
         }
 
@@ -540,6 +553,11 @@ impl<'a> StateLockWriteGuard<'a, ThreadEventCacheState> {
             {
                 error!(?self.state.room_id, ?self.state.thread_id, ?error, "Failed to update the `ThreadInfo`");
             }
+
+            // Gnobbi: a thread's counters are not in the room's info, so nothing else tells a room list.
+            self.state.update_sender.send_generic(RoomEventCacheGenericUpdate {
+                room_id: self.state.room_id.clone(),
+            });
         }
 
         Ok(())

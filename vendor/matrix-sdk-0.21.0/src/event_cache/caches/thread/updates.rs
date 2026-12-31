@@ -68,6 +68,11 @@ impl ThreadEventCacheUpdateSender {
         }
     }
 
+    /// Gnobbi: tell the room-level observers only.
+    pub(super) fn send_generic(&self, update: RoomEventCacheGenericUpdate) {
+        let _ = self.generic_sender.send(update);
+    }
+
     /// Create a new [`Receiver`] of [`ThreadEventCacheUpdate`].
     pub(super) fn new_thread_receiver(&self) -> Receiver<ThreadEventCacheUpdate> {
         self.thread_sender.subscribe()

@@ -407,11 +407,12 @@ impl<'cache> EventFilter for ThreadReadReceiptEventFilter<'cache> {
         self.room_id
     }
 
-    fn filter(&self, _event: &TimelineEvent) -> bool {
+    fn filter(&self, event: &TimelineEvent) -> bool {
         // This type is built from a `ThreadEventCacheState`. The thread event
-        // cache contains all in-thread events for this particular thread. No
-        // need to filter them.
-        true
+        // cache contains all in-thread events for this particular thread, and
+        // (Gnobbi) after a back-pagination its root too, which the room's main
+        // timeline already counts.
+        event.event_id() != Some(self.thread_id)
     }
 
     fn receipt_thread_matches(&self, receipt_thread: &ReceiptThread) -> bool {

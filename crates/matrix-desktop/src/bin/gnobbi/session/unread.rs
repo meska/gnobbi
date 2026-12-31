@@ -30,8 +30,9 @@ impl Session {
     pub(super) fn start_unread(&mut self) {
         self.unread_open = None;
         self.unread_notice = None;
-        let Some(room) = self.sidebar.selected().filter(|r| r.unread > 0) else { return };
-        let (scope, unread0) = (room.scope.clone(), room.unread);
+        // Thread replies are not rows of the room: only the main timeline's unread are looked for.
+        let Some(room) = self.sidebar.selected().filter(|r| r.unread > r.info.thread_unread) else { return };
+        let (scope, unread0) = (room.scope.clone(), room.unread - room.info.thread_unread);
         self.op_queue.push(OperationCommand::ReadMarkers { scope: scope.clone() });
         // Held hidden (the row is never found) until the anchor is known.
         let saved = self.heights.restore.replace((EventId::new(""), 0.));
@@ -99,7 +100,7 @@ impl Session {
 
     /// Once per frame: places the open, then follows what is in view. True when the sidebar changed.
     pub(super) fn drive_unread(&mut self) -> bool {
-        let current = self.sidebar.selected().map(|r| (r.scope.clone(), r.unread));
+        let current = self.sidebar.selected().map(|r| (r.scope.clone(), r.unread.saturating_sub(r.info.thread_unread)));
         let Some(u) = self.unread_open.as_mut() else { return false };
         let Some(messages) = &self.messages else { return false };
         if current.as_ref().map(|(scope, _)| scope) != Some(&u.scope) {

@@ -261,6 +261,12 @@ impl ThreadEventCache {
         &self.inner.update_sender
     }
 
+    /// Gnobbi: adds newer replies the sync skipped, fetched by the caller (oldest first), as a limited sync
+    /// would: `prev_batch` is the token for the replies before them. Paging only goes back from the cache.
+    pub async fn push_missed(&self, events: Vec<crate::deserialized_responses::TimelineEvent>, prev_batch: Option<String>) -> Result<()> {
+        self.handle_timeline(Timeline { limited: true, prev_batch, events }, MaybeReceiptEventContent::none()).await
+    }
+
     /// Handle an update from a joined room.
     #[instrument(skip_all, fields(room_id = %self.inner.room_id, thread_root = %self.inner.thread_id))]
     pub(super) async fn handle_joined_room_update(

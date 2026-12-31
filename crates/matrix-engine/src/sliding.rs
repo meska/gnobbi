@@ -184,6 +184,9 @@ pub async fn run(
     client.set_sliding_sync_version(Version::Unstable);
     // Before start, so no delivery is missed; the broadcast carries what classic /sync returned.
     let mut updates = client.subscribe_to_all_room_updates();
+    let mut thread_reports = sync.thread_index.listen(&client);
+    const RECOUNT_AFTER: std::time::Duration = std::time::Duration::from_millis(200);
+    let (mut recount, mut recount_at) = (std::collections::BTreeSet::new(), None);
     let mut session_changes = client.subscribe_to_session_changes();
     let mut ignored = client.subscribe_to_ignore_user_list_changes();
     let timelines_changed = sync.timelines_changed();
@@ -287,7 +290,26 @@ pub async fn run(
                     return;
                 }
             }
+            Some(report) = thread_reports.recv() => {
+                if let Some(room) = sync.thread_index.apply(&client, report).await {
+                    recount.insert(room);
+                    recount_at.get_or_insert_with(|| tokio::time::Instant::now() + RECOUNT_AFTER);
+                }
+            }
+            // Once for a burst of changes: a count reads every unread thread of the room.
+            () = async { match recount_at { Some(at) => tokio::time::sleep_until(at).await, None => std::future::pending().await } } => {
+                recount_at = None;
+                for room in std::mem::take(&mut recount) {
+                    if let Some(change) = sync.refresh_unread(&room).await
+                        && !emit(sender, RoomListEvent::Diff(change)).await
+                    {
+                        return;
+                    }
+                }
+            }
             Ok(update) = async { match cache_updates.as_mut() { Some(r) => r.recv().await, None => std::future::pending().await } } => {
+                recount.insert(update.room_id.clone());
+                recount_at.get_or_insert_with(|| tokio::time::Instant::now() + RECOUNT_AFTER);
                 if let Some(scope) = sync.scope_of(update.room_id.as_str())
                     && !emit(sender, RoomListEvent::TimelineActivity(scope)).await
                 {
@@ -305,9 +327,13 @@ pub async fn run(
             }
             update = updates.recv() => {
                 let heads = match update {
-                    Ok(rooms) => sync.observe_joined(&rooms),
+                    Ok(rooms) => {
+                        sync.thread_index.note(&client, &rooms).await;
+                        sync.observe_joined(&rooms)
+                    }
                     // Missed deliveries: rebuild previews from the store, activity resumes.
                     Err(RecvError::Lagged(_)) => {
+                        sync.thread_index.lost(&client).await;
                         let _ = sync.summarize().await;
                         Vec::new()
                     }

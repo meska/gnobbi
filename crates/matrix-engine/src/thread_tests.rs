@@ -1594,13 +1594,13 @@ fn disposable_thread_receipt_privacy_gate() {
     });
     worker.shutdown().expect("worker stops");
 }
-/// Room-list badge = main-timeline messages only, plain and encrypted room: thread replies before and
-/// after the main message, a read of `main`, then a new reply (no change) and a new main message (+1).
+/// Room-list badge = main-timeline messages plus thread replies, plain and encrypted room (server without
+/// thread subscriptions, so every thread counts): a read of `main` leaves the replies unread.
 /// Bob sends through the SDK so the encrypted room really carries megolm events.
 /// Run: `python3 the auth_smoke script --filter disposable_thread_badge [--server tuwunel]`
 #[test]
 #[ignore = "requires disposable homeserver; needs the external test harness (not in this repo)"]
-fn disposable_thread_badge_counts_main_messages_only_plain_and_encrypted() {
+fn disposable_thread_badge_counts_threads_plain_and_encrypted() {
     use crate::room_sync::RoomSync;
     use matrix_sdk::ruma::events::room::message::{RoomMessageEventContent as Msg, Relation};
     use matrix_sdk::ruma::events::relation::Thread;
@@ -1643,20 +1643,20 @@ fn disposable_thread_badge_counts_main_messages_only_plain_and_encrypted() {
             }}; }
             let mut seen = Vec::new();
             for b in ["reply one", "reply two"] { {tokio::time::timeout(std::time::Duration::from_secs(40), peer_room.send(thread_reply(b))).await.expect("peer send hung (bounded, see Tuwunel note)").unwrap()}; }
-            seen.push(("only_thread_replies", settle!(0)));
+            seen.push(("only_thread_replies", settle!(2)));
             {tokio::time::timeout(std::time::Duration::from_secs(40), peer_room.send(Msg::text_plain("main one"))).await.expect("peer send hung (bounded, see Tuwunel note)").unwrap()};
             {tokio::time::timeout(std::time::Duration::from_secs(40), peer_room.send(thread_reply("reply three"))).await.expect("peer send hung (bounded, see Tuwunel note)").unwrap()};
-            seen.push(("main_then_reply", settle!(1)));
+            seen.push(("main_then_reply", settle!(4)));
             let _ = tokio::time::timeout(std::time::Duration::from_secs(30), alice.mark_main_read(&scope, false)).await;
-            seen.push(("main_read", settle!(0)));
+            seen.push(("main_read", settle!(3)));
             {tokio::time::timeout(std::time::Duration::from_secs(40), peer_room.send(thread_reply("reply four"))).await.expect("peer send hung (bounded, see Tuwunel note)").unwrap()};
-            seen.push(("new_reply_after_read", settle!(0)));
+            seen.push(("new_reply_after_read", settle!(4)));
             {tokio::time::timeout(std::time::Duration::from_secs(40), peer_room.send(Msg::text_plain("main two"))).await.expect("peer send hung (bounded, see Tuwunel note)").unwrap()};
-            seen.push(("new_main_after_read", settle!(1)));
+            seen.push(("new_main_after_read", settle!(5)));
             println!("THREAD_BADGE {}", serde_json::json!({"server": config["server"], "encrypted": encrypted, "steps": seen}));
-            let want = [("only_thread_replies", Some(0)), ("main_then_reply", Some(1)), ("main_read", Some(0)),
-                ("new_reply_after_read", Some(0)), ("new_main_after_read", Some(1))];
-            assert_eq!(seen, want, "badge counts main messages only (encrypted: {encrypted})");
+            let want = [("only_thread_replies", Some(2)), ("main_then_reply", Some(4)), ("main_read", Some(3)),
+                ("new_reply_after_read", Some(4)), ("new_main_after_read", Some(5))];
+            assert_eq!(seen, want, "badge counts main and thread messages (encrypted: {encrypted})");
         }
     });
 }

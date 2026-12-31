@@ -1659,6 +1659,7 @@ pub struct RoomSync {
     /// SDK space graph, created at the first projection.
     spaces: Option<matrix_sdk_ui::spaces::SpaceService>,
     timelines: Timelines,
+    pub(crate) thread_index: crate::thread_badge::Index,
     operation_state: std::sync::Arc<tokio::sync::Mutex<crate::operations::OperationJournal>>,
     /// The SDK room list service of the running sync (set by `sliding::run`), for the open room's subscription.
     pub(crate) room_list: tokio::sync::watch::Sender<Option<std::sync::Arc<matrix_sdk_ui::RoomListService>>>,
@@ -1733,6 +1734,7 @@ impl RoomSync {
             activity_seen: Default::default(),
             spaces: None,
             timelines,
+            thread_index: Default::default(),
             operation_state: std::sync::Arc::new(tokio::sync::Mutex::new(Default::default())),
             room_list: tokio::sync::watch::channel(None).0,
         }
@@ -2083,7 +2085,8 @@ impl RoomSync {
             }
             let peer_receipts = open_receipts(&self.timelines, &room).await;
             let latest = matrix_sdk_ui::timeline::RoomExt::latest_event(&room).await;
-            let unread = room.num_unread_notifications();
+            let (thread_unread, thread_mentions) = self.thread_index.unread(&room, stored).await;
+            let unread = room.num_unread_notifications() + thread_unread;
             let stamp = room.recency_stamp().map(u64::from);
             let (mut preview, last_event_ts, mut preview_is_label) = row_preview(&latest, unread > 0 || room.is_marked_unread(), &mut self.activity_seen, &id, stamp, now_ms());
             let forwarded = forwarded_latest(&room.latest_event());
@@ -2149,7 +2152,9 @@ impl RoomSync {
                         avatar: room_avatar(&room).await,
                         marked_unread: room.is_marked_unread(),
                         joined_members: room.joined_members_count(),
-                        mentions: room.num_unread_mentions(),
+                        mentions: room.num_unread_mentions() + thread_mentions,
+                        thread_unread,
+                        thread_mentions,
                         is_space: room.is_space(),
                         children,
                         encrypted: (!room.encryption_state().is_unknown())
@@ -2187,6 +2192,21 @@ impl RoomSync {
         self.activity_seen.retain(|id, _| current.contains_key(id));
         self.previous = current;
         Ok(changes)
+    }
+
+    /// One room's counters again, after its event cache moved: thread counters change without a room update.
+    pub(crate) async fn refresh_unread(&mut self, id: &matrix_sdk::ruma::RoomId) -> Option<RoomListDiff> {
+        let room = self.session.client.as_ref()?.get_room(id)?;
+        self.previous.get(id.as_str())?;
+        let (thread_unread, thread_mentions) = self.thread_index.unread(&room, false).await;
+        let summary = self.previous.get_mut(id.as_str())?;
+        let unread = room.num_unread_notifications() + thread_unread;
+        let mentions = room.num_unread_mentions() + thread_mentions;
+        if (summary.unread, summary.info.mentions, summary.info.thread_unread, summary.info.thread_mentions) == (unread, mentions, thread_unread, thread_mentions) {
+            return None;
+        }
+        (summary.unread, summary.info.mentions, summary.info.thread_unread, summary.info.thread_mentions) = (unread, mentions, thread_unread, thread_mentions);
+        Some(RoomListDiff::Upsert(Box::new(summary.clone())))
     }
 
     /// Reader circles of the open rooms only, as changes to the summaries already published.
