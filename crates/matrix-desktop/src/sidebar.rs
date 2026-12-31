@@ -754,6 +754,11 @@ impl Sidebar {
         });
     }
 
+    /// A joined room replaces this one: not a destination to offer.
+    pub fn is_replaced(&self, room: &SidebarRoom) -> bool {
+        self.replaced.contains(&room.scope.room_id)
+    }
+
     /// Where the banner of the open, replaced room leads: the newest room of its chain (`room_chain::latest`).
     pub fn replacement_of(&self, scope: &RoomScope) -> Option<String> {
         let known: crate::room_chain::Known = self.rooms.iter().map(|r| (r.scope.room_id.as_str(), &r.info)).collect();

@@ -40,7 +40,8 @@ pub fn suggestion(data_dir: &Path, tag: &str, room: &str) -> Option<Suggestion> 
         return None;
     }
     let account = index["accounts"].as_array()?.iter().find(|a| a["tag"] == tag)?;
-    let row = account["rooms"].as_array()?.iter().find(|r| r["id"] == room)?;
+    // `next`: the room was replaced by another listed one (a room upgrade).
+    let row = account["rooms"].as_array()?.iter().find(|r| r["id"] == room && r["next"].is_null())?;
     Some(Suggestion { id: conversation_id(tag, room), name: row["name"].as_str()?.to_owned(), dm: row["dm"].as_str().map(str::to_owned) })
 }
 

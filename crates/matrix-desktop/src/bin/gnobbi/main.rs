@@ -3547,7 +3547,7 @@ fn quick_search(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
     let who = list::AccountMark::of(s);
     let rooms = s.sidebar.rooms();
     let count = rooms.len() as u64;
-    let index = Index::new(rooms.iter().enumerate().filter(|(_, r)| !r.info.is_space && !r.info.pending()).map(|(i, r)| Entry::from_room(r, count - i as u64)));
+    let index = Index::new(rooms.iter().enumerate().filter(|(_, r)| !r.info.is_space && !r.info.pending() && !s.sidebar.is_replaced(r)).map(|(i, r)| Entry::from_room(r, count - i as u64)));
     let hits = quick_hits(&index, &s.new_term);
     let typed = !s.new_term.trim().is_empty();
     let users: Vec<_> = match &s.users {

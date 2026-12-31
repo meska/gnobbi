@@ -11,7 +11,7 @@ use matrix_desktop::{i18n, share_intake, DesignTokens};
 use matrix_domain::{RoomScope, TransactionId};
 use matrix_engine::sending::{fresh_transaction_id, Attachment, SendRequest};
 use matrix_engine::share::{self, AttachmentKind, ShareDraft};
-use matrix_engine::RoomSummary;
+use matrix_engine::{room_chain, RoomSummary};
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
@@ -233,7 +233,12 @@ impl App {
             })
             .collect();
         if let Some(((user, room), since)) = flow.want.clone() {
-            let found = sessions.iter().enumerate().find_map(|(slot, s)| (users[slot] == user).then(|| s.sidebar.rooms().iter().find(|r| r.scope.room_id.as_str() == room).map(|r| key(&users[slot], &r.scope))).flatten());
+            let found = sessions.iter().enumerate().filter(|&(slot, _)| users[slot] == user).find_map(|(slot, s)| {
+                // A tile published before a room upgrade leads to the new room.
+                let known: room_chain::Known = rooms[slot].iter().map(|r| (r.scope.room_id.as_str(), &r.info)).collect();
+                let room = room_chain::current(&known, &room).unwrap_or(&room);
+                s.sidebar.rooms().iter().find(|r| r.scope.room_id.as_str() == room).map(|r| key(&users[slot], &r.scope))
+            });
             if let Some(k) = found {
                 if matches!(flow.sheet.phase, Phase::Pick) && !flow.sheet.selected.contains(&k) {
                     flow.sheet.selected.push(k); // added to what was ticked meanwhile, not instead of it
@@ -522,6 +527,38 @@ mod tests {
         assert!(!s.room_list_arrived());
         forget_left(&dirs.data, &[&s], &[summaries(&s)]);
         assert!(share::Usage::load(&dirs.data).score(&habit, share::now_ms()) > 0., "list not arrived: nothing is forgotten");
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// A Direct Share tile published before the upgrade leads to the new room, and «forward» offers only that one.
+    #[test]
+    fn an_upgraded_room_is_picked_only_in_its_new_version() {
+        let base = std::env::temp_dir().join(format!("gnobbi-share-upgrade-{}", std::process::id()));
+        let dirs = matrix_desktop::AppDirs { config: base.join("c"), data: base.join("d"), cache: base.join("k") };
+        std::fs::create_dir_all(&dirs.data).unwrap();
+        let mut s = crate::session::Session::start(&dirs, base.join("root"), None).expect("session");
+        s.account = Some(AccountId::new(1));
+        s.catalog_user = Some("@marco:t.invalid".into());
+        s.sidebar = matrix_desktop::Sidebar::connected(AccountId::new(1));
+        let old = matrix_engine::RoomInfo { tombstoned: true, successor: Some("!New:t.invalid".into()), ..Default::default() };
+        let new = matrix_engine::RoomInfo { predecessor: Some("!Old:t.invalid".into()), ..Default::default() };
+        for (id, info) in [("Old", old), ("New", new)] {
+            s.sidebar.apply_diff(matrix_engine::RoomListDiff::Upsert(Box::new(RoomSummary { scope: scope(id), name: id.into(), unread: 0, info })));
+        }
+        s.forward = Some(crate::forward_picker::Open::link("https://matrix.to/#/x".into()));
+        let ctx = crate::icons::test_context();
+        ctx.run_ui(Default::default(), |ui| crate::forward_picker::drive(ui.ctx(), &mut s, &matrix_desktop::DARK)).textures_delta.clear();
+        assert_eq!(s.forward.as_ref().unwrap().offered(), ["!New:t.invalid"]);
+
+        let mut app = crate::App::new(None, base.join("app"), None, None, false);
+        app.session = Some(s);
+        let (d, names) = draft(Some("ciao"), &[]);
+        let sheet = Sheet { query: String::new(), caption: String::new(), targets: Vec::new(), selected: Vec::new(), multi: true, items: Vec::new(), phase: Phase::Pick };
+        let want = Some((("@marco:t.invalid".into(), "!Old:t.invalid".into()), Instant::now()));
+        let mut flow = Flow { sheet, draft: d, names, want, sending: None, born: Instant::now(), usage: Default::default() };
+        app.share_fill(&mut flow);
+        assert_eq!(flow.sheet.targets.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["New"]);
+        assert_eq!(flow.sheet.selected, [key("@marco:t.invalid", &scope("New"))]);
         std::fs::remove_dir_all(&base).unwrap();
     }
 

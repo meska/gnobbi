@@ -1,7 +1,7 @@
 //! Shared logic of «Condividi in Gnobbi» (Android, iOS) and of the multi-account list: which rooms
 //! of every account match a search, newest first, and what a share intent carries. No UI, no SDK.
-use crate::RoomSummary;
-use std::cmp::Reverse;
+use crate::{room_chain, RoomSummary};
+use std::{cmp::Reverse, collections::HashMap};
 
 /// True when `room` matches the search `needle` (already trimmed and lowercase; empty matches all):
 /// its name (the room name, or the display name of the peer in a DM) or the peer's MXID in a DM.
@@ -23,30 +23,44 @@ pub struct ShareTarget {
 /// and match `query` (case-insensitive, see `room_matches`), in the order of the picker: pinned (`m.favourite`, by its
 /// `order`), then those usually shared to (`usage` > 0, highest first), then by the last message the user sent (never:
 /// last); `m.lowpriority` rooms always at the bottom. Ties go to room name, room id, then account position.
+/// A replaced room (`room_chain::current`) is not offered: the room that stands for it adds up its `usage`, takes its
+/// later last message and, with no pinned or low priority mark of its own, the mark of the nearest old version.
 pub fn share_targets(accounts: &[&[RoomSummary]], query: &str, usage: impl Fn(usize, &RoomSummary) -> f64) -> Vec<ShareTarget> {
     let needle = query.trim().to_lowercase();
     let tagged = |r: &RoomSummary, tag: &str| r.info.tags.iter().any(|t| t == tag);
-    let mut out: Vec<_> = accounts
-        .iter()
-        .enumerate()
-        .flat_map(|(account, rooms)| {
-            let needle = &needle;
-            rooms.iter().enumerate().filter(move |(_, r)| !r.info.pending() && !r.info.is_space && room_matches(&r.name, &r.info, needle)).map(move |(room, _)| ShareTarget { account, room })
-        })
-        .map(|t| {
-            let r = &accounts[t.account][t.room];
-            let pin = tagged(r, "m.favourite").then(|| r.info.favourite_order.unwrap_or(u64::MAX));
-            (tagged(r, "m.lowpriority"), pin, usage(t.account, r), t)
-        })
-        .collect();
+    let mut out = Vec::new();
+    for (account, rooms) in accounts.iter().enumerate() {
+        let known: room_chain::Known = rooms.iter().map(|r| (r.scope.room_id.as_str(), &r.info)).collect();
+        // The replaced rooms under the one that stands for them.
+        let mut old: HashMap<&str, Vec<&RoomSummary>> = HashMap::new();
+        for r in rooms.iter().filter(|r| !r.info.pending()) {
+            if let Some(now) = room_chain::current(&known, r.scope.room_id.as_str()) {
+                old.entry(now).or_default().push(r);
+            }
+        }
+        // Nearest version first.
+        old.values_mut().for_each(|o| o.sort_by_cached_key(|r| room_chain::successors(&known, r.scope.room_id.as_str()).len()));
+        for (room, r) in rooms.iter().enumerate() {
+            let id = r.scope.room_id.as_str();
+            if r.info.pending() || r.info.is_space || room_chain::superseded(&known, id) || !room_matches(&r.name, &r.info, &needle) {
+                continue;
+            }
+            let chain = || std::iter::once(r).chain(old.get(id).into_iter().flatten().copied());
+            let marked = chain().find(|r| tagged(r, "m.favourite") || tagged(r, "m.lowpriority")).unwrap_or(r);
+            let pin = tagged(marked, "m.favourite").then(|| marked.info.favourite_order.unwrap_or(u64::MAX));
+            let used: f64 = chain().map(|r| usage(account, r)).sum();
+            let sent = chain().filter_map(|r| r.info.own_sent_ts).max();
+            out.push((tagged(marked, "m.lowpriority"), pin, used, sent, ShareTarget { account, room }));
+        }
+    }
     let at = |t: &ShareTarget| &accounts[t.account][t.room];
-    out.sort_by(|(low_a, pin_a, use_a, a), (low_b, pin_b, use_b, b)| {
+    out.sort_by(|(low_a, pin_a, use_a, sent_a, a), (low_b, pin_b, use_b, sent_b, b)| {
         let (ra, rb) = (at(a), at(b));
         low_a.cmp(low_b)
             .then_with(|| pin_a.is_none().cmp(&pin_b.is_none()))
             .then_with(|| pin_a.cmp(pin_b))
             .then_with(|| use_b.total_cmp(use_a))
-            .then_with(|| Reverse(ra.info.own_sent_ts).cmp(&Reverse(rb.info.own_sent_ts)))
+            .then_with(|| Reverse(sent_a).cmp(&Reverse(sent_b)))
             .then_with(|| ra.name.to_lowercase().cmp(&rb.name.to_lowercase()))
             .then_with(|| ra.scope.room_id.as_str().cmp(rb.scope.room_id.as_str()))
             .then_with(|| a.account.cmp(&b.account))
@@ -254,6 +268,77 @@ mod tests {
         };
         let names: Vec<_> = share_targets(all, "", usage).into_iter().map(|t| all[t.account][t.room].name.as_str()).collect();
         assert_eq!(names, ["pin-first", "pin-second", "usual-more", "usual", "sent-new", "sent-old", "received", "low-usual", "low"]);
+    }
+
+    /// `rooms[i]` was upgraded into `rooms[i + 1]`.
+    fn upgraded(rooms: &mut [RoomSummary]) {
+        let ids: Vec<String> = rooms.iter().map(|r| r.scope.room_id.as_str().to_owned()).collect();
+        for i in 1..rooms.len() {
+            rooms[i - 1].info.successor = Some(ids[i].clone());
+            rooms[i - 1].info.tombstoned = true;
+            rooms[i].info.predecessor = Some(ids[i - 1].clone());
+        }
+    }
+
+    #[test]
+    fn an_upgraded_room_is_offered_only_in_its_newest_joined_version() {
+        let mut two = [room("a", "Appunti", Some(9), None), room("b", "Appunti", Some(1), None)];
+        upgraded(&mut two);
+        let ids = |rooms: &[RoomSummary]| -> Vec<String> { share_targets(&[rooms], "", |_, _| 0.).into_iter().map(|t| rooms[t.room].scope.room_id.as_str().to_owned()).collect() };
+        assert_eq!(ids(&two), ["!b:t.invalid"]);
+        let mut three = [room("a", "Appunti", None, None), room("b", "Appunti", None, None), room("c", "Appunti", None, None)];
+        upgraded(&mut three);
+        assert_eq!(ids(&three), ["!c:t.invalid"]);
+        // The middle one was only offered an invitation, the last one is joined.
+        three[1].info.invited = true;
+        assert_eq!(ids(&three), ["!c:t.invalid"]);
+        // The newest is not joined yet: the middle one stands.
+        three[1].info.invited = false;
+        three[2].info.invited = true;
+        assert_eq!(ids(&three), ["!b:t.invalid"]);
+    }
+
+    #[test]
+    fn an_old_room_stays_until_its_successor_is_reached() {
+        let mut old = [room("a", "Appunti", None, None)];
+        old[0].info.successor = Some("!b:t.invalid".into());
+        old[0].info.tombstoned = true;
+        assert_eq!(found(&[&old], ""), [(0, "Appunti".into())]);
+        let mut invited = [room("a", "old", None, None), room("b", "new", None, None)];
+        upgraded(&mut invited);
+        invited[1].info.invited = true;
+        assert_eq!(found(&[&invited], ""), [(0, "old".into())]);
+        // Another account still in the old room keeps it.
+        let new = [room("b", "new", None, None)];
+        assert_eq!(found(&[&invited[..1], &new], "").len(), 2);
+    }
+
+    #[test]
+    fn the_new_room_inherits_habits_and_marks_of_the_old_ones() {
+        let tag = |r: &mut RoomSummary, t: &str| r.info.tags = vec![t.into()];
+        let mut chain = [room("a", "chain", Some(50), None), room("b", "chain", None, None), room("c", "chain", None, None)];
+        upgraded(&mut chain);
+        let [a, b, c] = chain;
+        let rooms = [a, b, c, room("x", "other", Some(40), None), room("y", "usual", None, None)];
+        let order = |rooms: &[RoomSummary], usage: &dyn Fn(&str) -> f64| -> Vec<String> {
+            share_targets(&[rooms], "", |_, r| usage(r.scope.room_id.as_str())).into_iter().map(|t| rooms[t.room].name.clone()).collect()
+        };
+        // Shares to the old versions add up on the new one: 1 + 1 beats 1.5.
+        let usage = |id: &str| match id { "!a:t.invalid" | "!b:t.invalid" => 1., "!y:t.invalid" => 1.5, _ => 0. };
+        assert_eq!(order(&rooms, &usage), ["chain", "usual", "other"]);
+        // So does the last message the user sent.
+        assert_eq!(order(&rooms, &|_| 0.), ["chain", "other", "usual"]);
+        let mut pinned = rooms.clone();
+        tag(&mut pinned[0], "m.favourite");
+        assert_eq!(order(&pinned, &|id| if id == "!y:t.invalid" { 9. } else { 0. }), ["chain", "usual", "other"]);
+        let mut low = rooms.clone();
+        tag(&mut low[0], "m.lowpriority");
+        assert_eq!(order(&low, &|_| 0.), ["other", "usual", "chain"]);
+        // The nearer version wins, and the new room's own mark over every old one.
+        tag(&mut low[1], "m.favourite");
+        assert_eq!(order(&low, &|_| 0.)[0], "chain");
+        tag(&mut low[2], "m.lowpriority");
+        assert_eq!(order(&low, &|_| 0.)[2], "chain");
     }
 
     #[cfg(feature = "sdk")]

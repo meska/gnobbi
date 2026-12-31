@@ -83,6 +83,7 @@ pub mod live_location;
 pub mod pinned;
 #[cfg(feature = "sdk")]
 pub mod room_tags;
+pub mod room_chain;
 pub mod search;
 pub mod share;
 #[cfg(feature = "sdk")]

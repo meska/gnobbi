@@ -224,8 +224,8 @@ pub fn leave_command(scope: RoomScope, forget: bool) -> matrix_engine::operation
 }
 
 /// Rooms the user is in that can still go under the space: no spaces, no invitations, not already a child.
-fn candidates<'a>(rooms: &'a [SidebarRoom], children: &SpaceChildren) -> Vec<&'a SidebarRoom> {
-    rooms.iter().filter(|r| !r.info.is_space && !r.info.pending() && !children.children.iter().any(|c| c.scope == r.scope)).collect()
+fn candidates<'a>(rooms: impl IntoIterator<Item = &'a SidebarRoom>, children: &SpaceChildren) -> Vec<&'a SidebarRoom> {
+    rooms.into_iter().filter(|r| !r.info.is_space && !r.info.pending() && !children.children.iter().any(|c| c.scope == r.scope)).collect()
 }
 
 /// The Matrix ID shown after a room's name: the peer's MXID for a DM, else the canonical alias, else the room ID.
@@ -319,7 +319,7 @@ pub fn window(ctx: &egui::Context, session: &mut crate::session::Session, t: &De
             if !std::mem::replace(&mut pick.focused, true) {
                 field.request_focus();
             }
-            let rooms: Vec<_> = candidates(session.sidebar.rooms(), children).into_iter().filter(|r| matches_filter(&pick.filter, &r.name, id_label(r))).collect();
+            let rooms: Vec<_> = candidates(session.sidebar.rooms().iter().filter(|r| !session.sidebar.is_replaced(r)), children).into_iter().filter(|r| matches_filter(&pick.filter, &r.name, id_label(r))).collect();
             if rooms.is_empty() {
                 ui.label(RichText::new(i18n::t("No rooms")).color(secondary));
             }

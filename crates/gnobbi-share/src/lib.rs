@@ -5,6 +5,7 @@ use matrix_domain::{AccountId, RoomId, RoomScope};
 use matrix_engine::{
     RoomInfo, RoomSummary,
     fsx::{create_private_dir, private_file},
+    room_chain,
     share::{ShareTarget, Usage, now_ms, share_key, share_targets},
 };
 use matrix_sdk_store_encryption::StoreCipher;
@@ -108,7 +109,7 @@ fn summaries(accounts: &[Value]) -> Vec<Vec<RoomSummary>> {
                             scope: RoomScope { account_id: AccountId::new(0), room_id: RoomId::new(r["id"].as_str()?) },
                             name: r["name"].as_str()?.to_owned(),
                             unread: 0,
-                            info: RoomInfo { last_event_ts: r["ts"].as_u64(), own_sent_ts: r["own"].as_u64(), favourite_order: r["fav"].as_u64(), tags, dm_user_id: r["dm"].as_str().map(str::to_owned), ..Default::default() },
+                            info: RoomInfo { last_event_ts: r["ts"].as_u64(), own_sent_ts: r["own"].as_u64(), favourite_order: r["fav"].as_u64(), tags, dm_user_id: r["dm"].as_str().map(str::to_owned), successor: r["next"].as_str().map(str::to_owned), predecessor: r["prev"].as_str().map(str::to_owned), ..Default::default() },
                         })
                     })
                     .collect()
@@ -202,6 +203,15 @@ pub fn write_index(dir: &Path, accounts: &[IndexAccount], suggest: bool, picture
             }
             // What was published per room, kept until the wanted picture is sealed.
             let before: HashMap<&str, &str> = published.iter().find(|o| o["tag"] == a.tag).and_then(|o| o["rooms"].as_array()).into_iter().flatten().filter_map(|r| Some((r["id"].as_str()?, r["avatar"].as_str()?))).collect();
+            // Room upgrades as links between published rows: `next` on a replaced one, `prev` on the one that follows it.
+            // Invitations are not published, so a link jumps over them.
+            let known: room_chain::Known = a.rooms.iter().map(|r| (r.scope.room_id.as_str(), &r.info)).collect();
+            let next: HashMap<&str, &str> = known
+                .iter()
+                .filter(|(_, i)| !i.pending())
+                .filter_map(|(&id, _)| Some((id, room_chain::successors(&known, id).into_iter().find(|s| known.get(s).is_some_and(|i| !i.pending()))?)))
+                .collect();
+            let prev: HashMap<&str, &str> = next.iter().map(|(&old, &new)| (new, old)).collect();
             let rooms: Vec<_> = a
                 .rooms
                 .iter()
@@ -209,6 +219,11 @@ pub fn write_index(dir: &Path, accounts: &[IndexAccount], suggest: bool, picture
                 .map(|r| {
                     let id = r.scope.room_id.as_str();
                     let mut row = json!({"id": id, "name": r.name, "ts": r.info.last_event_ts, "dm": r.info.dm_user_id});
+                    for (field, links) in [("next", &next), ("prev", &prev)] {
+                        if let Some(&other) = links.get(id) {
+                            row[field] = other.into();
+                        }
+                    }
                     if let Some(sent) = r.info.own_sent_ts {
                         row["own"] = sent.into();
                     }
@@ -266,7 +281,7 @@ fn suggestable(index: &Value) -> HashSet<String> {
     }
     list_of(&index["accounts"])
         .iter()
-        .flat_map(|a| list_of(&a["rooms"]).iter().filter_map(|r| Some(suggest::conversation_id(a["tag"].as_str()?, r["id"].as_str()?))).collect::<Vec<_>>())
+        .flat_map(|a| list_of(&a["rooms"]).iter().filter(|r| r["next"].is_null()).filter_map(|r| Some(suggest::conversation_id(a["tag"].as_str()?, r["id"].as_str()?))).collect::<Vec<_>>())
         .collect()
 }
 
@@ -400,6 +415,30 @@ mod tests {
         let mut out = std::ptr::null_mut();
         assert_eq!(unsafe { gnobbi_share_search(d.as_ptr(), q.as_ptr(), &mut out) }, 1);
         assert!(out.is_null());
+    }
+
+    #[test]
+    fn a_replaced_room_is_neither_listed_nor_suggested_and_its_habits_count_on_the_new_one() {
+        let dir = std::env::temp_dir().join(format!("gnobbi-share-upgrade-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let tag = "1:1:accounts/1";
+        let link = |id: &str| Some(format!("!{id}:t.invalid"));
+        let (mut a, mut b, mut c) = (room("a", "old", Some(1), None), room("b", "middle", None, None), room("c", "new", None, None));
+        (a.info.successor, b.info.predecessor, b.info.successor, c.info.predecessor) = (link("b"), link("a"), link("c"), link("b"));
+        let other = room("x", "other", Some(9), None);
+        let publish = |rooms: &[RoomSummary]| write_index(&dir, &[IndexAccount { tag, label: "@a:x.org", rooms, loaded: true, secret: None, avatar: None }], true, &HashMap::new()).unwrap();
+        publish(&[a.clone(), other.clone()]);
+        assert!(suggest::suggestion(&dir, tag, "!a:t.invalid").is_some(), "successor not reached: the old room stays");
+        Usage::record(&dir, &[share_key(tag, "!a:t.invalid")], now_ms());
+        // The middle room is only an invitation: it is not published, the chain must survive that.
+        b.info.invited = true;
+        let published = publish(&[a.clone(), b, c.clone(), other]);
+        assert_eq!(names(&search(&dir, "").unwrap()), [(0, "new".into()), (0, "other".into())]);
+        assert_eq!(suggest::suggestion(&dir, tag, "!a:t.invalid"), None);
+        assert!(suggest::suggestion(&dir, tag, "!c:t.invalid").is_some());
+        assert_eq!(published.gone, Some(vec![suggest::conversation_id(tag, "!a:t.invalid")]), "its donations go");
+        assert!(Usage::load(&dir).score(&share_key(tag, "!a:t.invalid"), now_ms()) > 0., "the habit is kept");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
