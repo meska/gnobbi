@@ -298,8 +298,18 @@ pub fn install_and_restart(dirs: &AppDirs, channel: &Channel, ready: &Ready) -> 
     std::process::exit(0)
 }
 
+/// The signature checks of a fresh download, so «Restart to update» is offered only for a build that passes them.
+/// The install repeats them.
+pub fn verify_staged(channel: &Channel, ready: &Ready) -> Result<(), String> {
+    match channel {
+        Channel::AndroidDirect if !super::android::signed(&ready.path) => Err(failed(crate::i18n::t("signature differs from the installed app"))),
+        Channel::MacDmg { app } => super::macos::verify(app, ready),
+        _ => Ok(()),
+    }
+}
+
 /// Android: size and hash again, then the system installer (`Native.installApk` also checks the signer). No lock file, marker or
-/// exit: the caller's send lock (`stage_then_install`) is the only gate. Always one line for the drawer.
+/// exit: the caller's send lock (`install_locked`) is the only gate. Always one line for the drawer.
 pub(super) fn install_apk(ready: &Ready, open: impl FnOnce(&Path) -> i32) -> String {
     use super::android::{OPENED, PERMISSION, SIGNATURE};
     if let Err(line) = reverify(&ready.path, ready) {

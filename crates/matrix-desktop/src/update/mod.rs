@@ -63,11 +63,18 @@ pub fn indicator(state: &Mutex<stage::UpdateState>) -> Option<String> {
     version.filter(|_| !LATER.load(Ordering::Relaxed)).cloned()
 }
 
-/// What the UI shows: one of four simple states.
+/// What the UI shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Status {
     Idle,
     Available { version: String },
+    /// `total` is `None` when the size is not known.
+    Downloading { received: u64, total: Option<u64> },
+    /// Every byte is here: hash, signature and self-test are running.
+    Verifying,
+    /// Downloaded and verified: the next press installs.
+    Ready,
+    /// Installing.
     Working,
     /// One line, already localized.
     Error(String),
@@ -79,13 +86,25 @@ pub fn status() -> Status {
 
 fn status_of(state: &Mutex<stage::UpdateState>) -> Status {
     let s = state.lock().unwrap_or_else(|e| e.into_inner());
-    match (&s.error, s.working, &s.available, &s.check_error) {
-        (_, true, ..) => Status::Working,
+    if s.working {
+        return match s.progress {
+            Some((received, Some(total))) if received >= total => Status::Verifying,
+            Some((received, total)) => Status::Downloading { received, total },
+            None => Status::Working,
+        };
+    }
+    match (&s.error, ready_of(&s), &s.available, &s.check_error) {
         (Some(line), ..) => Status::Error(line.clone()),
+        (_, Some(_), ..) => Status::Ready,
         (_, _, Some(o), _) => Status::Available { version: o.version.clone() },
         (.., Some(line)) => Status::Error(line.clone()),
         _ => Status::Idle,
     }
+}
+
+/// The downloaded build, unless a newer one is on offer.
+fn ready_of(s: &stage::UpdateState) -> Option<&stage::Ready> {
+    s.ready.as_ref().filter(|r| s.available.as_ref().is_none_or(|o| o.build == r.build))
 }
 
 /// After an error the offer is still there: the row keeps «Update» next to the line (e.g. «allow installs», installer closed).
@@ -95,42 +114,86 @@ pub fn retryable() -> bool {
 
 fn retryable_of(state: &Mutex<stage::UpdateState>) -> bool {
     let s = state.lock().unwrap_or_else(|e| e.into_inner());
-    s.available.is_some() && !s.working
+    (s.available.is_some() || ready_of(&s).is_some()) && !s.working
 }
 
-/// The APK staged by a previous click, if it is the offered build and still verifies (size, hash): no new download.
-fn staged_apk(state: &Mutex<stage::UpdateState>, channel: &channel::Channel, offer: &check::Offer) -> Option<stage::Ready> {
-    let ready = state.lock().unwrap_or_else(|e| e.into_inner()).ready.clone()?;
-    (matches!(channel, channel::Channel::AndroidDirect) && ready.build == offer.build && install::reverify(&ready.path, &ready).is_ok()).then_some(ready)
+#[derive(Debug, PartialEq, Eq)]
+enum Job {
+    Download(check::Offer),
+    Apply(stage::Ready),
 }
 
-/// «Aggiorna»: downloads, verifies and installs in a background thread (the UI never blocks), then
-/// restarts the app. Any failure leaves the running build untouched and becomes `Status::Error`.
-/// `lock` is `matrix_engine::lock_for_update` (see `stage_then_install`): nothing installs without it.
+/// What a press means now: install what is downloaded, else download the offer. `None` while a job runs.
+fn take_job(state: &Mutex<stage::UpdateState>) -> Option<Job> {
+    let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
+    if s.working {
+        return None;
+    }
+    let job = match ready_of(&s) {
+        Some(r) => Job::Apply(r.clone()),
+        None => Job::Download(s.available.clone()?),
+    };
+    (s.working, s.error) = (true, None);
+    s.progress = match &job {
+        Job::Download(o) => Some((0, (o.size > 0).then_some(o.size))),
+        Job::Apply(_) => None,
+    };
+    Some(job)
+}
+
+/// A download installs nothing and needs no lock; an install runs only with it.
+fn run_job<L>(
+    state: &Mutex<stage::UpdateState>,
+    job: Job,
+    lock: impl Fn() -> Option<L>,
+    stage: impl FnOnce(&check::Offer) -> Result<stage::Ready, String>,
+    install: impl FnOnce(stage::Ready) -> Result<std::convert::Infallible, String>,
+) {
+    // `unusable`: the build whose file is thrown away, so the next press downloads it again.
+    let (error, unusable) = match job {
+        Job::Download(offer) => {
+            let error = stage(&offer).err();
+            let refused = error.is_some().then_some(offer.build);
+            (error, refused)
+        }
+        Job::Apply(ready) => {
+            let line = install_locked(lock, || install(ready.clone()));
+            let gone = install::reverify(&ready.path, &ready).is_err().then_some(ready.build);
+            // Android: the system installer is open, which is no failure.
+            (Some(line).filter(|l| l.as_str() != crate::i18n::t("Update ready to install")), gone)
+        }
+    };
+    let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(r) = s.ready.take_if(|r| Some(r.build) == unusable) {
+        let _ = std::fs::remove_file(r.path);
+    }
+    (s.working, s.progress, s.error) = (false, None, error);
+}
+
+/// The press on the update control: «Update» downloads and verifies, «Restart to update» installs (and restarts),
+/// «Retry» repeats whichever failed. Runs in a background thread (the UI never blocks); any failure leaves the
+/// running build untouched and becomes `Status::Error`.
+/// `lock` is `matrix_engine::lock_for_update` (see `install_locked`): nothing installs without it.
 pub fn start_update<L>(dirs: AppDirs, lock: impl Fn() -> Option<L> + Send + 'static) {
     let state = shared_state();
-    let Some(offer) = ({
-        let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
-        let offer = s.available.clone().filter(|_| !s.working);
-        if offer.is_some() {
-            (s.working, s.error) = (true, None);
-        }
-        offer
-    }) else { return };
+    let Some(job) = take_job(&state) else { return };
     let channel = channel::detect_channel(&channel::Env::from_process());
     let finish = state.clone();
     let spawned = std::thread::Builder::new().name("update-apply".into()).spawn(move || {
-        let line = stage_then_install(
+        run_job(
+            &state,
+            job,
             lock,
-            || staged_apk(&state, &channel, &offer).map_or_else(|| scheduler::stage(&dirs, &state, &channel, &offer), Ok),
+            |offer| {
+                let ready = scheduler::stage(&dirs, &state, &channel, offer)?;
+                install::verify_staged(&channel, &ready).map(|()| ready)
+            },
             |ready| install::install_and_restart(&dirs, &channel, &ready),
         );
-        let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
-        (s.working, s.error) = (false, Some(line));
     });
     if spawned.is_err() {
         let mut s = finish.lock().unwrap_or_else(|e| e.into_inner());
-        (s.working, s.error) = (false, Some(install::failed("")));
+        (s.working, s.progress, s.error) = (false, None, Some(install::failed("")));
     }
 }
 
@@ -167,22 +230,11 @@ pub fn install_unless_unsent(unsent: bool, install: impl FnOnce() -> Result<std:
     }
 }
 
-/// `lock` closes every send path if nothing is being sent (`None` = busy or unknown: no update). It is tried
-/// at the click (nothing is downloaded otherwise) and again after the download; that second lock is held
+/// `lock` closes every send path if nothing is being sent (`None` = busy or unknown: no update). It is held
 /// through `install`, so nothing can start between the check and the exit, and it is released if `install` fails.
-pub fn stage_then_install<R, L>(
-    lock: impl Fn() -> Option<L>,
-    stage: impl FnOnce() -> Result<R, String>,
-    install: impl FnOnce(R) -> Result<std::convert::Infallible, String>,
-) -> String {
-    let busy = lock().is_none(); // the probe's lock is dropped here: the gate is not held during the download
-    install_unless_unsent(busy, || {
-        let staged = stage()?;
-        let held = lock();
-        let line = install_unless_unsent(held.is_none(), || install(staged));
-        drop(held);
-        Err(line)
-    })
+pub fn install_locked<L>(lock: impl Fn() -> Option<L>, install: impl FnOnce() -> Result<std::convert::Infallible, String>) -> String {
+    let held = lock();
+    install_unless_unsent(held.is_none(), install)
 }
 
 /// `BUILD_INFO.build` as a number; `None` for «sconosciuto» or anything non-numeric.
@@ -240,7 +292,7 @@ mod status_tests {
     }
 
     #[test]
-    fn four_simple_states() {
+    fn simple_states() {
         let st = Mutex::new(stage::UpdateState::default());
         assert_eq!(status_of(&st), Status::Idle);
         st.lock().unwrap().available = Some(offer());
@@ -261,28 +313,98 @@ mod status_tests {
         assert!(matches!(status_of(&st), Status::Available { .. }));
     }
 
-    /// «allow installs» and «installer closed» end as error lines: the offer stays and so does «Update».
-    #[test]
-    fn update_can_start_again_after_permission_and_opened() {
-        use super::android::{OPENED, PERMISSION};
-        let root = std::env::temp_dir().join(format!("gnobbi-retry-{}", std::process::id()));
+    fn ready(path: std::path::PathBuf) -> stage::Ready {
+        stage::Ready { version: "1".into(), build: 9, size: 3, sha256: verify::sha256_file(&path).unwrap(), path }
+    }
+
+    fn apk(name: &str) -> std::path::PathBuf {
+        let root = std::env::temp_dir().join(format!("gnobbi-job-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let path = root.join("gnobbi-9.apk");
         std::fs::write(&path, b"apk").unwrap();
-        let ready = stage::Ready { version: "1".into(), build: 9, path: path.clone(), size: 3, sha256: verify::sha256_file(&path).unwrap() };
-        let st = Mutex::new(stage::UpdateState { available: Some(check::Offer { build: 9, ..offer() }), ready: Some(ready.clone()), ..Default::default() });
-        for (code, line) in [(PERMISSION, "Allow installs from Gnobbi, then update again"), (OPENED, "Update ready to install")] {
-            let got = install::install_apk(&ready, |_| code);
-            assert_eq!(got, line);
-            { let mut s = st.lock().unwrap(); (s.working, s.error) = (false, Some(got)); }
-            assert!(matches!(status_of(&st), Status::Error(_)));
-            assert!(retryable_of(&st), "«Update» stays pressable");
-            let again = staged_apk(&st, &channel::Channel::AndroidDirect, &offer());
-            assert_eq!(again.as_ref(), Some(&ready), "same build: the staged APK is reused, no new download");
-        }
-        assert!(staged_apk(&st, &channel::Channel::AndroidDirect, &check::Offer { build: 10, ..offer() }).is_none());
+        path
+    }
+
+    fn never(_: stage::Ready) -> Result<std::convert::Infallible, String> {
+        panic!("installed without a press on «Restart to update»")
+    }
+
+    #[test]
+    fn download_states_then_ready() {
+        let st = Mutex::new(stage::UpdateState { available: Some(offer()), working: true, ..Default::default() });
+        st.lock().unwrap().progress = Some((0, Some(10)));
+        assert_eq!(status_of(&st), Status::Downloading { received: 0, total: Some(10) });
+        st.lock().unwrap().progress = Some((4, None));
+        assert_eq!(status_of(&st), Status::Downloading { received: 4, total: None });
+        st.lock().unwrap().progress = Some((10, Some(10)));
+        assert_eq!(status_of(&st), Status::Verifying);
+        st.lock().unwrap().progress = None;
+        assert_eq!(status_of(&st), Status::Working, "installing");
+        let path = apk("states");
+        { let mut s = st.lock().unwrap(); (s.working, s.ready) = (false, Some(ready(path))); }
+        assert_eq!(status_of(&st), Status::Ready);
+        st.lock().unwrap().available = Some(check::Offer { build: 10, ..offer() });
+        assert!(matches!(status_of(&st), Status::Available { .. }), "a newer offer is downloaded again");
+    }
+
+    #[test]
+    fn the_press_downloads_only_and_the_next_one_installs() {
+        let path = apk("press");
+        let st = Mutex::new(stage::UpdateState { available: Some(offer()), ..Default::default() });
+        let job = take_job(&st).unwrap();
+        assert_eq!(status_of(&st), Status::Downloading { received: 0, total: Some(1) });
+        assert!(take_job(&st).is_none(), "one job at a time");
+        let staged = ready(path.clone());
+        // A message still being sent does not stop a download.
+        run_job(&st, job, || None::<()>, |_| { st.lock().unwrap().ready = Some(staged.clone()); Ok(staged.clone()) }, never);
+        assert_eq!((status_of(&st), st.lock().unwrap().progress), (Status::Ready, None));
+
+        // Restart with something unsent: postponed, the download is kept.
+        let job = take_job(&st).unwrap();
+        assert_eq!(job, Job::Apply(staged.clone()));
+        assert_eq!(status_of(&st), Status::Working);
+        run_job(&st, job, || None::<()>, |_| panic!("downloaded again"), never);
+        assert_eq!(status_of(&st), Status::Error("Update postponed: message not sent".into()));
+        assert!(retryable_of(&st));
+        assert_eq!(take_job(&st), Some(Job::Apply(staged)), "retry installs, it does not download");
+    }
+
+    #[test]
+    fn a_failed_download_or_check_of_the_file_is_one_line_and_retry_downloads_again() {
+        let path = apk("fail");
+        let st = Mutex::new(stage::UpdateState { available: Some(offer()), ..Default::default() });
+        let staged = ready(path.clone());
+        let job = take_job(&st).unwrap();
+        // Staged, then refused (signature): the file goes and nothing is offered for install.
+        run_job(&st, job, || Some(()), |_| { st.lock().unwrap().ready = Some(staged); Err("Update failed: error".into()) }, never);
+        assert_eq!(status_of(&st), Status::Error("Update failed: error".into()));
+        assert!(retryable_of(&st) && st.lock().unwrap().ready.is_none() && !path.exists());
+        assert_eq!(take_job(&st), Some(Job::Download(offer())));
+    }
+
+    #[test]
+    fn a_failed_install_of_an_altered_file_downloads_again() {
+        let path = apk("altered");
+        let st = Mutex::new(stage::UpdateState { available: Some(offer()), ready: Some(ready(path.clone())), ..Default::default() });
+        let job = take_job(&st).unwrap();
         std::fs::write(&path, b"evil").unwrap();
-        assert!(staged_apk(&st, &channel::Channel::AndroidDirect, &offer()).is_none(), "altered APK is not reused");
-        let _ = std::fs::remove_dir_all(root);
+        run_job(&st, job, || Some(()), |_| panic!("download"), |r| Err(install::install_apk(&r, |_| panic!("installer"))));
+        assert!(matches!(status_of(&st), Status::Error(_)));
+        assert_eq!(take_job(&st), Some(Job::Download(offer())));
+    }
+
+    /// Android: the system installer opened is no error; «allow installs» is a line with «Retry».
+    #[test]
+    fn android_installer_opened_keeps_the_button_and_permission_asks_to_retry() {
+        use super::android::{OPENED, PERMISSION};
+        let path = apk("android");
+        let staged = ready(path);
+        let st = Mutex::new(stage::UpdateState { available: Some(offer()), ready: Some(staged.clone()), ..Default::default() });
+        for (code, want) in [(PERMISSION, Status::Error("Allow installs from Gnobbi, then update again".into())), (OPENED, Status::Ready)] {
+            let job = take_job(&st).unwrap();
+            assert_eq!(job, Job::Apply(staged.clone()), "same build: the staged APK is reused, no new download");
+            run_job(&st, job, || Some(()), |_| panic!("download"), |r| Err(install::install_apk(&r, |_| code)));
+            assert_eq!(status_of(&st), want);
+        }
     }
 }

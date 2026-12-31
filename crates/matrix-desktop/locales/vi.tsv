@@ -710,6 +710,10 @@ call	Missed	Nhỡ
 # update
 	Update available · {version}	Có bản cập nhật · {version}
 	New version available · Update	Có phiên bản mới · Cập nhật
+	Restart to update	Khởi động lại để cập nhật
+	Install update	Cài đặt bản cập nhật
+	Verifying…	Đang xác minh…
+	Downloading update	Đang tải bản cập nhật
 	Update available, version {version}	Có bản cập nhật, phiên bản {version}
 	Updated to {version}	Đã cập nhật lên {version}
 	Update failed: restored {version}	Cập nhật thất bại: đã khôi phục {version}

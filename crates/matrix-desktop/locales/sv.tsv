@@ -710,6 +710,10 @@ call	Missed	Missat
 # update
 	Update available · {version}	Uppdatering tillgänglig · {version}
 	New version available · Update	Ny version tillgänglig · Uppdatera
+	Restart to update	Starta om för att uppdatera
+	Install update	Installera uppdateringen
+	Verifying…	Verifierar…
+	Downloading update	Hämtar uppdateringen
 	Update available, version {version}	Uppdatering tillgänglig, version {version}
 	Updated to {version}	Uppdaterad till {version}
 	Update failed: restored {version}	Uppdateringen misslyckades: {version} återställdes

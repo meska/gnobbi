@@ -453,7 +453,7 @@ pub fn indeterminate_span(time: f64) -> (f32, f32) {
     (from, from + WIDTH)
 }
 
-fn indeterminate_bar(ui: &mut egui::Ui, fill: egui::Color32) {
+pub fn indeterminate_bar(ui: &mut egui::Ui, fill: egui::Color32) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 6.), egui::Sense::hover());
     let (from, to) = indeterminate_span(ui.input(|i| i.time));
     let radius = CornerRadius::same(3);

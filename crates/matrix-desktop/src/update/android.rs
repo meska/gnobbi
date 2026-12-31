@@ -20,6 +20,17 @@ pub(super) fn open_installer(path: &Path) -> i32 {
     UNAVAILABLE
 }
 
+/// The APK carries the signer of the installed app; a failed call is a no. Elsewhere there is nothing to check.
+pub(super) fn signed(path: &Path) -> bool {
+    #[cfg(target_os = "android")]
+    return bridge::signed(&path.to_string_lossy()) == Some(true);
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = path;
+        true
+    }
+}
+
 /// `BuildConfig.SELF_UPDATE`; `None` when the call fails.
 #[cfg(target_os = "android")]
 pub(super) fn self_update() -> Option<bool> {
@@ -46,6 +57,20 @@ mod bridge {
             let context = unsafe { JObject::from_raw(env, ctx.context().cast()) };
             let class = native_class(env, &context)?;
             env.call_static_method(&class, jni_str!("selfUpdate"), jni_sig!("()Z"), &[])?.z()
+        });
+        res.map_err(|e| log::warn!("gnobbi update: {e:?}")).ok()
+    }
+
+    pub fn signed(path: &str) -> Option<bool> {
+        let ctx = std::panic::catch_unwind(ndk_context::android_context).ok()?;
+        // SAFETY: as in self_update.
+        let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) };
+        let res = vm.attach_current_thread(|env| -> Result<bool, Error> {
+            // SAFETY: as in self_update.
+            let context = unsafe { JObject::from_raw(env, ctx.context().cast()) };
+            let class = native_class(env, &context)?;
+            let path = env.new_string(path)?;
+            env.call_static_method(&class, jni_str!("apkSigned"), jni_sig!("(Landroid/content/Context;Ljava/lang/String;)Z"), &[JValue::from(&context), JValue::from(&path)])?.z()
         });
         res.map_err(|e| log::warn!("gnobbi update: {e:?}")).ok()
     }

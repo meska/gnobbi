@@ -707,6 +707,10 @@ call	Missed	Пропущен
 # update
 	Update available · {version}	Доступно обновление · {version}
 	New version available · Update	Доступна новая версия · Обновить
+	Restart to update	Перезапустить для обновления
+	Install update	Установить обновление
+	Verifying…	Проверка…
+	Downloading update	Загрузка обновления
 	Update available, version {version}	Доступно обновление, версия {version}
 	Updated to {version}	Обновлено до {version}
 	Update failed: restored {version}	Не удалось обновить: восстановлена версия {version}

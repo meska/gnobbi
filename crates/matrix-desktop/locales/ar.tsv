@@ -601,6 +601,10 @@ call	Missed	فائتة
 	[Message deleted]	[حُذفت الرسالة]
 	Update available · {version}	يتوفر تحديث · {version}
 	New version available · Update	يتوفر إصدار جديد · تحديث
+	Restart to update	أعد التشغيل للتحديث
+	Install update	تثبيت التحديث
+	Verifying…	جارٍ التحقق…
+	Downloading update	جارٍ تنزيل التحديث
 	Update available, version {version}	يتوفر تحديث، الإصدار {version}
 	Update failed: error	فشل التحديث: خطأ
 	Update failed: restored {version}	فشل التحديث: تمت استعادة {version}

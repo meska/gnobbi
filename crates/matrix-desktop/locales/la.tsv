@@ -853,6 +853,10 @@ room_access	Public	Publicum
 	Mobile network	Rete mobile
 	Mon	Lun
 	New version available · Update	Nova versio praesto est · Renova
+	Restart to update	Iterum incipe ad renovandum
+	Install update	Renovationem institue
+	Verifying…	Probatur…
+	Downloading update	Renovatio depromitur
 	Not found on this server	In hoc servitore non inventum
 	One list for all accounts	Unus index pro omnibus rationibus
 	Only one attachment is supported	Unum tantum adnexum sustinetur

@@ -170,32 +170,17 @@ fn update_line(ui: &mut egui::Ui, text: String, offer: bool) -> bool {
     crate::metrics::action_row(ui, text, width, |ui| offer && ui.button(label).clicked())
 }
 
-/// One line: «Update available · v» with «Update», or «Updating…», or the error line. Nothing when idle.
+/// «Update available · v» with «Update», then the same control as under the room list. Nothing when idle.
 #[cfg(any(target_os = "linux", target_os = "windows", target_os = "android", target_os = "macos"))]
-fn update_row(ui: &mut egui::Ui, dirs: Option<&AppDirs>) {
+fn update_row(ui: &mut egui::Ui, dirs: Option<&AppDirs>, t: &DesignTokens) {
     use matrix_desktop::update::{self, Status};
-    let status = update::status();
-    match status {
-        Status::Idle => {}
-        Status::Available { version } => {
-            if update_line(ui, update::indicator_row(&version), true)
-                && let Some(d) = dirs
-            {
-                update::start_update(d.clone(), matrix_engine::lock_for_update);
-            }
-        }
-        Status::Working => {
-            ui.label(tr("Updating…"));
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(500)); // the worker thread cannot wake the UI
-        }
-        Status::Error(line) => {
-            if update_line(ui, line, update::retryable())
-                && let Some(d) = dirs
-            {
-                update::start_update(d.clone(), matrix_engine::lock_for_update);
-            }
-            ui.ctx().request_repaint_after(std::time::Duration::from_secs(2));
-        }
+    let pressed = match update::status() {
+        Status::Idle => false,
+        Status::Available { version } => update_line(ui, update::indicator_row(&version), true),
+        status => crate::update_button::control(ui, &status, update::retryable(), t),
+    };
+    if pressed && let Some(d) = dirs {
+        update::start_update(d.clone(), matrix_engine::lock_for_update);
     }
 }
 
@@ -353,7 +338,7 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
                     #[cfg(any(target_os = "linux", target_os = "windows", target_os = "android", target_os = "macos"))]
                     if updates {
                         changed |= switch(ui, tr("Automatic updates"), &mut p.update_check_enabled, t);
-                        update_row(ui, dirs);
+                        update_row(ui, dirs, t);
                     }
                     #[cfg(target_os = "linux")]
                     {

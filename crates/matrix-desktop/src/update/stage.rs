@@ -32,6 +32,8 @@ pub struct UpdateState {
     pub available: Option<super::check::Offer>,
     /// «Aggiorna» is running.
     pub working: bool,
+    /// Bytes of the download in flight and, when known, its size; `None` once the job is over (and while installing).
+    pub progress: Option<(u64, Option<u64>)>,
     /// One line of the last failed «Aggiorna».
     pub error: Option<String>,
     /// One line of the last failed background check (cleared by the next good one).
@@ -70,7 +72,9 @@ pub fn stage_candidate(dirs: &AppDirs, state: &Mutex<UpdateState>, c: &Candidate
 }
 
 pub(super) fn stage_with_timeout(dirs: &AppDirs, state: &Mutex<UpdateState>, c: &Candidate, body: impl Read, staging: &Path, timeout: Duration) -> Result<Ready, StageError> {
-    let res = run(c, body, staging, timeout);
+    let set = |received| state.lock().unwrap_or_else(|p| p.into_inner()).progress = Some((received, (c.size > 0).then_some(c.size)));
+    set(0);
+    let res = run(c, body, staging, timeout, set);
     if let Err(e) = &res {
         matrix_domain::qeprintln!("update: build {} not staged: {e:?}", c.build);
         if matches!(e, StageError::SelfTestFailed)
@@ -85,14 +89,14 @@ pub(super) fn stage_with_timeout(dirs: &AppDirs, state: &Mutex<UpdateState>, c: 
     Ok(ready)
 }
 
-fn run(c: &Candidate, body: impl Read, staging: &Path, timeout: Duration) -> Result<Ready, StageError> {
+fn run(c: &Candidate, body: impl Read, staging: &Path, timeout: Duration, progress: impl FnMut(u64)) -> Result<Ready, StageError> {
     if c.size > MAX_ARTIFACT_BYTES {
         return Err(StageError::TooLarge);
     }
     // The Windows asset is a zip: the zip is verified as declared, then only `gnobbi.exe` is taken from it.
     let zip = c.file_name.ends_with(".zip");
     let dl = if zip { with_suffix(staging, ".zip") } else { staging.to_owned() };
-    download(&dl, c, body)?;
+    download(&dl, c, body, progress)?;
     let (size, sha256) = if zip {
         let r = extract_exe(&dl, staging);
         let _ = std::fs::remove_file(&dl);
@@ -122,10 +126,10 @@ fn with_suffix(p: &Path, suffix: &str) -> PathBuf {
 
 /// Steps 7-8: receive at most `size + 1` bytes (the cap applies while receiving), then length and hash,
 /// before any chmod or exec. A failure leaves nothing behind; an existing `path` is never touched.
-fn download(path: &Path, c: &Candidate, body: impl Read) -> Result<(), StageError> {
+fn download(path: &Path, c: &Candidate, body: impl Read, mut progress: impl FnMut(u64)) -> Result<(), StageError> {
     use crate::verified_download::{fetch_verified, FetchError};
     use std::sync::atomic::AtomicBool;
-    fetch_verified(path, body, c.size, &c.sha256, &AtomicBool::new(false), &mut |_| {}).map_err(|e| match e {
+    fetch_verified(path, body, c.size, &c.sha256, &AtomicBool::new(false), &mut progress).map_err(|e| match e {
         FetchError::Io(e) => StageError::Io(e),
         FetchError::VerifyIo(e) => StageError::Verify(UpdateError::Io(e.kind())),
         FetchError::Size { expected, actual } => StageError::Verify(UpdateError::SizeMismatch { expected, actual }),
@@ -163,6 +167,17 @@ fn extract_exe(zip: &Path, dest: &Path) -> Result<(u64, String), StageError> {
     let sha256 = verify::sha256_file(dest).map_err(StageError::Io)?;
     guard.1 = true; // kept: the caller's guard takes over
     Ok((n, sha256))
+}
+
+/// Downloads never installed (the app quit on «Restart to update») would pile up next to the binary.
+pub(super) fn prune_staging(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for e in entries.flatten() {
+        let name = e.file_name();
+        if name.to_str().is_some_and(|n| n.starts_with(".gnobbi.") && (n.ends_with(".new") || n.ends_with(".new.zip"))) {
+            let _ = std::fs::remove_file(e.path()); // a directory (the macOS copy) is not removed
+        }
+    }
 }
 
 pub(super) fn self_test(path: &Path, build: u64, timeout: Duration) -> Result<(), StageError> {

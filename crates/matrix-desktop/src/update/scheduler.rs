@@ -195,7 +195,12 @@ mod online {
                 if let Err(e) = std::fs::create_dir_all(&dir) { matrix_domain::qeprintln!("update: {e}"); return None; }
                 dir.join(format!("gnobbi-{}.{}", c.build, if matches!(channel, Channel::MacDmg { .. }) { "dmg" } else { "apk" }))
             }
-            _ => target(channel).with_file_name(format!(".gnobbi.{}.{}.{}.new", c.build, std::process::id(), id)),
+            _ => {
+                if let Some(dir) = target(channel).parent() {
+                    super::super::stage::prune_staging(dir);
+                }
+                target(channel).with_file_name(format!(".gnobbi.{}.{}.{}.new", c.build, std::process::id(), id))
+            }
         };
         let client = match crate::http::client_builder().user_agent("Gnobbi").connect_timeout(READ_TIMEOUT).read_timeout(READ_TIMEOUT).redirect(crate::update::github::redirect_policy()).build() {
             Ok(c) => c,

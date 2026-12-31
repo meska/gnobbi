@@ -710,6 +710,10 @@ call	Missed	Αναπάντητη
 # update
 	Update available · {version}	Διαθέσιμη ενημέρωση · {version}
 	New version available · Update	Νέα έκδοση διαθέσιμη · Ενημέρωση
+	Restart to update	Επανεκκίνηση για ενημέρωση
+	Install update	Εγκατάσταση ενημέρωσης
+	Verifying…	Επαλήθευση…
+	Downloading update	Λήψη ενημέρωσης
 	Update available, version {version}	Διαθέσιμη ενημέρωση, έκδοση {version}
 	Updated to {version}	Ενημερώθηκε στην {version}
 	Update failed: restored {version}	Η ενημέρωση απέτυχε: επαναφέρθηκε η {version}

@@ -60,6 +60,28 @@ fn ok_is_ready_and_file_stays() {
 }
 
 #[test]
+fn the_received_bytes_are_reported_in_the_state() {
+    let t = t("progress");
+    let b = script("echo gnobbi build=7");
+    stage(&t, &b, &cand(&b, 7), T10).unwrap();
+    let n = b.len() as u64;
+    assert_eq!(t.state.lock().unwrap().progress, Some((n, Some(n))));
+}
+
+#[test]
+fn downloads_left_uninstalled_are_pruned_before_the_next_one() {
+    let t = t("prune");
+    let dir = t.staging.parent().unwrap();
+    for n in [".gnobbi.7.1.0.new", ".gnobbi.7.1.0.new.zip", ".gnobbi-helper-1-2.exe", "gnobbi.AppImage"] {
+        std::fs::write(dir.join(n), b"x").unwrap();
+    }
+    prune_staging(dir);
+    let mut left: Vec<_> = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name().into_string().unwrap()).collect();
+    left.sort();
+    assert_eq!(left, [".gnobbi-helper-1-2.exe", "gnobbi.AppImage"]);
+}
+
+#[test]
 fn wrong_hash_deletes_and_is_not_persisted() {
     let t = t("hash");
     let b = script("echo gnobbi build=7");
