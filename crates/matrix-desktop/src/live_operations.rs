@@ -354,6 +354,7 @@ impl LiveOperations {
             | OperationResult::Profile { .. }
             | OperationResult::Identity { .. }
             | OperationResult::Ignored { .. }
+            | OperationResult::IgnoredUsers { .. }
             | OperationResult::Reported { .. }
             | OperationResult::RoomVersionAdvice { .. }
             | OperationResult::RoomUpgraded { .. }

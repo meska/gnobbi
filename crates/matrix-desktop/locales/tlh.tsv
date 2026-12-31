@@ -1109,3 +1109,11 @@ tab	Join	yI'el
 	Gnome avatar	gnom Degh
 	Another gnome	latlh gnom
 	Use	yIlo'
+
+# ignored users
+	Privacy	pegh
+	Ignored users	ghotpu' buSHa'lu'bogh
+	Unignore	yIbuSHa'Qo'
+	No ignored users	ghot buSHa'lu'bogh tu'lu'be'
+	Couldn't load ignored users	ghotpu' buSHa'lu'bogh lI'laHbe'
+	Couldn't unignore	buSHa'Qo'laHbe'lu'

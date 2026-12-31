@@ -950,3 +950,11 @@ emoji	Pin	图钉
 	Gnome avatar	侏儒头像
 	Another gnome	换一个侏儒
 	Use	使用
+
+# ignored users
+	Privacy	隐私
+	Ignored users	已忽略的用户
+	Unignore	取消忽略
+	No ignored users	没有已忽略的用户
+	Couldn't load ignored users	无法加载已忽略的用户
+	Couldn't unignore	无法取消忽略

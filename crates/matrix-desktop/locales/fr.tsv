@@ -925,3 +925,11 @@ emoji	Pin	Punaise
 	Gnome avatar	Avatar gnome
 	Another gnome	Autre gnome
 	Use	Utiliser
+
+# ignored users
+	Privacy	Confidentialité
+	Ignored users	Utilisateurs ignorés
+	Unignore	Ne plus ignorer
+	No ignored users	Aucun utilisateur ignoré
+	Couldn't load ignored users	Impossible de charger les utilisateurs ignorés
+	Couldn't unignore	Impossible de ne plus ignorer

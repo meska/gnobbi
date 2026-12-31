@@ -23,6 +23,7 @@ mod paste_menu;
 #[cfg(test)]
 mod ios_text_touch_tests;
 mod email;
+mod ignored;
 mod forgot;
 mod chat_window;
 mod accounts;
@@ -537,6 +538,7 @@ impl App {
         self.rail.about = false;
         self.rail.password = false;
         self.rail.email = false;
+        self.rail.ignored = false;
         self.rail.speech_page = false;
         self.rail_account = None;
     }
@@ -826,6 +828,7 @@ impl App {
                 self.rail.about = false;
                 self.rail.password = false;
                 self.rail.email = false;
+                self.rail.ignored = false;
                 self.rail.speech_page = false;
                 self.remembered_root = None;
                 self.remember_current();
@@ -1327,7 +1330,7 @@ impl App {
                     else if session.search_open { session.search_open = false; }
                 }
             }
-            if self.rail.settings || self.rail.accounts || self.rail.customize || self.rail.call_audio || self.rail.call_test_open || self.rail.about || self.rail.password || self.rail.email || self.rail.speech_page || self.pending_web.is_some() || session.new_open || session.explore.is_some() || session.quick_open || session.poll_open || session.poll_votes.is_some() || session.main_edit() || self.rail.devices || (session.viewer.is_some() && !session.viewer_in_window()) {
+            if self.rail.settings || self.rail.accounts || self.rail.customize || self.rail.call_audio || self.rail.call_test_open || self.rail.about || self.rail.password || self.rail.email || self.rail.speech_page || self.rail.ignored || self.pending_web.is_some() || session.new_open || session.explore.is_some() || session.quick_open || session.poll_open || session.poll_votes.is_some() || session.main_edit() || self.rail.devices || (session.viewer.is_some() && !session.viewer_in_window()) {
                 if let Some(thread) = &mut session.thread { thread.tail_visible = false; }
             }
             // Narrow layout with the chat list on top: the selected room is not on screen.
@@ -3391,6 +3394,7 @@ impl App {
         self.about_page(ui.ctx(), t);
         self.password_page(ui.ctx(), t);
         self.email_page(ui.ctx(), t);
+        ignored::show(ui.ctx(), &mut self.rail, self.session.as_mut(), t);
         if let Some(new) = new {
             #[cfg(target_os = "ios")]
             if new.icon != self.prefs.icon {

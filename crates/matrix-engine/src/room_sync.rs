@@ -898,6 +898,18 @@ impl RoomListWorker {
                                     let result = crate::operations::set_ignored(&operation_client, &user_id, ignore).await;
                                     OperationResult::Ignored { user_id, ignore, result }
                                 }
+                                OperationCommand::IgnoredUsers => {
+                                    let result = crate::operations::ignored_users(&operation_client).await;
+                                    // shortcut: one profile request per user at once; bound them if lists grow to hundreds.
+                                    for user_id in result.iter().flatten().cloned() {
+                                        let client = operation_client.clone();
+                                        joins.spawn(async move {
+                                            let result = crate::operations::user_profile(&client, &user_id).await;
+                                            OperationResult::Profile { user_id, result }
+                                        });
+                                    }
+                                    OperationResult::IgnoredUsers { result }
+                                }
                                 OperationCommand::Report { scope, event, reason, ignore_sender } => {
                                     let result = crate::operations::report_message(&operation_client, account, &scope, &event, &reason, ignore_sender.as_deref()).await;
                                     OperationResult::Reported { result }

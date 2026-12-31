@@ -47,6 +47,7 @@ fn page_returned_to_keeps_its_opacity_after_the_slide() {
         ("Devices", |r| r.set_devices(true)),
         ("Customize", |r| r.set_customize(true)),
         ("About", |r| r.set_about(true)),
+        ("Ignored users", |r| r.set_ignored(true)),
         #[cfg(feature = "stt-whisper")]
         ("Transcription", |r| r.set_speech_page(true)),
         #[cfg(feature = "calls")]

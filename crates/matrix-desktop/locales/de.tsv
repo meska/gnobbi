@@ -1266,3 +1266,11 @@ emoji	Pin	Stecknadel
 	Gnome avatar	Gnom-Avatar
 	Another gnome	Anderer Gnom
 	Use	Verwenden
+
+# ignored users
+	Privacy	Privatsphäre
+	Ignored users	Ignorierte Nutzer
+	Unignore	Nicht mehr ignorieren
+	No ignored users	Keine ignorierten Nutzer
+	Couldn't load ignored users	Ignorierte Nutzer konnten nicht geladen werden
+	Couldn't unignore	Ignorieren konnte nicht aufgehoben werden

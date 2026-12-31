@@ -799,3 +799,11 @@ tab	Join	הצטרפות
 	Gnome avatar	אווטאר גמד
 	Another gnome	גמד אחר
 	Use	שימוש
+
+# ignored users
+	Privacy	פרטיות
+	Ignored users	משתמשים שהתעלמת מהם
+	Unignore	הפסקת ההתעלמות
+	No ignored users	אין משתמשים שהתעלמת מהם
+	Couldn't load ignored users	לא ניתן לטעון את המשתמשים שהתעלמת מהם
+	Couldn't unignore	לא ניתן להפסיק את ההתעלמות

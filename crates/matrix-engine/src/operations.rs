@@ -559,6 +559,8 @@ pub enum OperationCommand {
     ThreadFollow { scope: RoomScope, root: EventId, set: Option<bool> },
     /// Account-wide ignore (`ignore`) or unignore of `user_id`.
     Ignore { user_id: String, ignore: bool },
+    /// The account's ignore list: `OperationResult::IgnoredUsers`, then one `OperationResult::Profile` per user.
+    IgnoredUsers,
     /// Report `event` of `scope` (`report_message`); `ignore_sender` = the user to ignore too. Answered with `OperationResult::Reported`.
     Report { scope: RoomScope, event: String, reason: String, ignore_sender: Option<String> },
     /// Report the whole room (`report_room`), the reason is required. Answered with `OperationResult::Reported` (`Ok(true)`).
@@ -795,6 +797,9 @@ pub enum OperationResult {
         scope: RoomScope,
         user_id: String,
         result: Result<MemberRights, OperationError>,
+    },
+    IgnoredUsers {
+        result: Result<Vec<String>, OperationError>,
     },
     BannedMembers {
         scope: RoomScope,
@@ -2273,6 +2278,16 @@ pub async fn user_ignored(client: &matrix_sdk::Client, user_id: &str) -> Result<
     let id = matrix_sdk::ruma::UserId::parse(user_id.trim()).map_err(|_| OperationError::InvalidInput)?;
     let list = client.account().account_data::<IgnoredUserListEventContent>().await.map_err(|e| classify(&e))?;
     Ok(list.and_then(|raw| raw.deserialize().ok()).is_some_and(|c| c.ignored_users.contains_key(&id)))
+}
+
+/// The account's ignore list, as the local account data has it (no request), ordered by id.
+#[cfg(feature = "sdk")]
+pub async fn ignored_users(client: &matrix_sdk::Client) -> Result<Vec<String>, OperationError> {
+    use matrix_sdk::ruma::events::ignored_user_list::IgnoredUserListEventContent;
+    let list = client.account().account_data::<IgnoredUserListEventContent>().await.map_err(|e| classify(&e))?;
+    let list = list.map(|raw| raw.deserialize().map_err(|_| OperationError::Unavailable)).transpose()?;
+    // A `BTreeMap` on the wire type: already ordered.
+    Ok(list.map(|c| c.ignored_users.keys().map(ToString::to_string).collect()).unwrap_or_default())
 }
 
 /// Adds `user_id` to the account's ignore list, or removes it (`Account::ignore_user` / `unignore_user`).

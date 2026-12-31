@@ -951,3 +951,11 @@ emoji	Pin	Ghim
 	Gnome avatar	Ảnh đại diện thần lùn
 	Another gnome	Thần lùn khác
 	Use	Dùng
+
+# ignored users
+	Privacy	Quyền riêng tư
+	Ignored users	Người dùng bị bỏ qua
+	Unignore	Ngừng bỏ qua
+	No ignored users	Không có người dùng bị bỏ qua
+	Couldn't load ignored users	Không tải được người dùng bị bỏ qua
+	Couldn't unignore	Không ngừng bỏ qua được

@@ -884,3 +884,11 @@ tab	Join	შესვლა
 	Gnome avatar	გნომის ავატარი
 	Another gnome	სხვა გნომი
 	Use	გამოყენება
+
+# ignored users
+	Privacy	კონფიდენციალურობა
+	Ignored users	იგნორირებული მომხმარებლები
+	Unignore	იგნორირების მოხსნა
+	No ignored users	იგნორირებული მომხმარებლები არ არის
+	Couldn't load ignored users	იგნორირებული მომხმარებლების ჩატვირთვა ვერ მოხერხდა
+	Couldn't unignore	იგნორირების მოხსნა ვერ მოხერხდა

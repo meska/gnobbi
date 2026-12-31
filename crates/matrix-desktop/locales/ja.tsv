@@ -864,3 +864,11 @@ emoji	Pin	ピン
 	Gnome avatar	ノームのアバター
 	Another gnome	別のノーム
 	Use	使う
+
+# ignored users
+	Privacy	プライバシー
+	Ignored users	無視しているユーザー
+	Unignore	無視を解除
+	No ignored users	無視しているユーザーはいません
+	Couldn't load ignored users	無視しているユーザーを読み込めませんでした
+	Couldn't unignore	無視を解除できませんでした

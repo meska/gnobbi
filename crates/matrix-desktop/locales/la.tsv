@@ -1111,3 +1111,11 @@ tab	Join	Intra
 	Gnome avatar	Imago gnomi
 	Another gnome	Alius gnomus
 	Use	Adhibe
+
+# ignored users
+	Privacy	Secretum
+	Ignored users	Usores neglecti
+	Unignore	Noli iam neglegere
+	No ignored users	Nulli usores neglecti
+	Couldn't load ignored users	Usores neglecti onerari non potuerunt
+	Couldn't unignore	Neglectio tolli non potuit

@@ -799,3 +799,11 @@ tab	Join	Katıl
 	Gnome avatar	Cüce avatarı
 	Another gnome	Başka cüce
 	Use	Kullan
+
+# ignored users
+	Privacy	Gizlilik
+	Ignored users	Yoksayılan kullanıcılar
+	Unignore	Yoksaymayı bırak
+	No ignored users	Yoksayılan kullanıcı yok
+	Couldn't load ignored users	Yoksayılan kullanıcılar yüklenemedi
+	Couldn't unignore	Yoksayma kaldırılamadı

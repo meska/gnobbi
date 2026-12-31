@@ -144,6 +144,27 @@ impl App {
         }
     }
 
+    /// The «Ignored users» list: ids, and the names that arrive for them.
+    async fn ignored(&mut self) -> Vec<(String, String)> {
+        self.ops.send(OperationCommand::IgnoredUsers).await.ok().unwrap();
+        let mut ids: Option<Vec<String>> = None;
+        let mut names = BTreeMap::new();
+        loop {
+            match tokio::time::timeout(WAIT, self.results.recv()).await.unwrap().unwrap() {
+                OperationResult::IgnoredUsers { result } => ids = Some(result.unwrap()),
+                OperationResult::Profile { user_id, result: Ok(p) } => {
+                    names.insert(user_id, p.name);
+                }
+                _ => {}
+            }
+            if let Some(ids) = &ids
+                && ids.iter().all(|id| names.contains_key(id))
+            {
+                return ids.iter().map(|id| (id.clone(), names[id].clone())).collect();
+            }
+        }
+    }
+
     /// What of alice is (still) visible; empty = hidden everywhere.
     async fn visible(&mut self, room: &RoomScope, invite: &str, alice: &str) -> Vec<&'static str> {
         let rows = self.page(room).await;
@@ -231,6 +252,8 @@ fn ignored_users_vanish_and_come_back() {
         let invite = alice.create_room(request("invito")).await.unwrap().room_id().to_string();
 
         let scope = RoomScope { account_id: AccountId::new(1), room_id: RoomId::new(room.room_id().as_str()) };
+        alice.account().set_display_name(Some("Alice Rossi")).await.unwrap();
+        let listed = [(alice_id.to_string(), "Alice Rossi".to_owned())];
         let mut app = app(&config);
         let all = ["timeline", "quote", "reaction", "thread", "preview", "unread", "invite", "search"];
         let complete = |seen: &[&str]| all.iter().all(|a| seen.contains(a));
@@ -249,16 +272,20 @@ fn ignored_users_vanish_and_come_back() {
         assert!(app.changes > 0, "no IgnoreListChanged");
         let unread = app.rooms.get(room.room_id().as_str()).map(|r| r.unread);
 
+        assert_eq!(app.ignored().await, listed, "list after ignore from another device");
+
         // 2. Unignored: everything comes back. The other device reads its list back first (the SDK edits the synced one).
         bob.sync_once(Default::default()).await.unwrap();
         bob.account().unignore_user(&alice_id).await.unwrap();
         let back = app.until(&scope, &invite, alice_id.as_str(), complete).await;
         println!("[sbloccata] visibile: {back:?}");
+        assert_eq!(app.ignored().await, [], "list after unignore from another device");
 
         // 3. Ignored from this app.
         app.ignore(alice_id.as_str(), true).await;
         let own = app.until(&scope, &invite, alice_id.as_str(), |s| s.is_empty()).await;
         println!("[ignorata da qui] ancora visibile: {own:?}");
+        assert_eq!(app.ignored().await, listed, "list after own ignore");
         app.alerts.clear();
         carol_room.send(RoomMessageEventContent::text_plain("zebra carol ancora")).await.unwrap();
         room.send(RoomMessageEventContent::text_plain("zebra alice muta")).await.unwrap();
@@ -268,6 +295,7 @@ fn ignored_users_vanish_and_come_back() {
         app.ignore(alice_id.as_str(), false).await;
         let again = app.until(&scope, &invite, alice_id.as_str(), complete).await;
         println!("[sbloccata da qui] visibile: {again:?}");
+        assert_eq!(app.ignored().await, [], "list after own unignore");
 
         assert!(other.is_empty(), "other device: still visible {other:?}");
         assert_eq!(others, (Some("zebra carol".to_owned()), Some("zebra solo".to_owned()), true), "what others wrote must stay");

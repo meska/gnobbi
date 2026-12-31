@@ -799,3 +799,11 @@ tab	Join	참여
 	Gnome avatar	노움 아바타
 	Another gnome	다른 노움
 	Use	사용
+
+# ignored users
+	Privacy	개인정보 보호
+	Ignored users	무시한 사용자
+	Unignore	무시 해제
+	No ignored users	무시한 사용자가 없습니다
+	Couldn't load ignored users	무시한 사용자를 불러올 수 없습니다
+	Couldn't unignore	무시를 해제할 수 없습니다

@@ -270,11 +270,11 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
     let mut p = prefs.clone();
     let mut changed = false;
     let (mut devices, mut accounts, mut customize, mut feedback, mut about) = (false, false, false, false, false);
-    let mut transcription = false;
+    let (mut transcription, mut ignored) = (false, false);
     #[cfg(feature = "calls")]
     let (mut call_audio, mut call_test) = (false, false);
     // One column: the pages that return here («‹») slide over this one, which stays under them.
-    let under = crate::layout::compact(ctx) && (rail.accounts || rail.devices || rail.customize || rail.call_audio || rail.call_test_open || rail.about || rail.password || rail.speech_page);
+    let under = crate::layout::compact(ctx) && (rail.accounts || rail.devices || rail.customize || rail.call_audio || rail.call_test_open || rail.about || rail.password || rail.speech_page || rail.ignored);
     let closed = crate::rail::drawer(ctx, rail.panel, "settings-drawer", tr("Settings"), rail.settings || under, t, |ui, rect| {
         ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
@@ -284,6 +284,8 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
                     accounts = nav_row(ui, tr("Account"), crate::icons::Icon::Users, t).clicked();
                     devices = nav_row(ui, tr("Devices"), crate::icons::Icon::Desktop, t).clicked();
                     customize = nav_row(ui, tr("Customize"), crate::icons::Icon::Palette, t).clicked();
+                    section(ui, tr("Privacy"), t);
+                    ignored = nav_row(ui, tr("Ignored users"), crate::icons::Icon::Users, t).clicked();
                     section(ui, tr("Chat"), t);
                     changed |= switch(ui, tr("Read receipts"), &mut p.read_receipts, t);
                     changed |= switch(ui, tr("Hide deleted messages"), &mut p.hide_redacted, t);
@@ -413,6 +415,9 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
     }
     if transcription {
         rail.set_speech_page(true);
+    }
+    if ignored {
+        rail.set_ignored(true);
     }
     if !changed {
         return None;

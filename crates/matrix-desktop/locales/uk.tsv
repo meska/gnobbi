@@ -950,3 +950,11 @@ emoji	Pin	Кнопка
 	Gnome avatar	Аватар гнома
 	Another gnome	Інший гном
 	Use	Використати
+
+# ignored users
+	Privacy	Приватність
+	Ignored users	Ігноровані користувачі
+	Unignore	Не ігнорувати
+	No ignored users	Немає ігнорованих користувачів
+	Couldn't load ignored users	Не вдалося завантажити ігнорованих користувачів
+	Couldn't unignore	Не вдалося скасувати ігнорування

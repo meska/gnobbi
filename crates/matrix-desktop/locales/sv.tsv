@@ -950,3 +950,11 @@ emoji	Pin	Häftstift
 	Gnome avatar	Tomteavatar
 	Another gnome	En annan tomte
 	Use	Använd
+
+# ignored users
+	Privacy	Integritet
+	Ignored users	Ignorerade användare
+	Unignore	Sluta ignorera
+	No ignored users	Inga ignorerade användare
+	Couldn't load ignored users	Det gick inte att läsa in ignorerade användare
+	Couldn't unignore	Det gick inte att sluta ignorera

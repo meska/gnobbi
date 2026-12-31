@@ -865,3 +865,11 @@ emoji	Pin	Rajszeg
 	Gnome avatar	Gnóm profilkép
 	Another gnome	Másik gnóm
 	Use	Használat
+
+# ignored users
+	Privacy	Adatvédelem
+	Ignored users	Mellőzött felhasználók
+	Unignore	Mellőzés feloldása
+	No ignored users	Nincsenek mellőzött felhasználók
+	Couldn't load ignored users	A mellőzött felhasználókat nem sikerült betölteni
+	Couldn't unignore	A mellőzést nem sikerült feloldani

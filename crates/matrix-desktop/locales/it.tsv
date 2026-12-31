@@ -1273,3 +1273,11 @@ emoji	Pin	Puntina
 	Gnome avatar	Avatar gnomo
 	Another gnome	Un altro gnomo
 	Use	Usa
+
+# ignored users
+	Privacy	Privacy
+	Ignored users	Utenti ignorati
+	Unignore	Non ignorare più
+	No ignored users	Nessun utente ignorato
+	Couldn't load ignored users	Impossibile caricare gli utenti ignorati
+	Couldn't unignore	Impossibile smettere di ignorare

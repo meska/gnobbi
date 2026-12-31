@@ -864,3 +864,11 @@ emoji	Pin	Špendlík
 	Gnome avatar	Avatar trpaslíka
 	Another gnome	Jiný trpaslík
 	Use	Použít
+
+# ignored users
+	Privacy	Soukromí
+	Ignored users	Ignorovaní uživatelé
+	Unignore	Přestat ignorovat
+	No ignored users	Žádní ignorovaní uživatelé
+	Couldn't load ignored users	Ignorované uživatele se nepodařilo načíst
+	Couldn't unignore	Ignorování se nepodařilo zrušit

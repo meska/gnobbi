@@ -950,3 +950,11 @@ emoji	Pin	Πινέζα
 	Gnome avatar	Άβαταρ νάνου
 	Another gnome	Άλλος νάνος
 	Use	Χρήση
+
+# ignored users
+	Privacy	Απόρρητο
+	Ignored users	Χρήστες που αγνοούνται
+	Unignore	Αναίρεση αγνόησης
+	No ignored users	Δεν αγνοείται κανένας χρήστης
+	Couldn't load ignored users	Δεν ήταν δυνατή η φόρτωση των χρηστών που αγνοούνται
+	Couldn't unignore	Δεν ήταν δυνατή η αναίρεση της αγνόησης

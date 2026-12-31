@@ -60,6 +60,10 @@ pub struct State {
     pub password: bool,
     /// «Email»: opened from the settings.
     pub email: bool,
+    /// «Ignored users»: opened from the settings.
+    pub ignored: bool,
+    /// That page was just opened: it reads the list once and clears this.
+    pub refresh_ignored: bool,
     /// «Trascrizione e traduzione»: opened from the settings.
     pub speech_page: bool,
     /// The devices drawer was just opened: the caller refreshes the list once and clears this.
@@ -80,7 +84,7 @@ pub struct State {
 impl State {
     /// Closes every drawer but the one being opened (`keep`: "edit", "settings", "devices", "accounts", "customize", "about" or "password").
     fn only(&mut self, keep: &str, on: bool) {
-        for (name, flag) in [("edit", &mut self.edit), ("settings", &mut self.settings), ("devices", &mut self.devices), ("accounts", &mut self.accounts), ("customize", &mut self.customize), ("call-audio", &mut self.call_audio), ("call-test", &mut self.call_test_open), ("about", &mut self.about), ("password", &mut self.password), ("email", &mut self.email), ("speech", &mut self.speech_page)] {
+        for (name, flag) in [("edit", &mut self.edit), ("settings", &mut self.settings), ("devices", &mut self.devices), ("accounts", &mut self.accounts), ("customize", &mut self.customize), ("call-audio", &mut self.call_audio), ("call-test", &mut self.call_test_open), ("about", &mut self.about), ("password", &mut self.password), ("email", &mut self.email), ("speech", &mut self.speech_page), ("ignored", &mut self.ignored)] {
             if name == keep { *flag = on } else { *flag &= !on }
         }
     }
@@ -105,6 +109,11 @@ impl State {
     pub fn set_call_test(&mut self, on: bool) { self.only("call-test", on) }
 
     pub fn set_about(&mut self, on: bool) { self.only("about", on) }
+
+    pub fn set_ignored(&mut self, on: bool) {
+        self.refresh_ignored |= on && !self.ignored;
+        self.only("ignored", on)
+    }
 
     pub fn set_password(&mut self, on: bool) { self.only("password", on) }
 

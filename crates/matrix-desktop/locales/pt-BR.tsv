@@ -865,3 +865,11 @@ emoji	Pin	Alfinete
 	Gnome avatar	Avatar de gnomo
 	Another gnome	Outro gnomo
 	Use	Usar
+
+# ignored users
+	Privacy	Privacidade
+	Ignored users	Usuários ignorados
+	Unignore	Deixar de ignorar
+	No ignored users	Nenhum usuário ignorado
+	Couldn't load ignored users	Não foi possível carregar os usuários ignorados
+	Couldn't unignore	Não foi possível deixar de ignorar

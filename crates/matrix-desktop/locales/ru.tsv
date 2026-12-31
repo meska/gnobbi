@@ -1266,3 +1266,11 @@ emoji	Pin	Булавка
 	Gnome avatar	Аватар гнома
 	Another gnome	Другой гном
 	Use	Использовать
+
+# ignored users
+	Privacy	Конфиденциальность
+	Ignored users	Игнорируемые пользователи
+	Unignore	Не игнорировать
+	No ignored users	Нет игнорируемых пользователей
+	Couldn't load ignored users	Не удалось загрузить игнорируемых пользователей
+	Couldn't unignore	Не удалось отменить игнорирование

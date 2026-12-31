@@ -950,3 +950,11 @@ emoji	Pin	Кабърче
 	Gnome avatar	Аватар гном
 	Another gnome	Друг гном
 	Use	Използване
+
+# ignored users
+	Privacy	Поверителност
+	Ignored users	Игнорирани потребители
+	Unignore	Спри игнорирането
+	No ignored users	Няма игнорирани потребители
+	Couldn't load ignored users	Игнорираните потребители не можаха да се заредят
+	Couldn't unignore	Игнорирането не можа да се спре

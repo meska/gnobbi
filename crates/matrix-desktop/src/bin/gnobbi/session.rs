@@ -360,6 +360,8 @@ pub struct Session {
     pub space_report: Option<(String, Result<matrix_engine::operations::SpaceDeleted, matrix_engine::operations::OperationError>)>,
     /// Rights and banned users of the member list on screen.
     pub admin: Option<crate::members::Admin>,
+    /// «Ignored users» of this account.
+    pub ignored: crate::ignored::State,
     /// Join requests of the room whose info is open, when the user may review them.
     pub knocks: Option<crate::knocks::State>,
     history: HistorySession,
@@ -851,6 +853,7 @@ impl Session {
             tap_call: None,
             thread_flash: None,
             history: HistorySession::new(),
+            ignored: Default::default(),
             windows: Default::default(),
             pending: None,
             route,
@@ -3692,6 +3695,11 @@ impl Session {
             }
             return true;
         }
+        // Before the profile card below, which takes some of the same answers.
+        self.ignored.answer(&result);
+        if matches!(result, OperationResult::IgnoredUsers { .. }) {
+            return true;
+        }
         if let Some(changed) = self.result_room_and_space(&result) {
             return changed;
         }
@@ -4327,9 +4335,21 @@ impl Session {
         self.edit.as_ref().is_some_and(|e| !e.in_window)
     }
 
+    pub fn load_ignored(&mut self) {
+        self.ignored.failed = false;
+        self.op_queue.push(OperationCommand::IgnoredUsers);
+    }
+
+    pub fn unignore(&mut self, user_id: String) {
+        self.op_queue.extend(self.ignored.unignore(user_id));
+    }
+
     /// The engine dropped the saved history: what is on screen may hold messages that must go (or come back), and a
     /// later read only adds and updates rows. Every view starts over, as on a change of room.
     fn ignore_list_changed(&mut self) {
+        if self.ignored.changed() {
+            self.load_ignored();
+        }
         self.history = HistorySession::new(); // `drive_history` selects the room again and resets its views
         for (scope, w) in self.windows.iter_mut() {
             w.reload(scope);
@@ -8102,6 +8122,12 @@ mod leave_tests {
         // A later read only adds and updates rows: what the ignored user wrote goes only with the old rows.
         assert_eq!(s.messages.as_ref().map(|m| m.events().len()), Some(0));
         assert!(s.history_status() == matrix_desktop::HistoryStatus::Loading);
+        // «Ignored users» is read again only once it has been shown.
+        let asked = |s: &Session| s.op_queue.iter().chain(&s.op_pending).any(|c| matches!(c, OperationCommand::IgnoredUsers));
+        assert!(!asked(&s));
+        s.handle_result(OperationResult::IgnoredUsers { result: Ok(vec!["@a:x".into()]) });
+        s.ignore_list_changed();
+        assert!(asked(&s));
     }
 
     #[test]

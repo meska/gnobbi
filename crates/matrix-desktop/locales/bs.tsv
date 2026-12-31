@@ -799,3 +799,11 @@ tab	Join	Pridruži
 	Gnome avatar	Avatar patuljka
 	Another gnome	Drugi patuljak
 	Use	Koristi
+
+# ignored users
+	Privacy	Privatnost
+	Ignored users	Ignorisani korisnici
+	Unignore	Prestani ignorisati
+	No ignored users	Nema ignorisanih korisnika
+	Couldn't load ignored users	Nije moguće učitati ignorisane korisnike
+	Couldn't unignore	Nije moguće prestati ignorisati
