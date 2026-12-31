@@ -219,10 +219,16 @@ pub fn show_bar(ui: &mut egui::Ui, bar: &Bar, t: &matrix_desktop::DesignTokens) 
     use matrix_desktop::i18n::t as tr;
     let mut pressed = None;
     if let Bar::Missing(models) = bar {
-        ui.horizontal(|ui| {
-            ui.add_space(12.);
-            if crate::transcription::offer(ui, &crate::transcription::Download::Translation(models)) { pressed = Some(Press::Download); }
-        });
+        let what = crate::transcription::Download::Translation(models);
+        let inset = crate::composer::trailing_inset(ui);
+        ui.horizontal(|ui| ui.with_layout(crate::dir::row_rev(egui::Align::Center), |ui| {
+            ui.add_space(inset);
+            // The button, then its «i», in reading order.
+            let size = egui::vec2(crate::transcription::offer_width(ui, &what).ceil().min(ui.available_width() - 12.) + 1., crate::metrics::button());
+            ui.allocate_ui_with_layout(size, crate::dir::row(egui::Align::Center), |ui| {
+                if crate::transcription::offer(ui, &what) { pressed = Some(Press::Download); }
+            });
+        }));
         return pressed;
     }
     let close = matches!(bar, Bar::Failed | Bar::Nothing);

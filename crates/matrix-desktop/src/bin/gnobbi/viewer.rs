@@ -99,7 +99,7 @@ fn titlebar_drag(ui: &mut egui::Ui, rect: egui::Rect) {
 fn failure(ui: &mut egui::Ui, action: Option<&str>) -> bool {
     egui::Frame::NONE.inner_margin(egui::Margin::symmetric(8, 0)).show(ui, |ui| {
         let ink = ui.visuals().text_color();
-        crate::loading::action_line(ui, i18n::t("Cannot open the content"), action, ink, egui::Align::Center)
+        crate::loading::action_line(ui, i18n::t("Cannot open the content"), action, ink)
     }).inner
 }
 

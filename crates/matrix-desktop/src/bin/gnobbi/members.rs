@@ -234,7 +234,7 @@ pub fn receive(slot: &mut Option<MemberList>, answer: Result<MemberList, ()>) {
 fn pending(ui: &mut egui::Ui, list: &MemberList, t: &DesignTokens) -> Option<Act> {
     if list.failed {
         let retry = egui::Frame::NONE.inner_margin(egui::Margin::symmetric(16, 0))
-            .show(ui, |ui| crate::loading::error_line(ui, i18n::t("Couldn't load members"), true, rgb(t.error), Align::Center))
+            .show(ui, |ui| crate::loading::error_line(ui, i18n::t("Couldn't load members"), true, rgb(t.error)))
             .inner;
         return retry.then_some(Act::Retry);
     }
@@ -389,10 +389,17 @@ pub fn page(ui: &mut egui::Ui, list: &mut MemberList, query: &mut String, promot
                 if let Some(promote) = promote.as_deref_mut() {
                     ui.horizontal(|ui| {
                         ui.set_min_height(row_h());
-                        ui.add(egui::Label::new(crate::list::clean_single_line(&m.name)).truncate());
-                        if crate::touch_list::tapped(&ui.button(i18n::t("Make admin"))) {
-                            *promote = Some(m.user_id.clone());
-                        }
+                        // The button first, from the far end; the name truncates in what is left.
+                        ui.with_layout(crate::dir::row_rev(Align::Center), |ui| {
+                            ui.add_space(14.);
+                            if crate::touch_list::tapped(&ui.button(i18n::t("Make admin"))) {
+                                *promote = Some(m.user_id.clone());
+                            }
+                            ui.with_layout(crate::dir::row(Align::Center), |ui| {
+                                ui.add_space(14.);
+                                ui.add(egui::Label::new(crate::list::clean_single_line(&m.name)).truncate());
+                            });
+                        });
                     });
                 } else {
                     out.act = row(ui, m, list.duplicate(i as usize), perms, me, &mut hook, avatars, t).or(out.act.take());
@@ -626,6 +633,32 @@ mod tests {
             for _ in 0..3 { act = self.frame(vec![]).or(act); }
             act
         }
+    }
+
+    #[test]
+    fn a_promote_row_truncates_the_name_and_keeps_the_button_at_the_far_end() {
+        let mut wrong = Vec::new();
+        for lang in ["en", "ar"] {
+            i18n::apply(i18n::Preference::Fixed(lang), None);
+            for (width, name) in [(436., "Ada".to_owned()), (436., "Ada ".repeat(60)), (1280., "Ada".to_owned())] {
+                let mut rows = crate::members_bench::synthetic(1, false);
+                rows[0].name = name.clone();
+                let scope = RoomScope { account_id: AccountId::new(1), room_id: RoomId::new("!r:x") };
+                let mut list = MemberList::new(scope, rows, "@me:x", &Activity::new(), (0, 0, 0));
+                let (mut query, mut promote) = (String::new(), None);
+                let out = crate::media_cards::probe::bounds(egui::vec2(width, 600.), |ui| {
+                    crate::dir::scope(ui, |ui| { page(ui, &mut list, &mut query, Some(&mut promote), None, "@me:x", &Default::default(), &matrix_desktop::LIGHT); });
+                });
+                let find = |label: &str| out.iter().find(|n| n.1.trim() == label.trim()).unwrap_or_else(|| panic!("no «{label}»: {out:?}")).2;
+                let (shown, button) = (find(&name), find(i18n::t("Make admin")));
+                let (start, end) = if lang == "ar" { (width - shown.right(), button.left()) } else { (shown.left(), width - button.right()) };
+                if (start - 14.).abs() > 2. || (end - 14.).abs() > 2. || shown.intersects(button) || shown.height() >= 30. {
+                    wrong.push(format!("{lang} {width}: name {shown:?} button {button:?}"));
+                }
+            }
+        }
+        i18n::apply(i18n::Preference::Fixed("en"), None);
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     #[test]

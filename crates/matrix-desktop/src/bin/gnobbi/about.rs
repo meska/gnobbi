@@ -52,12 +52,10 @@ pub fn show(ctx: &egui::Context, panel: Option<egui::Rect>, shown: bool, info: &
                         frame_times_changed = crate::settings::switch(ui, i18n::t("Frame times"), frame_times, t);
                         layout_boxes_changed = crate::settings::switch(ui, i18n::t("Layout boxes"), layout_boxes, t);
                         origin_labels_changed = crate::settings::switch(ui, i18n::t("Origin labels"), origin_labels, t);
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(i18n::t("Copy diagnostics")).color(rgb(t.text)));
+                        crate::metrics::action_row(ui, RichText::new(i18n::t("Copy diagnostics")).color(rgb(t.text)), crate::metrics::button(), |ui| {
                             crate::info::copy_button_lazy(ui, "diagnostics", i18n::t("Copy diagnostics"), info.diagnostics);
                         });
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(i18n::t("Copy log")).color(rgb(t.text)));
+                        crate::metrics::action_row(ui, RichText::new(i18n::t("Copy log")).color(rgb(t.text)), crate::metrics::button(), |ui| {
                             crate::info::copy_button_lazy(ui, "log", i18n::t("Copy log"), || matrix_desktop::error_log::read_log().unwrap_or_default());
                         });
                     }

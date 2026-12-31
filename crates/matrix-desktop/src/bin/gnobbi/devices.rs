@@ -190,7 +190,7 @@ fn secret_row(ui: &mut egui::Ui, id: &str, text: &mut String, hint: &str, button
         row.elastic(160., |ui| {
             ui.add(crate::metrics::line(text).password(true).desired_width(ui.available_width()).hint_text(hint));
         });
-        row.fixed(|ui| clicked = ui.button(button).clicked());
+        row.end(|ui| clicked = ui.button(button).clicked());
     });
     clicked
 }
@@ -428,17 +428,17 @@ pub fn identity_reset(ctx: &egui::Context, v: &mut DeviceVerification, f: &mut F
                         ui.horizontal(|ui| {
                             ui.spinner();
                             ui.label(i18n::t("Resetting…"));
+                            ui.with_layout(crate::dir::row_rev(egui::Align::Center), |ui| cancel = ui.button(i18n::t("Cancel")).clicked());
                         });
-                        cancel = ui.button(i18n::t("Cancel")).clicked();
                     }
                     Step::Working { cancel: can_cancel } => {
                         ui.horizontal(|ui| {
                             ui.spinner();
                             ui.label(i18n::t("Resetting…"));
+                            if *can_cancel {
+                                ui.with_layout(crate::dir::row_rev(egui::Align::Center), |ui| cancel = ui.button(i18n::t("Cancel")).clicked());
+                            }
                         });
-                        if *can_cancel {
-                            cancel = ui.button(i18n::t("Cancel")).clicked();
-                        }
                     }
                     Step::Password { error } => {
                         let r = ui.add(crate::metrics::line(&mut f.password).password(true).hint_text(i18n::t("Password")));
@@ -458,8 +458,9 @@ pub fn identity_reset(ctx: &egui::Context, v: &mut DeviceVerification, f: &mut F
                         (cancel, open) = (no, yes.clicked());
                     }
                     Step::Failed(e) => {
-                        ui.colored_label(ui.visuals().error_fg_color, error_text(*e));
-                        cancel = ui.button(i18n::t("Close")).clicked();
+                        let line = egui::RichText::new(error_text(*e)).color(ui.visuals().error_fg_color);
+                        let width = crate::metrics::button_width(ui, i18n::t("Close"));
+                        cancel = crate::metrics::action_row(ui, line, width, |ui| ui.button(i18n::t("Close")).clicked());
                     }
                     Step::Key { secret, kept } => {
                         key_view(ui, secret.expose(), kept);

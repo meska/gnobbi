@@ -107,7 +107,12 @@ fn bar(ui: &mut egui::Ui, v: &mut DeviceVerification, state: &mut State, can_pho
                 if !stacked { actions(ui); }
                 close = icons::button(ui, Icon::X, false, i18n::t("Close")).clicked();
             });
-            if stacked { row(ui, slot, &mut actions); }
+            if stacked {
+                row(ui, slot, &mut |ui| {
+                    ui.add_space((ui.available_width() - slot - gap - use_width).max(0.));
+                    actions(ui);
+                });
+            }
             if let Some(line) = state.error {
                 ui.add(egui::Label::new(RichText::new(i18n::t(line)).color(rgb(t.error))).wrap());
             }

@@ -95,7 +95,7 @@ fn body(ui: &mut egui::Ui, s: &mut Calendar, t: &DesignTokens) -> Option<Action>
         }
         None => action = action.or(days(ui, grid, cell, s, t).map(Action::Day)),
     }
-    if failed && crate::loading::error_line(ui, i18n::t("Couldn't load pictures"), true, rgb(t.error), crate::dir::start()) {
+    if failed && crate::loading::error_line(ui, i18n::t("Couldn't load pictures"), true, rgb(t.error)) {
         action = Some(Action::Retry);
     }
     if !compact {

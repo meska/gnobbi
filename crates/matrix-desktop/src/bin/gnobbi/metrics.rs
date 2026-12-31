@@ -181,6 +181,17 @@ impl Row<'_> {
         });
     }
 
+    /// A button or control that keeps its own width and stays at the far end of its line, also when it wraps.
+    pub fn end(&mut self, add: impl FnOnce(&mut egui::Ui)) {
+        let mut margin = taffy::Rect::<taffy::LengthPercentageAuto>::zero();
+        *(if crate::dir::rtl() { &mut margin.right } else { &mut margin.left }) = taffy::LengthPercentageAuto::auto();
+        let style = taffy::Style { flex_grow: 0., flex_shrink: 0., margin, ..Default::default() };
+        self.tui.style(style).ui(|ui| {
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+            add(ui);
+        });
+    }
+
     /// The item that grows to the space left on its line, never below `min_width` (it wraps instead). Fill the width with `ui.available_width()`.
     pub fn elastic(&mut self, min_width: f32, add: impl FnOnce(&mut egui::Ui)) {
         let style = taffy::Style { flex_grow: 1., flex_basis: taffy::style_helpers::length(min_width),
@@ -189,6 +200,41 @@ impl Row<'_> {
             ..Default::default() };
         self.tui.style(style).ui(add);
     }
+}
+
+/// The rule of every banner, bar and row with text and buttons: the text from the reading side, the buttons at the far end, on one line when
+/// both fit, else the buttons under the text and still at the end. `width` is what the buttons take side by side (see `button_width`); `add`
+/// lays them from the far end inwards, so the last in reading order comes first. Buttons too wide even for a line of their own are stacked.
+pub fn action_row<R>(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>, width: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let text: egui::WidgetText = text.into();
+    let line = text.clone().into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body).size().x;
+    let (room, gap, side) = (ui.available_width(), ui.spacing().item_spacing.x, button());
+    let label = egui::Label::new(text).wrap();
+    if line + gap + width <= room {
+        return ui.horizontal(|ui| {
+            ui.set_min_height(side);
+            ui.with_layout(crate::dir::row_rev(egui::Align::Center), |ui| {
+                let out = add(ui);
+                ui.with_layout(crate::dir::row(egui::Align::Center), |ui| ui.add(label));
+                out
+            }).inner
+        }).inner;
+    }
+    if line > 0. {
+        ui.with_layout(crate::dir::col(), |ui| ui.add(label));
+    }
+    if width <= room {
+        ui.horizontal(|ui| ui.with_layout(crate::dir::row_rev(egui::Align::Center), add).inner).inner
+    } else {
+        let end = if crate::dir::rtl() { egui::Align::Min } else { egui::Align::Max };
+        ui.with_layout(egui::Layout::top_down(end), add).inner
+    }
+}
+
+/// The width of a text button with this label, for `action_row`.
+pub fn button_width(ui: &egui::Ui, label: impl Into<egui::WidgetText>) -> f32 {
+    let galley = label.into().into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Button);
+    (galley.size().x + 2. * ui.spacing().button_padding.x).max(button())
 }
 
 /// `add_enabled_ui` for a button that must still read while off: no egui fade, the caller paints it `t.input` + `t.secondary`.
@@ -329,6 +375,17 @@ mod tests {
         let (_, changed) = run(&mut text, vec![click(true)]);
         assert!(!changed && text.is_empty());
     }
+    /// Buttons too wide even for a line of their own: under the text, stacked, every one at the far end.
+    #[test]
+    fn action_row_stacks_the_buttons_that_do_not_fit_side_by_side() {
+        let out = crate::media_cards::probe::bounds(egui::vec2(120., 400.), |ui| {
+            action_row(ui, "Shared", 300., |ui| { let _ = ui.button("Stop sharing"); let _ = ui.button("Copy"); });
+        });
+        let find = |name: &str| out.iter().find(|n| n.1 == name).unwrap_or_else(|| panic!("no «{name}»: {out:?}")).2;
+        let (a, b) = (find("Stop sharing"), find("Copy"));
+        assert!(b.top() >= a.bottom() && (a.right() - b.right()).abs() < 1. && a.right() > 100., "{out:?}");
+    }
+
     /// The rects of the items of a row [fixed 200, elastic min 200, fixed 120, gap 8] in a `width` wide parent, after a few frames, plus the row's width.
     fn row_rects(width: f32) -> (Vec<egui::Rect>, f32) {
         let ctx = egui::Context::default();
@@ -391,6 +448,23 @@ mod tests {
         let (r, total) = row_rects(300.);
         assert!(r[1].top() > r[0].bottom() && r[2].top() > r[1].bottom(), "300: one item per line {r:?}");
         assert!((r[1].width() - total).abs() < 0.5, "300: elastic takes the whole line {r:?}");
+    }
+
+    #[test]
+    fn adaptive_row_keeps_an_end_item_at_the_end_when_it_wraps() {
+        let ctx = egui::Context::default();
+        let mut at = egui::Rect::NOTHING;
+        for _ in 0..3 {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300., 200.))), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                adaptive_row(ui, "row", 8., |row| {
+                    row.elastic(250., |ui| { ui.add_sized([ui.available_width(), 20.], egui::Label::new("x")); });
+                    row.end(|ui| at = ui.add_sized([100., 20.], egui::Button::new("y")).rect);
+                });
+            });
+            out.textures_delta.clear();
+        }
+        assert!(at.top() >= 20. && (at.right() - 300.).abs() < 1., "second line, at the end: {at:?}");
     }
 
     #[test]

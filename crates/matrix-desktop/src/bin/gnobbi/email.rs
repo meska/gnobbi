@@ -49,15 +49,15 @@ pub fn show(ctx: &egui::Context, panel: Option<egui::Rect>, shown: bool, f: &mut
     Out { closed, back, command }
 }
 
-/// A full-width button; `primary` uses the accent.
-fn button(ui: &mut egui::Ui, label: &str, primary: bool, enabled: bool, t: &DesignTokens) -> bool {
+/// A button of the page; `primary` uses the accent. `full` = the page's own actions, not the ones in a row.
+fn button(ui: &mut egui::Ui, label: &str, primary: bool, enabled: bool, full: bool, t: &DesignTokens) -> bool {
     let m = crate::metrics::get();
     let (fill, ink) = if primary && enabled { (rgb(t.accent), t.on_accent) } else { (rgb(t.input), if enabled { t.text } else { t.secondary }) };
     let b = egui::Button::new(RichText::new(label).color(rgb(ink))).fill(fill).corner_radius(egui::CornerRadius::same(m.radius.max(12.) as u8));
-    ui.scope(|ui| {
-        ui.visuals_mut().disabled_alpha = 1.;
-        ui.add_enabled_ui(enabled, |ui| ui.add_sized([ui.available_width(), crate::metrics::button()], b)).inner
-    }).inner.clicked()
+    crate::metrics::legible(ui, enabled, |ui| {
+        let side = crate::metrics::button();
+        if full { ui.add_sized([ui.available_width(), side], b) } else { ui.add(b.min_size(egui::vec2(side, side))) }
+    }).clicked()
 }
 
 fn field(ui: &mut egui::Ui, text: &mut String, label: &str, secret: bool, enabled: bool, t: &DesignTokens) -> bool {
@@ -84,17 +84,22 @@ pub fn body(ui: &mut egui::Ui, f: &mut Fields, view: &EmailView, busy: bool, t: 
     let mut command = None;
     ui.add_space(m.gap);
     for address in &view.emails {
-        ui.horizontal_wrapped(|ui| ui.add(egui::Label::new(RichText::new(address).color(rgb(t.text))).wrap()));
+        let shown = RichText::new(address).color(rgb(t.text));
+        let remove = crate::metrics::button_width(ui, tr("Remove"));
         if f.remove.as_deref() == Some(address) {
-            ui.label(tr("Remove this address?"));
-            if button(ui, tr("Remove"), true, !busy, t) {
-                command = Some(EmailCommand::Remove(address.clone()));
-                f.remove = None;
-            }
-            if button(ui, tr("Cancel"), false, true, t) {
-                f.remove = None;
-            }
-        } else if button(ui, tr("Remove"), false, !busy, t) {
+            ui.with_layout(crate::dir::col(), |ui| ui.add(egui::Label::new(shown).wrap()));
+            let width = remove + ui.spacing().item_spacing.x + crate::metrics::button_width(ui, tr("Cancel"));
+            // From the far end inwards: «Remove» reads first.
+            crate::metrics::action_row(ui, tr("Remove this address?"), width, |ui| {
+                if button(ui, tr("Cancel"), false, true, false, t) {
+                    f.remove = None;
+                }
+                if button(ui, tr("Remove"), true, !busy, false, t) {
+                    command = Some(EmailCommand::Remove(address.clone()));
+                    f.remove = None;
+                }
+            });
+        } else if crate::metrics::action_row(ui, shown, remove, |ui| button(ui, tr("Remove"), false, !busy, false, t)) {
             f.remove = Some(address.clone());
         }
         ui.add_space(m.gap);
@@ -105,20 +110,20 @@ pub fn body(ui: &mut egui::Ui, f: &mut Fields, view: &EmailView, busy: bool, t: 
         ui.add_space(m.gap);
         let enter = field(ui, &mut f.password, tr("Password"), true, !busy, t);
         let ready = !busy && !f.password.is_empty();
-        if (button(ui, tr("I confirmed"), true, ready, t) || (enter && ready)) && ready {
+        if (button(ui, tr("I confirmed"), true, ready, true, t) || (enter && ready)) && ready {
             command = Some(EmailCommand::Confirm(DevicePassword::new(std::mem::take(&mut f.password))));
         }
-        if button(ui, tr("Send again"), false, !busy, t) {
+        if button(ui, tr("Send again"), false, !busy, true, t) {
             command = Some(EmailCommand::Resend);
         }
-        if button(ui, tr("Cancel"), false, !busy, t) {
+        if button(ui, tr("Cancel"), false, !busy, true, t) {
             command = Some(EmailCommand::Cancel);
             f.password.clear();
         }
     } else {
         let enter = field(ui, &mut f.address, tr("Email address"), false, !busy, t);
         let ready = !busy && !f.address.trim().is_empty();
-        if (button(ui, tr("Add email"), true, ready, t) || (enter && ready)) && ready {
+        if (button(ui, tr("Add email"), true, ready, true, t) || (enter && ready)) && ready {
             command = Some(EmailCommand::Add(f.address.clone()));
         }
     }
@@ -136,6 +141,7 @@ pub fn body(ui: &mut egui::Ui, f: &mut Fields, view: &EmailView, busy: bool, t: 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use matrix_desktop::i18n;
 
     fn frame(f: &mut Fields, view: &EmailView, events: Vec<egui::Event>) -> Option<EmailCommand> {
         let ctx = crate::icons::test_context();
@@ -157,6 +163,51 @@ mod tests {
             let found = crate::exact_fields_tests::purposes(&ctx, |ui| { body(ui, &mut f, &view, false, &matrix_desktop::LIGHT); });
             assert_eq!(found, [expected]);
         }
+    }
+
+    /// Address from the reading side, «Remove» as wide as its text at the far end of the same line; the confirmation keeps both buttons there.
+    #[test]
+    fn an_email_row_reads_on_one_line_with_compact_buttons_at_the_far_end() {
+        let t = matrix_desktop::Theme::Dark.tokens();
+        let address = "marco.rossi@example.org";
+        let mut wrong = Vec::new();
+        for lang in ["en", "ar"] {
+            i18n::apply(i18n::Preference::Fixed(lang), None);
+            for width in [436., 1280.] {
+                for confirm in [false, true] {
+                    let mut f = Fields::default();
+                    f.remove = confirm.then(|| address.to_owned());
+                    let view = EmailView { emails: vec![address.into()], ..Default::default() };
+                    let out = crate::media_cards::probe::bounds(egui::vec2(width, 600.), |ui| {
+                        crate::dir::scope(ui, |ui| {
+                            egui::Frame::NONE.inner_margin(egui::Margin { left: 20, right: 20, top: 0, bottom: 20 }).show(ui, |ui| { body(ui, &mut f, &view, false, &t); });
+                        });
+                    });
+                    // The first of each name is the one of the address row.
+                    let find = |name: &str| out.iter().find(|n| n.1 == name).unwrap_or_else(|| panic!("no «{name}»: {out:?}")).2;
+                    let rtl = lang == "ar";
+                    // Distance from the reading side and from the far side of the page.
+                    let start = |r: egui::Rect| if rtl { width - r.right() } else { r.left() };
+                    let end = |r: egui::Rect| if rtl { r.left() } else { width - r.right() };
+                    let row = |a: egui::Rect, b: egui::Rect| (a.center().y - b.center().y).abs() < 2.;
+                    let (shown, remove) = (find(address), find(tr("Remove")));
+                    let mut ok = out.iter().all(|n| n.2.left() >= 0. && n.2.right() <= width)
+                        && shown.height() < 30. && (start(shown) - 20.).abs() < 2. && remove.width() < 150.;
+                    ok &= if confirm {
+                        let (ask, cancel) = (find(tr("Remove this address?")), find(tr("Cancel")));
+                        ask.height() < 30. && (start(ask) - 20.).abs() < 2. && row(ask, remove) && row(ask, cancel) && cancel.width() < 150.
+                            && (end(cancel) - 20.).abs() < 2. && !remove.intersects(cancel) && !remove.intersects(ask)
+                    } else {
+                        row(shown, remove) && (end(remove) - 20.).abs() < 2.
+                    };
+                    if !ok {
+                        wrong.push(format!("{lang} {width} confirm={confirm}: {out:?}"));
+                    }
+                }
+            }
+        }
+        i18n::apply(i18n::Preference::Fixed("en"), None);
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     /// No command without input; a pending address hides the address field and wipes what was typed.
