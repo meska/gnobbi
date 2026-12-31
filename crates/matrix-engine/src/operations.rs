@@ -1314,7 +1314,12 @@ pub(crate) async fn mark_room(
         if main_only {
             crate::threads::mark_main(&room, &timeline, public).await.map_err(|_| OperationError::Transport)?;
         } else {
-            timeline.mark_as_read(kind).await.map_err(|_| OperationError::Transport)?;
+            timeline.mark_as_read(kind.clone()).await.map_err(|_| OperationError::Transport)?;
+            // «Mark as read» on the room reads its threads too.
+            for root in crate::thread_badge::unread_roots(&room).await {
+                let thread = timelines.thread(&room, &root).await.map_err(|_| OperationError::Unavailable)?;
+                thread.mark_as_read(kind.clone()).await.map_err(|_| OperationError::Transport)?;
+            }
         }
         timeline
             .mark_as_read(ReceiptType::FullyRead)

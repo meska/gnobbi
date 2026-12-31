@@ -9,6 +9,12 @@
 #[cfg(unix)]
 #[ignore = "requires disposable homeserver; needs the external test harness (not in this repo)"]
 fn disposable_thread_replies_count_in_the_room_badge() {
+    // The app's backend thread has this stack; a test thread's 2 MiB overflows in the thread's `Timeline`.
+    std::thread::Builder::new().stack_size(256 << 20).spawn(thread_replies_count_in_the_room_badge).unwrap().join().unwrap();
+}
+
+#[cfg(unix)]
+fn thread_replies_count_in_the_room_badge() {
     use crate::{RoomListDiff, persistence::AccountStore, room_sync::RoomSync};
     use std::collections::HashMap;
     use std::os::unix::fs::DirBuilderExt as _;
@@ -186,6 +192,15 @@ fn disposable_thread_replies_count_in_the_room_badge() {
         sync = RoomSync::new(session);
         seen = Badges::new();
         step!("read_stays_after_restart", &room, (0, 0));
+
+        // «Mark as read» on the room (not just opening it) reads the threads too.
+        send("bob", &room, "after-all", Some(&root), false).await;
+        step!("new_reply_counts", &room, (1, 0));
+        let (client, timelines) = sync.live_handles_for_test();
+        crate::operations::mark_room(&client, &timelines, account, &scope, true, false, false)
+            .await
+            .expect("SETUP: mark as read");
+        step!("mark_as_read_reads_threads", &room, (0, 0));
 
         let wrong: Vec<_> = steps.iter().filter(|(_, got, want)| got != want).collect();
         assert!(wrong.is_empty(), "BADGE (unread, mentions) wrong, as (step, got, want): {wrong:?}");

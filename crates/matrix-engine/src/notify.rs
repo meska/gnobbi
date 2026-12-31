@@ -51,7 +51,7 @@ fn notify_kind(event: &RawAnySyncOrStrippedTimelineEvent, highlight: bool, own: 
 }
 
 /// The root of the thread an event replies in (`m.relates_to` of type `m.thread`).
-fn thread_root(event: &matrix_sdk::ruma::serde::Raw<matrix_sdk::ruma::events::AnySyncTimelineEvent>) -> Option<OwnedEventId> {
+pub(crate) fn thread_root(event: &matrix_sdk::ruma::serde::Raw<matrix_sdk::ruma::events::AnySyncTimelineEvent>) -> Option<OwnedEventId> {
     let content = event.get_field::<serde_json::Value>("content").ok().flatten()?;
     let relation = &content["m.relates_to"];
     (relation["rel_type"] == "m.thread").then(|| relation["event_id"].as_str()?.parse().ok()).flatten()

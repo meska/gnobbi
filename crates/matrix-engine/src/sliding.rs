@@ -288,6 +288,11 @@ pub async fn run(
                 }
             }
             Ok(update) = async { match cache_updates.as_mut() { Some(r) => r.recv().await, None => std::future::pending().await } } => {
+                if let Some(change) = sync.refresh_unread(&update.room_id).await
+                    && !emit(sender, RoomListEvent::Diff(change)).await
+                {
+                    return;
+                }
                 if let Some(scope) = sync.scope_of(update.room_id.as_str())
                     && !emit(sender, RoomListEvent::TimelineActivity(scope)).await
                 {
@@ -305,7 +310,10 @@ pub async fn run(
             }
             update = updates.recv() => {
                 let heads = match update {
-                    Ok(rooms) => sync.observe_joined(&rooms),
+                    Ok(rooms) => {
+                        sync.thread_index.note(&client, &rooms).await;
+                        sync.observe_joined(&rooms)
+                    }
                     // Missed deliveries: rebuild previews from the store, activity resumes.
                     Err(RecvError::Lagged(_)) => {
                         let _ = sync.summarize().await;

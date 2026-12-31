@@ -666,24 +666,25 @@ impl Sidebar {
         let Some(room) = self.rooms.iter_mut().find(|room| room.scope == *scope) else {
             return false;
         };
-        if room.unread == 0 && room.info.mentions == 0 {
+        // Reading the room leaves its threads unread.
+        let left = (room.info.thread_unread, room.info.thread_mentions);
+        if (room.unread, room.info.mentions) == left {
             return false;
         }
-        room.unread = 0;
-        room.info.mentions = 0;
+        (room.unread, room.info.mentions) = left;
         self.set_query(&self.query.clone());
         self.retire_navigation();
         true
     }
 
-    /// The open room's counter while it is read message by message; the next server projection overwrites it.
+    /// The open room's main-timeline counter while it is read message by message; the next server projection overwrites it.
     pub fn set_unread(&mut self, scope: &RoomScope, n: u64) -> bool {
         if n == 0 {
             return self.mark_read_optimistic(scope);
         }
         match self.rooms.iter_mut().find(|room| room.scope == *scope) {
-            Some(room) if room.unread != n => {
-                room.unread = n;
+            Some(room) if room.unread != n + room.info.thread_unread => {
+                room.unread = n + room.info.thread_unread;
                 self.refresh_counts();
                 true
             }
@@ -1016,6 +1017,20 @@ mod tests {
                 })
                 .collect(),
         );
+    }
+
+    #[test]
+    fn reading_a_room_leaves_its_thread_unreads() {
+        let account = AccountId::new(1);
+        let scope = RoomScope { account_id: account, room_id: RoomId::new("!a:t.invalid") };
+        let mut sidebar = Sidebar::connected(account);
+        let info = RoomInfo { mentions: 2, thread_unread: 3, thread_mentions: 1, ..Default::default() };
+        sidebar.apply_diff(RoomListDiff::Upsert(Box::new(RoomSummary { scope: scope.clone(), name: "a".into(), unread: 5, info })));
+        assert!(sidebar.mark_read_optimistic(&scope));
+        assert_eq!((sidebar.rooms()[0].unread, sidebar.rooms()[0].info.mentions), (3, 1));
+        assert!(!sidebar.set_unread(&scope, 0));
+        assert!(sidebar.set_unread(&scope, 2));
+        assert_eq!(sidebar.rooms()[0].unread, 5);
     }
 
     #[test]

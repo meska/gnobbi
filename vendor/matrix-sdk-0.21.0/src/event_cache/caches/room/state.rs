@@ -705,7 +705,19 @@ impl<'a> StateLockWriteGuard<'a, RoomEventCacheState> {
                 // can't be decrypted.
                 #[cfg(feature = "e2e-encryption")]
                 redecryptor::try_decrypt_in_place(&mut bundled_thread, room.as_ref()).await;
-                self.save_events([bundled_thread]).await?;
+                // Gnobbi: the bundled copy has no push actions: saved over the synced one it
+                // loses the notification and the highlight at the next recount.
+                let notified = match bundled_thread.event_id() {
+                    Some(id) => self
+                        .store
+                        .find_event(&self.state.room_id, id)
+                        .await?
+                        .is_some_and(|stored| stored.push_actions().is_some()),
+                    None => false,
+                };
+                if !notified {
+                    self.save_events([bundled_thread]).await?;
+                }
             }
         }
 
