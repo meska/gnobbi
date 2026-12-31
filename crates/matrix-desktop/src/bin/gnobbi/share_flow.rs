@@ -490,10 +490,10 @@ mod tests {
         let mut told = None;
         let purposes = crate::exact_fields_tests::purposes(&ctx, |ui| {
             eframe::App::ui(&mut app, ui, &mut frame);
-            told = told.or(app.ime_secret.told());
+            told = told.or(app.ime_keyboard.told());
         });
         assert!(!purposes.is_empty(), "the sheet has a text field");
-        assert_eq!(told, Some(false));
+        assert_eq!(told, Some(crate::autofill::URI));
     }
 
     /// Offline start: the room list comes from the cache before the profile comes from the network.

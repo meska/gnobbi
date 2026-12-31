@@ -17,8 +17,8 @@ pub enum Call {
     Field(i32, Rects),
     Values(String, String),
     End(bool),
-    /// The focused field holds a secret, or not: the keyboard gets a password input type.
-    Secret(bool),
+    /// What the focused field takes: the keyboard gets the matching input type.
+    Keyboard(i32),
 }
 
 #[derive(Default)]
@@ -67,24 +67,52 @@ fn state() -> std::sync::MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// What changed for the keyboard: `None` (no field) sends nothing and forgets, so the next focus is always told.
-fn secret_change(last: &mut Option<bool>, now: Option<bool>) -> Option<Call> {
-    (std::mem::replace(last, now) != now).then_some(now).flatten().map(Call::Secret)
+// The kinds of `ImeView.setKeyboard` (Java).
+pub const TEXT: i32 = 0;
+pub const SECRET: i32 = 1;
+pub const URI: i32 = 2;
+pub const EMAIL: i32 = 3;
+
+/// The keyboard of a field: the purpose iOS already gets (through winit), plus the e-mail mark of `email_field`.
+fn keyboard(purpose: egui::IMEPurpose, email: bool) -> i32 {
+    use egui::IMEPurpose as P;
+    match purpose {
+        P::Password | P::LoginPassword => SECRET,
+        _ if email => EMAIL,
+        P::Username => EMAIL, // has «@»
+        P::Url | P::Terminal | P::Search => URI,
+        P::Normal | P::Message => TEXT,
+    }
 }
 
-/// What `ImeView` was last told. It lives in `App`, not in a static: a recreated Activity (new `ImeView`, not secret) comes
+/// egui has no e-mail purpose (a new one would change iOS): the address fields say so here, for this frame.
+pub fn email_field(r: &egui::Response) {
+    if r.has_focus() {
+        r.ctx.data_mut(|d| d.insert_temp(egui::Id::new(EMAIL_MARK), true));
+    }
+}
+
+const EMAIL_MARK: &str = "ime-email";
+
+/// What changed for the keyboard: `None` (no field) sends nothing and forgets, so the next focus is always told.
+fn keyboard_change(last: &mut Option<i32>, now: Option<i32>) -> Option<Call> {
+    (std::mem::replace(last, now) != now).then_some(now).flatten().map(Call::Keyboard)
+}
+
+/// What `ImeView` was last told. It lives in `App`, not in a static: a recreated Activity (new `ImeView`, plain text) comes
 /// with a new `App`, so the two cannot disagree.
 #[derive(Default)]
-pub struct SecretFocus(Option<bool>);
+pub struct KeyboardFocus(Option<i32>);
 
-impl SecretFocus {
-    /// End of each frame, on every screen: whether the focused text field is a secret.
+impl KeyboardFocus {
+    /// End of each frame, on every screen: the keyboard of the focused text field.
     pub fn tell(&mut self, ctx: &egui::Context) {
-        secret_change(&mut self.0, ctx.output(|o| o.ime.as_ref().map(|ime| ime.purpose.is_secret()))).map(send);
+        let email = ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::new(EMAIL_MARK))).is_some();
+        keyboard_change(&mut self.0, ctx.output(|o| o.ime.as_ref().map(|ime| keyboard(ime.purpose, email)))).map(send);
     }
 
     #[cfg(test)]
-    pub fn told(&self) -> Option<bool> {
+    pub fn told(&self) -> Option<i32> {
         self.0
     }
 }
@@ -130,8 +158,8 @@ fn send(call: Call) {
                 let (user, password) = (env.new_string(user)?, env.new_string(password)?);
                 env.call_method(&activity, jni_str!("autofillValues"), jni_sig!("(Ljava/lang/String;Ljava/lang/String;)V"), &[JValue::from(&user), JValue::from(&password)])?;
             }
-            Call::Secret(secret) => {
-                env.call_method(&activity, jni_str!("imeSecret"), jni_sig!("(Z)V"), &[JValue::Bool(secret)])?;
+            Call::Keyboard(kind) => {
+                env.call_method(&activity, jni_str!("imeKeyboard"), jni_sig!("(I)V"), &[JValue::Int(kind)])?;
             }
             Call::End(commit) => {
                 env.call_method(&activity, jni_str!("autofillEnd"), jni_sig!("(Z)V"), &[JValue::Bool(commit)])?;
@@ -150,20 +178,41 @@ mod tests {
 
     const R: Rects = [10, 100, 300, 160, 10, 200, 300, 260];
 
+    /// Field → Android keyboard: exact fields (server, user name/MXID, secrets, IDs, aliases, URLs, e-mail, searches) are
+    /// never plain text; prose stays as it was.
     #[test]
-    fn the_keyboard_hears_about_secret_fields_on_focus_and_change() {
-        let mut last = None;
-        assert_eq!(secret_change(&mut last, None), None);
-        assert_eq!(secret_change(&mut last, Some(true)), Some(Call::Secret(true)));
-        assert_eq!(secret_change(&mut last, Some(true)), None);
-        assert_eq!(secret_change(&mut last, Some(false)), Some(Call::Secret(false)));
-        assert_eq!(secret_change(&mut last, None), None);
-        assert_eq!(secret_change(&mut last, Some(false)), Some(Call::Secret(false)), "told again after a focus loss");
+    fn every_field_gets_its_keyboard() {
+        use egui::IMEPurpose as P;
+        for (purpose, email, kind) in [
+            (P::Url, false, URI),
+            (P::Terminal, false, URI), // room ID and alias, server name, link
+            (P::Search, false, URI),
+            (P::Username, false, EMAIL),
+            (P::Terminal, true, EMAIL),
+            (P::Password, false, SECRET),
+            (P::LoginPassword, false, SECRET),
+            (P::Password, true, SECRET),
+            (P::Normal, false, TEXT),
+            (P::Message, false, TEXT),
+        ] {
+            assert_eq!(keyboard(purpose, email), kind, "{purpose:?}, email {email}");
+        }
     }
 
     #[test]
-    fn a_new_app_tells_its_first_secret_field_whatever_the_previous_one_said() {
-        let secret_frame = |focus: &mut SecretFocus| {
+    fn the_keyboard_hears_about_the_field_on_focus_and_change() {
+        let mut last = None;
+        assert_eq!(keyboard_change(&mut last, None), None);
+        assert_eq!(keyboard_change(&mut last, Some(URI)), Some(Call::Keyboard(URI)));
+        assert_eq!(keyboard_change(&mut last, Some(URI)), None);
+        assert_eq!(keyboard_change(&mut last, Some(SECRET)), Some(Call::Keyboard(SECRET)));
+        assert_eq!(keyboard_change(&mut last, None), None);
+        assert_eq!(keyboard_change(&mut last, Some(SECRET)), Some(Call::Keyboard(SECRET)), "told again after a focus loss");
+    }
+
+    #[test]
+    fn a_new_app_tells_its_first_field_whatever_the_previous_one_said() {
+        let secret_frame = |focus: &mut KeyboardFocus| {
             let ctx = crate::icons::test_context();
             let mut text = String::new();
             for _ in 0..2 {
@@ -180,10 +229,10 @@ mod tests {
             out.textures_delta.clear();
             (before, focus.told())
         };
-        let mut first = SecretFocus::default();
-        assert_eq!(secret_frame(&mut first), (None, Some(true)));
-        // The Activity was recreated: the new one starts untold, so its first secret field is sent to Java again.
-        assert_eq!(secret_frame(&mut SecretFocus::default()), (None, Some(true)));
+        let mut first = KeyboardFocus::default();
+        assert_eq!(secret_frame(&mut first), (None, Some(SECRET)));
+        // The Activity was recreated: the new one starts untold, so its first field is sent to Java again.
+        assert_eq!(secret_frame(&mut KeyboardFocus::default()), (None, Some(SECRET)));
     }
 
     #[test]

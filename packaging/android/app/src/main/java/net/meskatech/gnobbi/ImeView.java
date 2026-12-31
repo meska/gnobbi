@@ -63,7 +63,8 @@ final class ImeView extends View {
     private final Sink sink;
     private final Rect[] bounds = {null, new Rect(), new Rect()}; // window coordinates, by virtual id
     private int entered;
-    private boolean secret; // the focused engine field is a password, passphrase or recovery key
+    static final int TEXT = 0, SECRET = 1, URI = 2, EMAIL = 3; // as in autofill.rs
+    private int keyboard = TEXT; // of the focused engine field
     private final AtomicBoolean reading = new AtomicBoolean(); // one file in memory at a time
 
     ImeView(Context c, Sink sink) {
@@ -141,9 +142,9 @@ final class ImeView extends View {
     }
 
     /** A new input type needs a new connection: the keyboard stays up and reads it. */
-    void setSecret(boolean value) {
-        if (secret == value) return;
-        secret = value;
+    void setKeyboard(int value) {
+        if (keyboard == value) return;
+        keyboard = value;
         InputMethodManager imm = getContext().getSystemService(InputMethodManager.class);
         if (imm != null) imm.restartInput(this);
     }
@@ -161,9 +162,13 @@ final class ImeView extends View {
 
     @Override
     public InputConnection onCreateInputConnection(EditorInfo out) {
-        // Neither type asks for auto-caps or autocorrect. Secrets are also declared as passwords (no emoji key there).
+        // No type asks for auto-caps or autocorrect. Exact fields also say what they are: plain text makes Gboard add a
+        // space after a dot. MULTI_LINE only for prose.
         out.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-                | (secret ? InputType.TYPE_TEXT_VARIATION_PASSWORD : InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+                | (keyboard == SECRET ? InputType.TYPE_TEXT_VARIATION_PASSWORD
+                : keyboard == URI ? InputType.TYPE_TEXT_VARIATION_URI
+                : keyboard == EMAIL ? InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+                : InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         out.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN | EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_ENTER_ACTION
                 | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
         EditorInfoCompat.setContentMimeTypes(out, CONTENT_MIMES);

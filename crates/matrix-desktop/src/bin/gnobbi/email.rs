@@ -73,6 +73,9 @@ fn field(ui: &mut egui::Ui, text: &mut String, label: &str, secret: bool, enable
     ui.add_space(m.gap / 2.);
     let purpose = if secret { egui::IMEPurpose::Password } else { egui::IMEPurpose::Terminal };
     let r = ui.add_enabled_ui(enabled, |ui| ui.add_sized([ui.available_width(), crate::metrics::button()], crate::metrics::line(text).password(secret).ime_purpose(purpose))).inner.labelled_by(title.id);
+    if !secret {
+        crate::autofill::email_field(&r); // the page's only field in clear is the address
+    }
     ui.add_space(m.gap);
     r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
 }
@@ -163,6 +166,14 @@ mod tests {
             let found = crate::exact_fields_tests::purposes(&ctx, |ui| { body(ui, &mut f, &view, false, &matrix_desktop::LIGHT); });
             assert_eq!(found, [expected]);
         }
+    }
+
+    #[test]
+    fn the_address_gets_the_email_keyboard_on_android() {
+        let ctx = crate::exact_fields_tests::context();
+        let (mut f, view) = (Fields::default(), EmailView::default());
+        let told = crate::exact_fields_tests::keyboard_told(&ctx, |ui| { body(ui, &mut f, &view, false, &matrix_desktop::LIGHT); });
+        assert_eq!(told, Some(crate::autofill::EMAIL));
     }
 
     /// Address from the reading side, «Remove» as wide as its text at the far end of the same line; the confirmation keeps both buttons there.

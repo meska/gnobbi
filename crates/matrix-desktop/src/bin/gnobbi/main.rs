@@ -384,7 +384,7 @@ struct App {
     /// Direct Share tiles published for the newest chats (Android).
     #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     shortcuts: share_flow::Shortcuts,
-    ime_secret: autofill::SecretFocus,
+    ime_keyboard: autofill::KeyboardFocus,
 }
 
 impl App {
@@ -436,7 +436,7 @@ impl App {
         let frame_times = (prefs.debug && prefs.frame_times).then(frame_times::FrameTimes::new);
         App { prefs, dirs: dirs.cloned(), list_open: false, nav: mobile::Nav::from_env(), rail: rail::State { layouts: dirs.map(matrix_desktop::RailLayouts::load).unwrap_or_default(), ..Default::default() }, rail_account: None, root: root.clone(), recorded: false, parked, merged: Default::default(), merged_open: None, merged_hit: None, share_key: Vec::new(), #[cfg(target_os = "ios")] share_pictures: Default::default(), trust: trust.clone(), wake: None, tray: TrayHandle::start(), #[cfg(target_os = "macos")] menubar: None, insets: mobile::Insets::from_env(), quitting: false, window_visible: true, overlay_total: None, #[cfg(target_os = "linux")] launcher: matrix_desktop::launcher_badge::LauncherBadge::new(matrix_desktop::desktop_entry::detect::Env::from_process(), zbus::blocking::Connection::session().ok()), new_form: Default::default(), device_fields: Default::default(), password_fields: Default::default(), password_sent: false, email_fields: Default::default(), account_form: Default::default(), poll_form: Default::default(), confirm: None, sign_out: None, theme, tokens: theme.tokens_with(matrix_desktop::current_accent()), applied: None, system_scale: metrics::system_scale(), was_focused: true, viewer_bars: None, was_away: false, shot: matrix_desktop::hooks::var_os("GNOBBI_EGUI_SHOT").map(|p| (p.into(), std::time::Instant::now())),
             pending_link: link.map(|l| (l, std::time::Instant::now())), pending_web: None, opening_web: None, failed_web: None, shot_sent: false, frame_times, hook_sent: false, hook_added: false, auto_login2: matrix_desktop::hooks::var_os("GNOBBI_EGUI_LOGIN2").and_then(|p| serde_json::from_slice(&std::fs::read(p).ok()?).ok()), hook_type: false, hook_alias: false, hook_member: false, hook_hit: false, alias_input: String::new(), hook_keys: false, hook_menu_at: None, hook_viewer: None,
-            auto_login: matrix_desktop::hooks::var_os("GNOBBI_EGUI_LOGIN").and_then(|p| serde_json::from_slice(&std::fs::read(p).ok()?).ok()), session, start_error, login_sent: false, startup, startup_notice: None, account_notice: None, link_notice: None, reopening: None, remembered_root: None, signing_in_again: false, recovery_switch: false, add_from: None, discarding: Vec::new(), share: None, shortcuts: Default::default(), ime_secret: Default::default() }
+            auto_login: matrix_desktop::hooks::var_os("GNOBBI_EGUI_LOGIN").and_then(|p| serde_json::from_slice(&std::fs::read(p).ok()?).ok()), session, start_error, login_sent: false, startup, startup_notice: None, account_notice: None, link_notice: None, reopening: None, remembered_root: None, signing_in_again: false, recovery_switch: false, add_from: None, discarding: Vec::new(), share: None, shortcuts: Default::default(), ime_keyboard: Default::default() }
     }
 
     /// One sound, fit/fill and Autoplay choice of the viewer for every account: a change made in any of them reaches the others and the settings.
@@ -1181,9 +1181,9 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.draw(ui);
-        // Android: the keyboard must know the focused field is a secret (iOS gets the purpose through winit). Here, so
+        // Android: the keyboard must know what the focused field takes (iOS gets the purpose through winit). Here, so
         // that a screen leaving `draw` early (share sheet) tells it too.
-        self.ime_secret.tell(ui.ctx());
+        self.ime_keyboard.tell(ui.ctx());
     }
 }
 
@@ -3804,7 +3804,14 @@ fn sign_in_form(ui: &mut egui::Ui, s: &mut Session, trust: Option<&[u8]>, t: &De
         let shown = secret && ui.data(|d| d.get_temp::<bool>(eye_id)).unwrap_or(false);
         let (near, far) = (14, if secret { height as i8 } else { 14 });
         let margin = if dir::rtl() { egui::Margin { left: far, right: near, top: 0, bottom: 0 } } else { egui::Margin { left: near, right: far, top: 0, bottom: 0 } };
-        let r = ui.add_sized([width, height], crate::metrics::line(text).id(egui::Id::NULL.with(("signin-field", label))).hint_text(hint).password(secret && !shown).ime_purpose(purpose).margin(margin));
+        let id = egui::Id::NULL.with(("signin-field", label));
+        // A keyboard that adds a space after a dot must not reach the server name; filtered before the field, so the cursor stays right.
+        if purpose == egui::IMEPurpose::Url && ui.memory(|mem| mem.has_focus(id)) {
+            ui.input_mut(|i| for event in &mut i.events {
+                if let egui::Event::Text(t) | egui::Event::Paste(t) = event { t.retain(|c| !c.is_whitespace()); }
+            });
+        }
+        let r = ui.add_sized([width, height], crate::metrics::line(text).id(id).hint_text(hint).password(secret && !shown).ime_purpose(purpose).margin(margin));
         if secret {
             let rect = dir::flip(r.rect, egui::Rect::from_center_size(egui::pos2(r.rect.right() - height / 2., r.rect.center().y), egui::vec2(height, height)));
             let (icon, name) = if shown { (icons::Icon::EyeSlash, i18n::t("Hide password")) } else { (icons::Icon::Eye, i18n::t("Show password")) };

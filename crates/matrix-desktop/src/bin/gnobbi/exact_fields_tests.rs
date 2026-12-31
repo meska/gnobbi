@@ -28,6 +28,21 @@ pub(crate) fn purposes(ctx: &egui::Context, mut draw: impl FnMut(&mut egui::Ui))
     found
 }
 
+/// What Android is told once Tab has focused the first field of the screen.
+pub(crate) fn keyboard_told(ctx: &egui::Context, mut draw: impl FnMut(&mut egui::Ui)) -> Option<i32> {
+    let mut focus = crate::autofill::KeyboardFocus::default();
+    let tab = [true, false].map(|pressed| egui::Event::Key { key: egui::Key::Tab, physical_key: None, pressed, repeat: false, modifiers: Default::default() });
+    for events in [vec![], tab.into(), vec![], vec![]] {
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 900.))), events, ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| {
+            draw(ui);
+            focus.tell(ui.ctx());
+        });
+        out.textures_delta.clear();
+    }
+    focus.told()
+}
+
 pub(crate) fn context() -> egui::Context {
     let ctx = crate::icons::test_context();
     crate::metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
