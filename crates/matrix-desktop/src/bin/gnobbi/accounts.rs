@@ -25,6 +25,8 @@ pub struct Form {
     /// The status phrase field, and the server value it was last filled from.
     status: String,
     status_seed: Option<Option<String>>,
+    /// The phrase field takes the keyboard as soon as it is drawn.
+    focus_status: bool,
     /// The profile the name field was filled from: a new one (saved, other account) refills it.
     seeded: Option<(String, Option<String>)>,
     photo: Photo,
@@ -54,7 +56,7 @@ impl Form {
         if self.editor.is_some() || !matches!(self.photo, Photo::Keep) {
             let _ = std::fs::remove_file(draft(&self.profile));
         }
-        *self = Form { hooked: self.hooked, profile: std::mem::take(&mut self.profile), ..Default::default() };
+        *self = Form { hooked: self.hooked, focus_status: self.focus_status, profile: std::mem::take(&mut self.profile), ..Default::default() };
     }
 
     /// Fills the field from the server unless it holds an edit, which stays.
@@ -213,8 +215,9 @@ fn card(ui: &mut egui::Ui, s: &mut Session, f: &mut Form, profile: &std::path::P
     let status = s.own_status.clone().filter(|_| s.presence_supported);
     if let Some(server) = &status {
         f.follow_status(server);
-        ui.ctx().request_repaint_after(std::time::Duration::from_secs(15));
     }
+    // For the next read, or the next «is there presence?».
+    ui.ctx().request_repaint_after(std::time::Duration::from_secs(15));
     let status_changed = status.as_ref().is_some_and(|server| matrix_engine::presence::clean_status(&f.status) != *server);
     let Some(v) = &mut s.verification else { return false };
     // Until the server's answer arrives nothing is editable, so no control appears and then vanishes.
@@ -303,7 +306,11 @@ fn card(ui: &mut egui::Ui, s: &mut Session, f: &mut Form, profile: &std::path::P
         let sides = egui::containers::Sides::new().height(72.);
         if crate::dir::rtl() { sides.shrink_right().show(ui, |ui| *logout = sign_out_button(ui), main); } else { sides.shrink_left().show(ui, main, |ui| *logout = sign_out_button(ui)); }
         if status.is_some() {
-            let field = ui.add_sized([ui.available_width(), crate::metrics::button()], crate::metrics::line(&mut f.status).hint_text(i18n::t("Status phrase")));
+            let label = ui.label(RichText::new(i18n::t("Status phrase")).size(crate::metrics::get().secondary).color(rgb(t.secondary)));
+            let field = ui.add_sized([ui.available_width(), crate::metrics::button()], crate::metrics::line(&mut f.status)).labelled_by(label.id);
+            if std::mem::take(&mut f.focus_status) {
+                field.request_focus();
+            }
             f.status.truncate(matrix_engine::presence::fit_status(&f.status));
             save |= field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         }
@@ -429,6 +436,9 @@ fn sign_out_button(ui: &mut egui::Ui) -> bool {
 
 /// The «Account» drawer, opened from «Impostazioni»; «‹» goes back there.
 pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, dirs: &AppDirs, current: &std::path::Path, session: Option<&mut Session>, running: &[Running], form: &mut Form, email_row: bool, t: &DesignTokens) -> Option<Launch> {
+    if std::mem::take(&mut rail.edit_status) {
+        form.focus_status = true;
+    }
     let mut out = None;
     let mut back = false;
     let (mut pw, mut reset, mut em) = (false, false, false);
@@ -990,7 +1000,9 @@ mod tests {
         session.own_status = Some(None);
         assert!(draw(&mut session, &mut form).contains(hint));
         session.own_status = Some(Some("in ferie".into()));
-        assert!(draw(&mut session, &mut form).contains("in ferie"), "set on another device");
+        let painted = draw(&mut session, &mut form);
+        assert!(painted.contains("in ferie"), "set on another device");
+        assert!(painted.contains(hint), "the label stays over a filled field");
         save(&mut form);
         draw(&mut session, &mut form);
         assert!(session.sent_statuses().is_empty(), "unchanged");

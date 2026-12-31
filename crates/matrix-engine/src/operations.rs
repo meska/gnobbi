@@ -984,6 +984,8 @@ pub enum OperationResult {
         presence: Option<crate::presence::Presence>,
         /// The user's phrase: untrusted text, already one bounded line. Draw it as a plain label, never as markup or a link.
         status: Option<String>,
+        /// False when the read failed: then `None` above says nothing.
+        ok: bool,
     },
     PresencePublished,
     /// `status`: what was sent (`None` = removed). `ok` also when the server rate limit delays it; false = not applied.

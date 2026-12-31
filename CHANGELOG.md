@@ -1,6 +1,7 @@
 # Changelog
 
 ## Non ancora rilasciato
+- Frase di stato: il campo, con la sua etichetta, ora c'è sempre quando il server ha la presenza (anche dopo aver riaperto l'app, prima spariva) e si raggiunge anche dal menu del proprio account, sotto il nome.
 - Android: nei campi esatti (server, nome utente, password, chiave di recupero, indirizzi di stanza, link, e-mail, ricerche) la tastiera non aggiunge più spazi dopo i punti; il campo Server dell’accesso ignora gli spazi.
 - Chiamata in arrivo con l'app chiusa: se la chiave di cifratura arriva dopo la chiamata, la scheda «Rispondi» compare lo stesso; prima a volte mancava.
 - iPhone e iPad: bloccare lo schermo o cambiare app non chiude più la chiamata in corso; se il collegamento non era ancora pronto, al rientro si legge «Chiamata non riuscita». Se l’altro chiude mentre l’app è in secondo piano, il microfono si spegne subito.

@@ -1008,8 +1008,10 @@ impl RoomListWorker {
                                     continue;
                                 }
                                 OperationCommand::ReadPresence { user } => {
-                                    let (presence, status) = crate::presence::read(&operation_client, &user).await;
-                                    OperationResult::PresenceRead { user, presence, status }
+                                    let read = crate::presence::read(&operation_client, &user).await;
+                                    let ok = read.is_some();
+                                    let (presence, status) = read.unwrap_or_default();
+                                    OperationResult::PresenceRead { user, presence, status, ok }
                                 }
                                 OperationCommand::PublishPresence { state } => {
                                     // Queued as the app leaves: on a dead network it must not hold the store open

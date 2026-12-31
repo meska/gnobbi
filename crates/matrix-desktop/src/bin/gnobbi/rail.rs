@@ -49,6 +49,8 @@ pub struct State {
     pub settings: bool,
     pub devices: bool,
     pub accounts: bool,
+    /// The phrase was tapped in the account menu: the account page opens with its field focused and clears this.
+    pub edit_status: bool,
     /// «Personalizza»: look and size drawer, opened from the settings.
     pub customize: bool,
     /// «Audio» and «Call test» of the calls: opened from the settings.

@@ -1440,6 +1440,8 @@ impl Session {
                         self.profile_busy = false;
                         self.profile_saved = Some(result.as_ref().map(|_| ()).map_err(|_| message.map_or(i18n::t("Failed"), i18n::t)));
                     }
+                    // A restored session never typed a login: our own id comes with the profile.
+                    E::Profile { user_id, .. } => self.user.clone_from(user_id),
                     _ => {}
                 }
                 v.apply(event);
@@ -3063,12 +3065,14 @@ impl Session {
         changed
     }
 
-    /// Re-reads our own phrase (another device may change it) while the Account page shows it; true = a read was queued.
+    /// Re-reads our own phrase (another device may change it) while the Account page or menu shows it; true = a read was queued.
     pub fn read_own_status(&mut self, now: std::time::Instant) -> bool {
-        if !self.presence_supported || !self.watching || !presence_due(self.presence.get(&self.user), now, OWN_STATUS_EVERY) { return false; }
+        // The first read does not wait for focus: the page on screen needs it to show the field.
+        if !self.presence_asked || (!self.watching && self.own_status.is_some()) || !presence_due(self.presence.get(&self.user), now, OWN_STATUS_EVERY) { return false; }
         let shown = self.presence.get(&self.user).and_then(|(_, p)| *p);
         self.presence.insert(self.user.clone(), (now, shown));
-        self.op_queue.push(OperationCommand::ReadPresence { user: self.user.clone() });
+        // Not seen yet: the answer after the first publish may have been too early (rate limit), ask again.
+        self.op_queue.push(if self.presence_supported { OperationCommand::ReadPresence { user: self.user.clone() } } else { OperationCommand::PresenceSupport });
         true
     }
 
@@ -3767,16 +3771,20 @@ impl Session {
             }
             return true;
         }
-        if let OperationResult::PresenceRead { user, presence, status } = &result {
+        if let OperationResult::PresenceRead { user, presence, status, ok } = &result {
             self.presence.insert(user.clone(), (std::time::Instant::now(), *presence));
             self.note_status(user, status.as_ref());
-            // Nothing at all is a failed read: it must not pass for «ours was removed».
-            if *user == self.user && (presence.is_some() || status.is_some()) {
+            // A failed read must not pass for «ours was removed».
+            if *user == self.user && *ok {
                 self.own_status = Some(status.clone());
             }
             return true;
         }
         if let OperationResult::PresenceSupport { supported } = result {
+            if supported && !self.presence_supported {
+                // Read our phrase at once.
+                self.presence.remove(&self.user);
+            }
             self.presence_supported = supported;
             return true;
         }
@@ -8636,7 +8644,8 @@ mod leave_tests {
     }
 
     fn read(s: &mut Session, user: &str, presence: Option<matrix_engine::presence::Presence>, status: Option<&str>) {
-        s.handle_result(OperationResult::PresenceRead { user: user.into(), presence, status: status.map(str::to_owned) });
+        let ok = presence.is_some() || status.is_some();
+        s.handle_result(OperationResult::PresenceRead { user: user.into(), presence, status: status.map(str::to_owned), ok });
     }
 
     #[test]
@@ -8673,6 +8682,23 @@ mod leave_tests {
         assert_eq!(s.own_status, Some(Some("in ferie".into())), "a failed read never empties ours");
         read(&mut s, "@me:t", Some(Presence::Online), None);
         assert_eq!(s.own_status, Some(None), "removed from another device");
+        s.own_status = None;
+        s.handle_result(OperationResult::PresenceRead { user: "@me:t".into(), presence: None, status: None, ok: true });
+        assert_eq!(s.own_status, Some(None), "never seen online and no phrase: read, and empty");
+    }
+
+    #[test]
+    fn a_restored_session_learns_its_own_id_from_the_profile() {
+        use matrix_engine::verification::VerificationEvent;
+        let mut s = session();
+        assert_eq!(s.user, "", "nothing was typed");
+        let (commands, _keep) = matrix_engine::bounded(std::num::NonZero::new(8).unwrap());
+        let (mut events, received) = matrix_engine::bounded(std::num::NonZero::new(8).unwrap());
+        s.verification = Some(matrix_desktop::DeviceVerification::new(matrix_domain::AccountId::new(1)));
+        s.ver_route = Some((commands, received));
+        events.try_send(VerificationEvent::Profile { account_id: matrix_domain::AccountId::new(1), user_id: "@me:t".into(), display_name: None, device_id: None, avatar: None }).ok().expect("room");
+        s.poll(&eframe::egui::Context::default(), false, false);
+        assert_eq!(s.user, "@me:t");
     }
 
     #[test]
@@ -8698,8 +8724,12 @@ mod leave_tests {
         s.user = "@me:t".into();
         s.watching = true;
         let now = std::time::Instant::now();
-        assert!(!s.read_own_status(now), "server without presence");
-        s.presence_supported = true;
+        assert!(!s.read_own_status(now), "nothing published yet");
+        s.presence_asked = true;
+        assert!(s.read_own_status(now), "unsupported so far: asked again");
+        assert!(matches!(s.op_queue.as_slice(), [OperationCommand::PresenceSupport]));
+        s.op_queue.clear();
+        s.handle_result(OperationResult::PresenceSupport { supported: true });
         assert!(s.read_own_status(now));
         assert_eq!(queued_reads(&s), ["@me:t"]);
         assert!(!s.read_own_status(now + std::time::Duration::from_secs(1)));

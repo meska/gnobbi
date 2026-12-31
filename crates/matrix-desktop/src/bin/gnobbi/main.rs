@@ -4510,8 +4510,8 @@ fn rail_panel(ui: &mut egui::Ui, session: &mut Session, rail_state: &mut rail::S
                 ui.painter().circle_stroke(d, 2.5, egui::Stroke::new(1., rgb(t.secondary)));
             }
         }
-        // One account: nothing to switch to, so no menu.
-        if !others.is_empty() {
+        // One account and no presence: nothing to switch to and nothing to set, so no menu.
+        if !others.is_empty() || session.presence_supported {
             // Test hook: GNOBBI_EGUI_VIEW=account-menu shows the menu without a click.
             if matrix_desktop::hooks::var("GNOBBI_EGUI_VIEW").as_deref() == Ok("account-menu") {
                 egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&resp));
@@ -4521,6 +4521,21 @@ fn rail_panel(ui: &mut egui::Ui, session: &mut Session, rail_state: &mut rail::S
                 if accounts::switch_row(ui, name, active_id, &session.own_avatar(), true, 0, t).clicked() {
                     rail_state.one_account = true;
                     ui.close();
+                }
+                // Our phrase, under our name: a tap edits it on the account page.
+                if session.read_own_status(std::time::Instant::now()) {
+                    ui.ctx().request_repaint();
+                }
+                if session.presence_supported && let Some(status) = &session.own_status {
+                    crate::list::menu_style(ui);
+                    let shown = status.as_deref().unwrap_or_else(|| matrix_desktop::i18n::t("Status phrase"));
+                    let row = ui.add(egui::Button::new(crate::list::item_job(icons::Icon::PencilSimple, shown, None, t)).truncate().min_size(egui::vec2(ui.available_width(), 0.)));
+                    row.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("{}: {shown}", matrix_desktop::i18n::t("Status phrase"))));
+                    if row.clicked() {
+                        rail_state.set_accounts(true);
+                        rail_state.edit_status = true;
+                        ui.close();
+                    }
                 }
                 for (root, other, id, pic, unread) in others {
                     if accounts::switch_row(ui, other, id, pic, false, unread.unwrap_or(0), t).clicked() {
@@ -4787,6 +4802,42 @@ fn hook_room<'a>(mut visible: impl Iterator<Item = (usize, &'a str)>, wanted: Op
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Own picture in the rail → the phrase under our name → a tap opens the account page on that field.
+    #[test]
+    fn account_menu_shows_the_phrase_and_a_tap_edits_it() {
+        let base = std::env::temp_dir().join(format!("gnobbi-menu-phrase-{}", std::process::id()));
+        let dirs = matrix_desktop::AppDirs { config: base.join("c"), data: base.join("d"), cache: base.join("k") };
+        let mut session = Session::start(&dirs, base.join("root"), None).expect("session");
+        session.presence_supported = true;
+        let ctx = crate::icons::test_context();
+        let mut state = rail::State::default();
+        let mut frame = |session: &mut Session, state: &mut rail::State, events: Vec<egui::Event>| {
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 900.));
+            let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), events, ..Default::default() }, |ui| {
+                rail_panel(ui, session, state, 0, (0, 0), &[], &[], ("Ann", "@a:x"), &matrix_desktop::DARK);
+            });
+            out.textures_delta.clear();
+            out.shapes.iter().filter_map(|c| match &c.shape { egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.visual_bounding_rect().center())), _ => None }).collect::<Vec<_>>()
+        };
+        let click = |pos| [true, false].map(|pressed| vec![egui::Event::PointerMoved(pos), egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() }]);
+        for (status, shown) in [(None, matrix_desktop::i18n::t("Status phrase")), (Some("in ferie"), "in ferie")] {
+            session.own_status = Some(status.map(str::to_owned));
+            (state.accounts, state.edit_status) = (false, false);
+            frame(&mut session, &mut state, vec![]);
+            for events in click(egui::pos2(rail::WIDTH / 2., 34.)) {
+                frame(&mut session, &mut state, events);
+            }
+            frame(&mut session, &mut state, vec![]);
+            let painted = frame(&mut session, &mut state, vec![]);
+            let at = painted.iter().find(|(text, _)| text.contains(shown)).unwrap_or_else(|| panic!("{shown}: {painted:?}")).1;
+            for events in click(at) {
+                frame(&mut session, &mut state, events);
+            }
+            assert!(state.accounts && state.edit_status, "{shown}: opens the account page on the field");
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     /// Windows taskbar icon: for every choice the 512 px asset is RGBA8 with transparent rounded corners (a white corner shows on the
     /// taskbar), and `app_icon` hands those pixels to egui untouched (no premultiplication, no opaque background).

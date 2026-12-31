@@ -39,13 +39,18 @@ pub fn classify(state: &PresenceState, last_active_ago: Option<Duration>, now_ms
     }
 }
 
-/// The presence and phrase of `user`; any failure (endpoint off, forbidden, network) is nothing, without a log line.
+/// The presence and phrase of `user`; `None` for any failure (endpoint off, forbidden, network), without a log line.
 /// Neither server puts presence in simplified sliding sync, so it is read on demand.
-pub(crate) async fn read(client: &matrix_sdk::Client, user: &str) -> (Option<Presence>, Option<String>) {
-    let Ok(user) = user.parse::<OwnedUserId>() else { return (None, None) };
-    let Ok(answer) = client.send(get_presence::v3::Request::new(user)).await else { return (None, None) };
+pub(crate) async fn read(client: &matrix_sdk::Client, user: &str) -> Option<(Option<Presence>, Option<String>)> {
+    let user = user.parse::<OwnedUserId>().ok()?;
+    let answer = client.send(get_presence::v3::Request::new(user)).await.ok()?;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
-    (classify(&answer.presence, answer.last_active_ago, now), answer.status_msg.as_deref().and_then(clean_status))
+    Some((classify(&answer.presence, answer.last_active_ago, now), answer.status_msg.as_deref().and_then(clean_status)))
+}
+
+/// Offline with nothing else: what Synapse answers both with presence off and for an account it has no entry for.
+fn bare(a: &get_presence::v3::Response) -> bool {
+    a.presence == PresenceState::Offline && a.status_msg.is_none() && a.last_active_ago.is_none() && a.currently_active.is_none()
 }
 
 /// Longest phrase, in graphemes (an emoji counts one); the byte cap bounds stacked combining marks.
@@ -126,7 +131,8 @@ impl Publisher {
             // Removal is an empty one: Tuwunel keeps the old phrase when an offline `PUT` names none.
             Some(chosen) => Some(chosen.clone().unwrap_or_default()),
             None => match client.send(get_presence::v3::Request::new(user.clone())).with_request_config(once).await {
-                Ok(answer) => answer.status_msg,
+                // No entry yet: a blank phrase (no client shows it) creates one, so `supported` can tell presence off apart.
+                Ok(answer) => if bare(&answer) { Some(" ".to_owned()) } else { answer.status_msg },
                 // Tuwunel, a user with no presence yet.
                 Err(e) if matches!(e.client_api_error_kind(), Some(ErrorKind::NotFound)) => None,
                 // Not knowing the phrase, a `PUT` could remove it.
@@ -202,12 +208,12 @@ impl Publisher {
 }
 
 /// Whether the server has presence, judged from our own entry (nothing advertises it): Tuwunel refuses the endpoint,
-/// Synapse answers a bare offline. Ask after the first publish. A failure that says nothing (network) is `true`.
-/// shortcut: an account never seen online, with the online option off and no phrase, reads as unsupported on Synapse.
+/// Synapse keeps answering a bare offline. Ask after the first publish, which leaves an entry where there was none; ask again
+/// when `false` (that publish may still be waiting out a rate limit). A failure that says nothing (network) is `true`.
 pub(crate) async fn supported(client: &matrix_sdk::Client) -> bool {
     let Some(user) = client.user_id().map(ToOwned::to_owned) else { return false };
     match client.send(get_presence::v3::Request::new(user)).await {
-        Ok(a) => !(a.presence == PresenceState::Offline && a.status_msg.is_none() && a.last_active_ago.is_none() && a.currently_active.is_none()),
+        Ok(a) => !bare(&a),
         Err(e) => !matches!(e.client_api_error_kind(), Some(ErrorKind::Forbidden | ErrorKind::Unrecognized)),
     }
 }

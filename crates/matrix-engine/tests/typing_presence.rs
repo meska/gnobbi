@@ -531,6 +531,19 @@ fn presence_two_sessions_of_one_account() {
     });
 }
 
+/// An account nobody ever saw online, with the online option off and no phrase: the server still has presence.
+#[test]
+#[ignore = "requires the timeline_probe script"]
+fn never_seen_account_with_online_off_has_presence() {
+    let config = config();
+    runtime().block_on(async {
+        let mut a = peer(&config, "alice", 1);
+        a.publish(false).await;
+        assert!(a.presence_supported().await, "the field must show");
+        assert_eq!(a.status_of(&format!("@alice:{SERVER}")).await, None, "and it is empty");
+    });
+}
+
 const PHRASE: &str = "in ferie 🌴👨‍👩‍👧";
 
 /// The phrase survives every presence change, the syncs after it, going to the background and closing the app.
