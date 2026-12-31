@@ -1973,9 +1973,11 @@ impl RoomSync {
         heads
     }
 
-    /// Rooms already in the SDK store. No network.
+    /// Rooms already in the SDK store. No network, and nothing that loads a room's history (a Timeline per small
+    /// room kept the list away for seconds): reader circles and a missing latest event come with the first live round.
     pub async fn saved_batch(&mut self) -> Result<Vec<RoomListDiff>, SyncError> {
-        self.summarize().await
+        let rooms = self.session.client.as_ref().ok_or(SyncError::LoggedOut)?.rooms();
+        self.project(rooms, true).await
     }
 
     /// Every stored room, in store order: classic fixtures and recovery from missed deliveries.
@@ -1994,6 +1996,15 @@ impl RoomSync {
     pub(crate) async fn summarize_rooms(
         &mut self,
         rooms: Vec<matrix_sdk::Room>,
+    ) -> Result<Vec<RoomListDiff>, SyncError> {
+        self.project(rooms, false).await
+    }
+
+    /// `stored`: only what the store holds already (the list at start).
+    async fn project(
+        &mut self,
+        rooms: Vec<matrix_sdk::Room>,
+        stored: bool,
     ) -> Result<Vec<RoomListDiff>, SyncError> {
         let client = self.session.client.clone().ok_or(SyncError::LoggedOut)?;
         // The rooms that hold a sticker pack are not conversations.
@@ -2025,13 +2036,13 @@ impl RoomSync {
             }
             let id = room.room_id().as_str().to_owned();
             // Once per room: the SDK computes a missing latest event from the event cache.
-            if room.state() == RoomState::Joined && self.latest_watched.insert(id.clone()) {
+            if !stored && room.state() == RoomState::Joined && self.latest_watched.insert(id.clone()) {
                 if let Some(latest) = client.latest_events().await {
                     let _ = latest.listen_to_room(room.room_id()).await;
                 }
             }
             // Peer markers are drawn in small rooms only (cost: every item is scanned); the Timeline reads them from the SDK store and receipt events.
-            let peer_receipts = if room.state() == RoomState::Joined && room.joined_members_count() <= crate::receipts::MAX_RECEIPT_ROOM {
+            let peer_receipts = if !stored && room.state() == RoomState::Joined && room.joined_members_count() <= crate::receipts::MAX_RECEIPT_ROOM {
                 match self.timelines.get(&room).await {
                     Ok(timeline) => {
                         let own = client.user_id().map(ToString::to_string).unwrap_or_default();
@@ -2100,7 +2111,7 @@ impl RoomSync {
                         preview_is_label,
                         forwarded: forwarded.is_some(),
                         last_event_ts,
-                        own_sent_ts: crate::own_sent::latest(&room).await,
+                        own_sent_ts: if stored { crate::own_sent::saved(&room).await } else { crate::own_sent::latest(&room).await },
                         invited: room.state() == RoomState::Invited,
                         inviter: room_inviter(&room).await,
                         knocked: room.state() == RoomState::Knocked,

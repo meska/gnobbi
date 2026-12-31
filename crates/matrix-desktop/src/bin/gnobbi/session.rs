@@ -1196,7 +1196,7 @@ impl Session {
     pub fn press_call_row(&mut self, room: &str, id: &EventId, answer: bool) {
         if answer {
             // Past its 30 s the ring is gone but the call is not: join it as the pushed answer does, without ringing back.
-            self.calls.ring_pushed(room.to_owned(), id.as_str().to_owned());
+            self.calls.ring_pushed(room.to_owned(), id.as_str().to_owned(), String::new());
             self.call(None);
         } else {
             self.call(Some(room));
@@ -1209,7 +1209,7 @@ impl Session {
         let Some((id, since)) = &self.tap_call else { return };
         let live = self.messages.as_ref().and_then(|m| m.row(id)).is_some_and(|e| matches!(e.status_row.as_ref().map(|r| &r.status), Some(matrix_engine::status_line::Status::Call { mine: false, live: true, .. })));
         if live && let Some(room) = self.messages.as_ref().map(|m| m.scope().room_id.as_str().to_owned()) {
-            self.calls.ring_pushed(room, id.as_str().to_owned());
+            self.calls.ring_pushed(room, id.as_str().to_owned(), String::new());
             self.tap_call = None;
         } else if since.elapsed() > TAP_CALL_WAIT {
             self.tap_call = None;
@@ -1267,9 +1267,9 @@ impl Session {
         self.watch_calls();
         #[cfg(target_os = "android")]
         if let Some(account) = self.account
-            && let Some((scope, event)) = matrix_desktop::call::take_pushed_answer(self.catalog_id, account)
+            && let Some((scope, event, caller)) = matrix_desktop::call::take_pushed_answer(self.catalog_id, account)
         {
-            self.calls.ring_pushed(scope.room_id.as_str().to_owned(), event);
+            self.calls.ring_pushed(scope.room_id.as_str().to_owned(), event, caller);
             self.open_target(matrix_desktop::notifications::OpenTarget { catalog: self.catalog_id, scope, event: None, thread: None });
             self.call(None);
             changed = true;

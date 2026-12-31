@@ -35,6 +35,11 @@ fn sent_by(event: &TimelineEvent, me: &UserId) -> Option<u64> {
     event.timestamp().filter(|_| SENT.contains(&kind.as_str())).map(|t| u64::from(t.0))
 }
 
+/// What was kept, without looking at the room's history.
+pub(crate) async fn saved(room: &Room) -> Option<u64> {
+    stored(room).await.filter(|&ts| ts > 0)
+}
+
 /// The newest of: what was kept, the loaded events of the cache, a message of ours on its way. Kept when it moved.
 pub(crate) async fn latest(room: &Room) -> Option<u64> {
     let client = room.client();

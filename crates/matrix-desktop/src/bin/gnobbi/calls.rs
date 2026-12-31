@@ -448,6 +448,12 @@ impl Video {
     }
 }
 
+/// The name on the call bar and card: the chat's, else (the list is not there yet) who rang.
+pub fn name(room: Option<&str>, caller: &str) -> String {
+    let caller = Some(caller).filter(|c| !c.is_empty());
+    room.or(caller).unwrap_or_else(|| i18n::t("Call")).to_owned()
+}
+
 /// Debug builds, `GNOBBI_EGUI_VIEW=call[-out|-connecting|-sharing|-muted|-failed|-unsupported|-in|-long|-in-long|-video[-share][-full]]`: a made-up direct chat
 /// with the header button, the bar in every state and the card of an incoming call, for screenshots without an account.
 #[cfg(debug_assertions)]
@@ -592,6 +598,13 @@ mod tests {
             out = full.shapes.iter().filter_map(|s| if let egui::epaint::Shape::Text(t) = &s.shape { Some(t.galley.text().to_owned()) } else { None }).collect();
         }
         out
+    }
+
+    #[test]
+    fn before_the_list_is_there_the_call_is_named_after_who_rang_not_after_the_app() {
+        assert_eq!(name(None, "Anna"), "Anna");
+        assert_eq!(name(Some("Parish"), "Anna"), "Parish");
+        assert_ne!(name(None, ""), "Gnobbi");
     }
 
     #[test]

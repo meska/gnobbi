@@ -11,7 +11,7 @@ final class Calls {
 
     private Calls() {}
 
-    static native void nativeOnAnswer(String account, String room, String event);
+    static native void nativeOnAnswer(String account, String room, String event, String caller);
 
     static native void nativeOnHangUp();
 
@@ -56,10 +56,11 @@ final class Calls {
         String account = intent.getStringExtra(Notifier.EXTRA_ACCOUNT);
         String room = intent.getStringExtra(Notifier.EXTRA_ROOM);
         String event = intent.getStringExtra(Notifier.EXTRA_EVENT);
+        RingService.Ring ring = RingService.ringing; // gone once taken
         if (!RingService.take(account, room, event)) return false;
         try {
             System.loadLibrary("gnobbi");
-            nativeOnAnswer(account, room, event);
+            nativeOnAnswer(account, room, event, ring.caller == null ? "" : ring.caller);
         } catch (UnsatisfiedLinkError e) {
             Log.w("Gnobbi", "answer not delivered to the engine: native side unavailable");
         }

@@ -283,7 +283,7 @@ pub async fn run(
                     Ok(rooms) => sync.observe_joined(&rooms),
                     // Missed deliveries: rebuild previews from the store, activity resumes.
                     Err(RecvError::Lagged(_)) => {
-                        let _ = sync.saved_batch().await;
+                        let _ = sync.summarize().await;
                         Vec::new()
                     }
                     Err(RecvError::Closed) => return,

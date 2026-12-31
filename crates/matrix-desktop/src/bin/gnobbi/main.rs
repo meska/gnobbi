@@ -2457,7 +2457,7 @@ impl App {
         let Some(s) = sessions.into_iter().find(|s| s.calls.model.call.is_some()) else { return };
         let Some(phase) = s.calls.model.phase(std::time::Instant::now()) else { return };
         let room = s.calls.model.call.as_ref().and_then(|c| s.sidebar.rooms().iter().find(|r| r.scope.room_id.as_str() == c.room));
-        let name = room.map_or_else(|| "Gnobbi".to_owned(), |r| r.name.clone());
+        let name = calls::name(room.map(|r| r.name.as_str()), s.calls.model.call.as_ref().map_or("", |c| c.caller.as_str()));
         let camera = Some(s.calls.model.camera());
         let flip = cfg!(any(target_os = "ios", target_os = "android"));
         let group = s.calls.model.call.as_ref().is_some_and(|c| c.group());
@@ -2509,7 +2509,7 @@ impl App {
         }
         let Some(s) = sessions.iter_mut().find(|s| s.calls.model.ring.is_some()) else { return };
         let room = s.calls.model.ring.as_ref().and_then(|c| s.sidebar.rooms().iter().find(|r| r.scope.room_id.as_str() == c.room));
-        let name = room.map_or_else(|| "Gnobbi".to_owned(), |r| r.name.clone());
+        let name = calls::name(room.map(|r| r.name.as_str()), s.calls.model.ring.as_ref().map_or("", |c| c.caller.as_str()));
         let initials = room.map_or_else(|| matrix_desktop::initials(&name), |r| r.initials.clone());
         let color = room.map_or(t.accent, |r| r.color);
         let picture = room.map_or(avatar::Avatar::Missing, |r| avatar::lookup(&s.avatars, r.info.avatar.as_deref()));

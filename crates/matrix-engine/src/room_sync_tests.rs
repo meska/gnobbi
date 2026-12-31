@@ -967,6 +967,33 @@ fn logged_server(syncs: Vec<serde_json::Value>, messages: serde_json::Value) -> 
     (url, asked)
 }
 
+/// The list at start comes from the store alone: no Timeline is built for it (with hundreds of small rooms that
+/// kept the list away for seconds). The first live round adds the reader circles.
+#[test]
+fn the_saved_list_builds_no_timeline_and_the_live_round_adds_the_readers() {
+    use serde_json::json;
+    let message = json!({"type": "m.room.message", "event_id": "$m", "sender": "@alice:test", "origin_server_ts": 5_000, "content": {"msgtype": "m.text", "body": "x"}});
+    let url = scripted_server(
+        vec![json!({"next_batch": "s1", "rooms": {"join": {"!two:test": {
+            "timeline": {"events": [message]},
+            "ephemeral": {"events": [{"type": "m.receipt", "content": {"$m": {"m.read": {"@bob:test": {"ts": 6_000}}}}}]},
+        }}}})],
+        json!({}),
+    );
+    runtime().block_on(async {
+        use matrix_sdk::{authentication::matrix::MatrixSession, store::RoomLoadSettings};
+        let client = matrix_sdk::Client::builder().homeserver_url(url).server_versions([matrix_sdk::ruma::api::MatrixVersion::V1_11]).build().await.unwrap();
+        let session: MatrixSession = serde_json::from_value(json!({"user_id": "@alice:test", "device_id": "D", "access_token": "t"})).unwrap();
+        client.matrix_auth().restore_session(session, RoomLoadSettings::default()).await.unwrap();
+        client.sync_once(Default::default()).await.unwrap();
+        let mut sync = RoomSync::from_client(matrix_domain::AccountId::new(1), client);
+        assert_eq!(sync.saved_batch().await.unwrap().len(), 1);
+        assert!(sync.timelines.0.lock().await.is_empty(), "the saved list built a timeline");
+        let live = sync.summarize().await.unwrap();
+        assert!(matches!(&live[..], [RoomListDiff::Upsert(room)] if room.info.public_read_receipts.len() == 1), "the live round adds the reader");
+    });
+}
+
 /// The share picker orders by what the user sent: a later received message does not count, a room whose own message is
 /// not in the sync is asked to the server once, and both are kept.
 #[test]

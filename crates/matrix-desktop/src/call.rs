@@ -240,8 +240,8 @@ impl Account {
     }
 
     /// Android: «Answer» was pressed on the ringing notification; `answer` then takes it.
-    pub fn ring_pushed(&mut self, room: String, event: String) {
-        self.model.ring_pushed(room, event, Instant::now());
+    pub fn ring_pushed(&mut self, room: String, event: String, caller: String) {
+        self.model.ring_pushed(room, event, caller, Instant::now());
     }
 
     pub fn answer(&mut self) {
@@ -445,16 +445,16 @@ mod android {
     use std::time::Instant;
 
     /// «Answer» on the ringing notification, waiting for the window of its account.
-    static ANSWER: Mutex<Option<(String, String, String, Instant)>> = Mutex::new(None);
-    /// The room and ring event to answer, when the pressed notification is of this account (`catalog`, `account`).
-    pub fn take_pushed_answer(catalog: Option<AccountId>, account: AccountId) -> Option<(RoomScope, String)> {
+    static ANSWER: Mutex<Option<(String, String, String, String, Instant)>> = Mutex::new(None);
+    /// The room, ring event and caller to answer, when the pressed notification is of this account (`catalog`, `account`).
+    pub fn take_pushed_answer(catalog: Option<AccountId>, account: AccountId) -> Option<(RoomScope, String, String)> {
         let mut answer = ANSWER.lock().unwrap_or_else(|e| e.into_inner());
         // A ring is over in 30 s: a longer wait (no account signed in) answers nothing.
-        answer.take_if(|a| a.3.elapsed().as_secs() >= 30);
+        answer.take_if(|a| a.4.elapsed().as_secs() >= 30);
         let (tag, room, ..) = answer.as_ref()?;
         let (of, scope) = parse_remote(tag, room)?;
         let ours = of == catalog && scope == RoomScope { account_id: account, room_id: scope.room_id.clone() };
-        ours.then(|| answer.take()).flatten().map(|(_, _, event, _)| (scope, event))
+        ours.then(|| answer.take()).flatten().map(|(_, _, event, caller, _)| (scope, event, caller))
     }
 
     /// The ring of `event` stopped (caller gone, answered or refused elsewhere): the system stops ringing too.
@@ -464,11 +464,12 @@ mod android {
 
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_net_meskatech_gnobbi_Calls_nativeOnAnswer<'l>(
-        mut env: EnvUnowned<'l>, _: JClass<'l>, account: JString<'l>, room: JString<'l>, event: JString<'l>,
+        mut env: EnvUnowned<'l>, _: JClass<'l>, account: JString<'l>, room: JString<'l>, event: JString<'l>, caller: JString<'l>,
     ) {
         env.with_env(|env| -> Result<(), Error> {
             let (account, room, event) = (account.try_to_string(env)?, room.try_to_string(env)?, event.try_to_string(env)?);
-            *ANSWER.lock().unwrap_or_else(|e| e.into_inner()) = Some((account, room, event, Instant::now()));
+            let caller = caller.try_to_string(env)?;
+            *ANSWER.lock().unwrap_or_else(|e| e.into_inner()) = Some((account, room, event, caller, Instant::now()));
             matrix_engine::wake::now();
             Ok(())
         })
@@ -933,7 +934,7 @@ mod tests {
         let (commands, _) = mpsc::unbounded_channel();
         let (_, updates) = std_mpsc::channel();
         let mut account = Account { model: Model::default(), screen: Screen::new(|| {}), audio: AudioSettings::default(), commands, updates };
-        account.ring_pushed("!r:x".into(), "$e".into());
+        account.ring_pushed("!r:x".into(), "$e".into(), String::new());
         account.answer();
         assert_eq!(account.model.phase(Instant::now()), Some(crate::call_state::Phase::Failed(CallError::Media)));
     }
@@ -996,7 +997,7 @@ mod tests {
         };
         account.audio.echo_cancellation = false;
         account.audio.kbps = 12;
-        account.ring_pushed("!r:x".into(), "$e".into());
+        account.ring_pushed("!r:x".into(), "$e".into(), String::new());
         account.answer();
         let (cmd, audio) = sent.try_recv().unwrap();
         assert!(matches!(cmd, Cmd::Join { .. }), "{cmd:?}");

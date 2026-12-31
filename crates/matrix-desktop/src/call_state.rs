@@ -253,6 +253,8 @@ impl Incoming {
 pub struct Active {
     pub id: u64,
     pub room: String,
+    /// Who rang, while the room list may not be there yet; empty for our own call.
+    pub caller: String,
     started: Instant,
     connected: bool,
     answering: bool,
@@ -361,10 +363,11 @@ impl Model {
         self.ids += 1;
         let id = self.ids;
         // Entering the call is the answer to its ring.
-        self.ring.take_if(|r| r.room == room);
+        let caller = self.ring.take_if(|r| r.room == room).map(|r| r.caller).unwrap_or_default();
         self.call = Some(Active {
             id,
             room: room.clone(),
+            caller,
             started: now,
             connected: false,
             answering,
@@ -452,9 +455,9 @@ impl Model {
     }
 
     /// A ring the push service already rang for: the sync may not have brought it (nor the server's capability) yet.
-    pub fn ring_pushed(&mut self, room: String, event: String, now: Instant) {
+    pub fn ring_pushed(&mut self, room: String, event: String, caller: String, now: Instant) {
         if !self.busy() {
-            self.ring = Some(Incoming { room, event, caller: String::new(), group: false, until: now + Duration::from_secs(30) });
+            self.ring = Some(Incoming { room, event, caller, group: false, until: now + Duration::from_secs(30) });
         }
     }
 
@@ -462,8 +465,8 @@ impl Model {
         if self.busy() {
             return None;
         }
-        let ring = self.ring.take()?;
-        Some(self.begin(ring.room, true, now))
+        let room = self.ring.as_ref()?.room.clone();
+        Some(self.begin(room, true, now))
     }
 
     pub fn decline(&mut self) -> Option<Cmd> {
@@ -771,7 +774,7 @@ mod tests {
         m.start("!g".into(), t);
         m.test = Some(ServerTest::Running);
         ring(&mut m, t); // dropped: busy
-        m.ring_pushed("!r".into(), "$e".into(), t);
+        m.ring_pushed("!r".into(), "$e".into(), String::new(), t);
         m.service_restarted();
         assert_eq!(m.phase(t), Some(Phase::Failed(CallError::Media)), "the call is not dropped without a word");
         assert!(!m.busy() && m.test.is_none() && m.ring.is_some());
@@ -1104,10 +1107,25 @@ mod tests {
     #[test]
     fn a_pushed_ring_is_answered_before_the_server_is_known() {
         let (mut m, t) = (Model::default(), Instant::now());
-        m.ring_pushed("!r".into(), "$e".into(), t);
+        m.ring_pushed("!r".into(), "$e".into(), String::new(), t);
         assert_eq!(m.answer(t), Some(Cmd::Join { id: 1, room: "!r".into(), ring: false }));
-        m.ring_pushed("!q".into(), "$f".into(), t);
+        m.ring_pushed("!q".into(), "$f".into(), String::new(), t);
         assert!(m.ring.is_none(), "busy");
+    }
+
+    /// The call bar names who rang before the room list is there.
+    #[test]
+    fn an_answered_call_keeps_the_name_of_who_rang() {
+        let (mut m, t) = (Model::default(), Instant::now());
+        m.ring_pushed("!r".into(), "$e".into(), "Anna".into(), t);
+        m.answer(t);
+        assert_eq!(m.call.as_ref().map(|c| c.caller.as_str()), Some("Anna"), "pushed");
+        let (mut m, t) = model();
+        ring(&mut m, t);
+        let caller = m.ring.as_ref().map(|r| r.caller.clone()).unwrap();
+        assert!(!caller.is_empty());
+        m.answer(t);
+        assert_eq!(m.call.as_ref().map(|c| c.caller.clone()), Some(caller), "rung by the sync");
     }
 
     #[test]
@@ -1190,7 +1208,7 @@ mod tests {
         late(&mut m, t);
         // Answered after the ring and the call were over: connected, nobody there.
         let (mut m, t) = model();
-        m.ring_pushed("!r".into(), "$e".into(), t);
+        m.ring_pushed("!r".into(), "$e".into(), String::new(), t);
         m.answer(t);
         media(&mut m, 1, CallEvent::Connected, t);
         late(&mut m, t);
