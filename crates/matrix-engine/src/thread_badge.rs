@@ -23,6 +23,8 @@ struct Count {
     /// later lookup of a thread without subscription removes the row.
     unfollowed: bool,
     /// Says whether the thread's counters moved since they were read; `None` = not read since start.
+    /// Holds a subscriber: without one the SDK shrinks the thread's cache to its newest chunk, and the next
+    /// reply would be counted over that chunk alone.
     #[serde(skip)]
     moved: Option<std::sync::Mutex<Box<dyn FnMut() -> bool + Send>>>,
 }
@@ -42,8 +44,11 @@ impl Count {
         // Subscribed before reading, so that a change in between is seen next time.
         let Ok(mut info) = cache.subscribe_to_thread_info().await else { return false };
         let Ok(read) = cache.read_receipts().await else { return false };
-        let Ok((held, _subscriber)) = cache.subscribe().await else { return false };
-        self.moved = Some(std::sync::Mutex::new(Box::new(move || info.next().now_or_never().is_some())));
+        let Ok((held, subscriber)) = cache.subscribe().await else { return false };
+        self.moved = Some(std::sync::Mutex::new(Box::new(move || {
+            let _held = &subscriber;
+            info.next().now_or_never().is_some()
+        })));
         let latest = held.last().and_then(|e| e.timestamp()).map_or(0, |ts| ts.get().into());
         let new = (read.num_unread, read.num_notifications, read.num_mentions, latest);
         let old = (self.unread, self.notifications, self.mentions, self.latest);

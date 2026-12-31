@@ -202,6 +202,22 @@ fn thread_replies_count_in_the_room_badge() {
             .expect("SETUP: mark as read");
         step!("mark_as_read_reads_threads", &room, (0, 0));
 
+        // Several unread replies (one delivery skips the others), only the main chat read, one more reply: the
+        // badge goes up by one. A thread never opened: an open one keeps its whole cache.
+        let tail = send("alice", &room, "tail-root", None, false).await;
+        let (client, _timelines) = sync.live_handles_for_test();
+        let followed = crate::threads::follow(&client, account, &scope, &tail, Some(true)).await;
+        assert_eq!(followed, Some(true), "SETUP: thread subscription");
+        settle(&mut sync, &mut seen, &room, (0, 0)).await;
+        for body in ["tail-one", "tail-two", "tail-three"] {
+            send("bob", &room, body, Some(&tail), false).await;
+        }
+        step!("tail_replies", &room, (3, 0));
+        read_main!();
+        step!("tail_main_read", &room, (3, 0));
+        send("bob", &room, "tail-four", Some(&tail), false).await;
+        step!("tail_new_reply_after_main_read", &room, (4, 0));
+
         let wrong: Vec<_> = steps.iter().filter(|(_, got, want)| got != want).collect();
         assert!(wrong.is_empty(), "BADGE (unread, mentions) wrong, as (step, got, want): {wrong:?}");
     });
