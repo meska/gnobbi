@@ -317,6 +317,8 @@ pub enum RoomListEvent {
     Alert(RoomScope, Option<matrix_domain::notifications::MessagePreview>),
     /// Who is typing in the room now (display names, own user excluded); empty = nobody.
     Typing(RoomScope, Vec<String>),
+    /// The ignore list changed (here or on another device) and the saved history is gone: views read theirs again.
+    IgnoreListChanged,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum RoomSyncStatus {

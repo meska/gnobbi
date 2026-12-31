@@ -44,6 +44,11 @@ impl ThreadCounts {
         self.map.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    /// The ignore list changed: the server counts other replies now.
+    pub(crate) fn clear(&self) {
+        self.map().clear();
+    }
+
     pub(crate) fn cached(&self, key: &Key, sig: &Signature, now: Instant) -> Option<u32> {
         match self.map().get(key) {
             Some((s, State::Known(n, at))) if s == sig && now.duration_since(*at) < FRESH => Some(*n),

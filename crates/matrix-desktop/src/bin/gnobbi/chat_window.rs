@@ -69,6 +69,14 @@ impl ChatWindow {
         Self { history, pending, messages, heights: Default::default(), first_visible: 0, threads: Default::default(), near_top: false, draft, mentions: Vec::new(), reading: (false, false), read_dirty: true, read_after: None, info_open: false, search_open: false, search_term: String::new(), attachment: None, poll_open: false, poll_form: Default::default(), confirm: None, info: Default::default() }
     }
 
+    /// Reads the room from the start again: the rows held may no longer be what the room shows.
+    pub fn reload(&mut self, scope: &RoomScope) {
+        self.history = HistorySession::new();
+        self.pending = self.history.select(Some(scope.clone()));
+        self.messages = self.pending.as_ref().map(|r| DemoHistory::new(r.tag.scope().clone(), 0));
+        self.heights = Default::default();
+    }
+
     /// A page or live read that belongs to this window's history.
     pub fn apply(&mut self, result: HistoryResult) {
         let live = self.history.is_live(&result.tag);

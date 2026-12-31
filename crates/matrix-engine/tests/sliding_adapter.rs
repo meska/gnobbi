@@ -639,7 +639,7 @@ async fn collect(
                 RoomListEvent::Status(RoomSyncStatus::Connecting) => {}
                 RoomListEvent::Status(_) => panic!("adapter reported a failure"),
                 RoomListEvent::TimelineActivity(s) => seen.activity.push(s),
-                RoomListEvent::Order(_) | RoomListEvent::Alert(..) | RoomListEvent::Typing(..) => {}
+                RoomListEvent::Order(_) | RoomListEvent::Alert(..) | RoomListEvent::Typing(..) | RoomListEvent::IgnoreListChanged => {}
             }
         }
     })

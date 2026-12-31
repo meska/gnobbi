@@ -185,6 +185,9 @@ pub async fn run(
     // Before start, so no delivery is missed; the broadcast carries what classic /sync returned.
     let mut updates = client.subscribe_to_all_room_updates();
     let mut session_changes = client.subscribe_to_session_changes();
+    let mut ignored = client.subscribe_to_ignore_user_list_changes();
+    // Dropped with `run`, which aborts it.
+    let mut refill = tokio::task::JoinSet::new();
     // A late key (to-device, backup) makes the SDK redecrypt cached events: only this update tells the open view to re-read.
     let mut keys = client.encryption().room_keys_received_stream().await.map(Box::pin);
     let mut cache_updates = client.event_cache().map(|c| c.subscribe_to_room_generic_updates());
@@ -254,6 +257,18 @@ pub async fn run(
             change = session_changes.recv() => {
                 if matches!(change, Ok(SessionChange::UnknownToken(_))) {
                     let _ = emit(sender, RoomListEvent::Status(RoomSyncStatus::AuthenticationFailed)).await;
+                    return;
+                }
+            }
+            // Both our own «Ignore» and another device's come back through sync.
+            Some(_) = ignored.next() => {
+                sync.forget_ignored().await;
+                refill.abort_all();
+                refill.spawn(crate::warm::refill(client.clone()));
+                // The list first (rows, previews, invitations), then the open views read their history again.
+                if !publish(sync, sender, &listed, &mut typing, &mut last_order, Vec::new()).await
+                    || !emit(sender, RoomListEvent::IgnoreListChanged).await
+                {
                     return;
                 }
             }

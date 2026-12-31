@@ -48,6 +48,17 @@ pub(crate) async fn warm(
     interrupt: &AtomicBool,
 ) -> usize {
     prune(client, CACHE_LIMIT).await;
+    fill(client, RECENT, stop, interrupt).await
+}
+
+/// After the whole cache was cleared (ignore list changed) every row of the list lost its preview: one page each.
+/// shortcut: one request per joined room, one at a time; upgrade if a large account shows the load.
+pub(crate) async fn refill(client: matrix_sdk::Client) {
+    let never = AtomicBool::new(false);
+    fill(&client, usize::MAX, &never, &never).await;
+}
+
+async fn fill(client: &matrix_sdk::Client, recent: usize, stop: &AtomicBool, interrupt: &AtomicBool) -> usize {
     let rooms: Vec<_> = client
         .joined_rooms()
         .into_iter()
@@ -63,7 +74,7 @@ pub(crate) async fn warm(
         })
         .collect();
     let mut warmed = 0;
-    for id in pick(&rooms, RECENT) {
+    for id in pick(&rooms, recent) {
         if stop.load(Ordering::Acquire) || interrupt.load(Ordering::Acquire) {
             break;
         }

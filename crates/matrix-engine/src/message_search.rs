@@ -548,6 +548,8 @@ fn merged(local: &[MessageHit], server: &[MessageHit]) -> Vec<MessageHit> {
 /// The state of an all-rooms search, stored with the server's hits for the next refresh. `None`: nothing to show.
 async fn everywhere_state(client: &Client, paging: &Mutex<Paging>, term: &str, local: &[MessageHit], server: Vec<MessageHit>) -> Option<MessageSearchState> {
     let mut hits = merged(local, &server);
+    // The server hits of the last answer are reused: they may predate an ignore.
+    drop_ignored(client, &mut hits).await;
     let mut p = Paging { term: term.to_owned(), source: Some(MessageSource::LocalCache), server, ..Paging::default() };
     if hits.is_empty() {
         *paging.lock().unwrap() = p;
@@ -629,8 +631,21 @@ async fn indexed(client: &Client, room_id: Option<&RoomId>, term: &str) -> Resul
         }
     }
     hits.sort_by_key(|h| std::cmp::Reverse(h.ts));
+    drop_ignored(client, &mut hits).await;
     hits.truncate(total);
     Ok((hits, None))
+}
+
+/// The local index keeps what an ignored user wrote (it comes back with an unignore): their hits are left out.
+async fn drop_ignored(client: &Client, hits: &mut Vec<MessageHit>) {
+    let mut kept = Vec::with_capacity(hits.len());
+    for hit in std::mem::take(hits) {
+        match matrix_sdk::ruma::UserId::parse(&hit.sender) {
+            Ok(user) if client.is_user_ignored(&user).await => {}
+            _ => kept.push(hit),
+        }
+    }
+    *hits = kept;
 }
 
 async fn name_senders(client: &Client, hits: &mut [MessageHit]) {

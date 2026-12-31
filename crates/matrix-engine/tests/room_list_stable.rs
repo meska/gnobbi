@@ -64,7 +64,7 @@ impl Probe {
             RoomListEvent::Status(RoomSyncStatus::Ready) => self.ready = true,
             RoomListEvent::Status(RoomSyncStatus::Connecting) => {}
             RoomListEvent::Status(_) => panic!("adapter reported a failure"),
-            RoomListEvent::TimelineActivity(_) | RoomListEvent::Alert(..) | RoomListEvent::Typing(..) => {}
+            RoomListEvent::TimelineActivity(_) | RoomListEvent::Alert(..) | RoomListEvent::Typing(..) | RoomListEvent::IgnoreListChanged => {}
         }
     }
 

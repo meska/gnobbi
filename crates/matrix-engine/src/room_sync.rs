@@ -498,6 +498,7 @@ impl RoomListWorker {
                     let presence_close = presence.clone();
                     let timelines = Timelines::new(sync.session.store.as_ref());
                     let operation_timelines = timelines.clone();
+                    sync.view_timelines = Some(timelines.clone());
                     let operation_state = sync.operation_state.clone();
                     let room_list = sync.room_list.subscribe();
                     let operation_stop = cancelled.clone();
@@ -1644,6 +1645,8 @@ pub struct RoomSync {
     /// SDK space graph, created at the first projection.
     spaces: Option<matrix_sdk_ui::spaces::SpaceService>,
     timelines: Timelines,
+    /// The worker's timelines of the open views (history and operations), dropped with `timelines` on an ignore change.
+    view_timelines: Option<Timelines>,
     operation_state: std::sync::Arc<tokio::sync::Mutex<crate::operations::OperationJournal>>,
     /// The SDK room list service of the running sync (set by `sliding::run`), for the open room's subscription.
     pub(crate) room_list: tokio::sync::watch::Sender<Option<std::sync::Arc<matrix_sdk_ui::RoomListService>>>,
@@ -1718,6 +1721,7 @@ impl RoomSync {
             activity_seen: Default::default(),
             spaces: None,
             timelines,
+            view_timelines: None,
             operation_state: std::sync::Arc::new(tokio::sync::Mutex::new(Default::default())),
             room_list: tokio::sync::watch::channel(None).0,
         }
@@ -1734,6 +1738,20 @@ impl RoomSync {
 
     pub(crate) fn account_id(&self) -> matrix_domain::AccountId {
         self.session.account_id()
+    }
+
+    /// Forgets what was read before an ignore change. The SDK empties its event cache on its own task (and the server
+    /// filters what is fetched again): waiting for the same clear here means no view reads the old rows afterwards.
+    pub(crate) async fn forget_ignored(&self) {
+        if let Some(cache) = self.session.client.as_ref().and_then(|c| c.event_cache())
+            && let Err(e) = cache.clear_all_rooms().await
+        {
+            tracing::warn!("clear event cache after ignore change: {e}");
+        }
+        for timelines in std::iter::once(&self.timelines).chain(&self.view_timelines) {
+            timelines.0.lock().await.clear();
+            timelines.2.clear();
+        }
     }
 
     pub(crate) fn client(&self) -> Option<&matrix_sdk::Client> {
@@ -2016,6 +2034,13 @@ impl RoomSync {
             .into_iter()
             .filter(|room| matches!(room.state(), RoomState::Joined | RoomState::Invited | RoomState::Knocked))
         {
+            // An invitation from an ignored user is not listed (the server only stops sending new ones).
+            let inviter = room_inviter(&room).await;
+            if let Some(id) = inviter.as_ref().and_then(|i| matrix_sdk::ruma::UserId::parse(&i.user_id).ok())
+                && client.is_user_ignored(&id).await
+            {
+                continue;
+            }
             let successor_via = match room.is_tombstoned() {
                 true => room
                     .get_state_event_static::<matrix_sdk::ruma::events::room::tombstone::RoomTombstoneEventContent>()
@@ -2113,7 +2138,7 @@ impl RoomSync {
                         last_event_ts,
                         own_sent_ts: if stored { crate::own_sent::saved(&room).await } else { crate::own_sent::latest(&room).await },
                         invited: room.state() == RoomState::Invited,
-                        inviter: room_inviter(&room).await,
+                        inviter,
                         knocked: room.state() == RoomState::Knocked,
                         topic: room.topic(),
                         topic_view: room_topic_view(&room).await,

@@ -1416,6 +1416,7 @@ impl Session {
                 }
                 RoomListEvent::Order(order) => self.sidebar.set_order(order),
                 RoomListEvent::Typing(scope, names) => self.typers.set(scope, names),
+                RoomListEvent::IgnoreListChanged => self.ignore_list_changed(),
                 RoomListEvent::Alert(scope, message) => {
                     self.notifications.set_enabled(notifications);
                     self.notifications.set_message_preview(preview);
@@ -4326,9 +4327,31 @@ impl Session {
         self.edit.as_ref().is_some_and(|e| !e.in_window)
     }
 
+    /// The engine dropped the saved history: what is on screen may hold messages that must go (or come back), and a
+    /// later read only adds and updates rows. Every view starts over, as on a change of room.
+    fn ignore_list_changed(&mut self) {
+        self.history = HistorySession::new(); // `drive_history` selects the room again and resets its views
+        for (scope, w) in self.windows.iter_mut() {
+            w.reload(scope);
+        }
+        // The held media lists may show theirs too: none is kept.
+        if let Some(scope) = self.shared.as_ref().map(|s| s.scope.clone()) {
+            self.close_shared(scope);
+        }
+        self.shared_cache.clear();
+        if self.draft_scope.is_some() {
+            (self.pins, self.pins_open) = Default::default();
+            self.op_queue.push(OperationCommand::WatchPinned { scope: self.draft_scope.clone() });
+        }
+    }
+
     /// A room summary from the sync. When the power levels changed what the user may do, the answers read under the old
     /// ones are asked again, so no panel keeps a command the user lost (or lacks one just gained).
     fn apply_room_diff(&mut self, diff: matrix_engine::RoomListDiff) {
+        // A room that leaves the list (left, or an invitation of someone now ignored) takes its alerts with it.
+        if let matrix_engine::RoomListDiff::Remove(scope) = &diff {
+            matrix_desktop::notifications::clear_rooms(self.catalog_id, vec![scope.clone()]);
+        }
         let changed = match &diff {
             matrix_engine::RoomListDiff::Upsert(new) => self.sidebar.rooms().iter().find(|r| r.scope == new.scope)
                 .filter(|old| (old.info.edit_rights, old.info.moderation, old.info.child_rights) != (new.info.edit_rights, new.info.moderation, new.info.child_rights))
@@ -8066,6 +8089,19 @@ mod leave_tests {
             s.ring_tapped_call();
             assert_eq!(s.calls.model.ring.is_some(), rings, "live {live}");
         }
+    }
+
+    #[test]
+    fn an_ignore_change_reads_the_open_room_again_from_scratch() {
+        let mut s = session();
+        s.rest_in(&scope(OTHER), 3);
+        frames(&mut s);
+        assert_eq!(s.messages.as_ref().map(|m| m.events().len()), Some(3));
+        s.ignore_list_changed();
+        frames(&mut s);
+        // A later read only adds and updates rows: what the ignored user wrote goes only with the old rows.
+        assert_eq!(s.messages.as_ref().map(|m| m.events().len()), Some(0));
+        assert!(s.history_status() == matrix_desktop::HistoryStatus::Loading);
     }
 
     #[test]
