@@ -6,12 +6,17 @@ on:
       ref:
         description: "branch, tag o SHA da caricare"
         default: main
+      version:
+        description: "versione (vuoto = default degli script)"
+        default: ""
 concurrency:
   group: testflight
   cancel-in-progress: false
 jobs:
   macos:
     runs-on: macos-arm64
+    env:
+      GNOBBI_VERSION: ${{ inputs.version }}
     steps:
       - name: Checkout
         run: |
