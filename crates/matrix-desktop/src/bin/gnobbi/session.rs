@@ -6320,7 +6320,7 @@ const TAP_SYNC_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 const LINK_LIMIT: std::time::Duration = std::time::Duration::from_secs(45);
 impl Session {
     /// The room list is the truth, also when empty: the share index may drop what it no longer lists (main.rs).
-    #[cfg(any(test, target_os = "ios"))]
+    #[cfg(any(test, target_os = "ios", target_os = "android"))]
     pub(crate) fn room_list_arrived(&self) -> bool {
         !self.sidebar.rooms().is_empty() || self.left_any || self.sync == Some(RoomSyncStatus::Ready)
     }
