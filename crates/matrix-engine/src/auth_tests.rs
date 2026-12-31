@@ -6,6 +6,7 @@ include!("utd_late_key_tests.rs");
 include!("thread_tests.rs");
 include!("thread_room_badge_tests.rs");
 include!("thread_room_missed_tests.rs");
+include!("thread_list_edge_tests.rs");
 include!("thread_reply_count_tests.rs");
 include!("thread_load_tests.rs");
 include!("thread_panel_tests.rs");

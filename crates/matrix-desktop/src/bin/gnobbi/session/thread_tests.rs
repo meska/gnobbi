@@ -381,3 +381,62 @@ fn next_unread_thread_opens_them_in_list_order() {
         assert_eq!(s.thread.as_ref().map(|t| t.root.as_str()), Some(want));
     }
 }
+
+/// The open room's list as the engine publishes it, applied to a session with one room: stale answers,
+/// a failed refresh, repeated «next unread» with reads and new replies in between.
+#[test]
+fn the_thread_list_updates_and_next_unread_follow_reads_and_new_replies() {
+    use matrix_engine::operations::OperationResult;
+    use matrix_engine::thread_watch::ThreadList;
+    use matrix_engine::threads::ThreadSummary;
+    let _only = crate::suspend::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("gnobbi-thread-next-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let dirs = matrix_desktop::AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") };
+    let mut s = Session::start(&dirs, dir.join("root"), None).expect("session");
+    s.draft_scope = Some(scope());
+    let thread = |root: &str, ts: u64, unread: bool| ThreadSummary {
+        root: EventId::new(root), root_sender: "@a:x.invalid".into(), root_name: None, root_body: None,
+        latest_sender: None, latest_name: None, latest_body: None, latest_ts_ms: ts, num_replies: 1, unread, mention: false,
+    };
+    let publish = |s: &mut Session, scope: RoomScope, threads: Vec<ThreadSummary>, failed: bool| {
+        let unread = threads.iter().filter(|t| t.unread).count() as u32;
+        s.result_stickers(&OperationResult::ThreadList { scope, list: ThreadList { threads, unread, mentioned: 0, failed } });
+    };
+    let open = |s: &Session| s.thread.as_ref().map(|t| t.root.as_str().to_owned());
+
+    // No thread at all: nothing happens.
+    s.open_next_unread_thread();
+    assert_eq!(open(&s), None);
+
+    publish(&mut s, scope(), vec![thread("$c", 30, true), thread("$b", 20, true), thread("$a", 10, true)], false);
+    s.threads_open = true;
+    let other = RoomScope { room_id: RoomId::new("!other:fixture.invalid"), ..scope() };
+    publish(&mut s, other, Vec::new(), false);
+    assert_eq!(s.threads.threads.len(), 3, "another room's late answer is ignored");
+    publish(&mut s, scope(), Vec::new(), true);
+    assert!(s.threads.failed && s.threads.threads.len() == 3 && s.threads_open, "a failed refresh keeps the rows");
+
+    s.open_next_unread_thread();
+    assert_eq!(open(&s).as_deref(), Some("$c"));
+    // Pressed again before anything was read: on to the following ones, then round.
+    for want in ["$b", "$a", "$c"] {
+        s.open_next_unread_thread();
+        assert_eq!(open(&s).as_deref(), Some(want));
+    }
+    // $c read, then a new reply lands in it while we are in $b.
+    publish(&mut s, scope(), vec![thread("$c", 30, false), thread("$b", 20, true), thread("$a", 10, true)], false);
+    s.open_next_unread_thread();
+    assert_eq!(open(&s).as_deref(), Some("$b"));
+    publish(&mut s, scope(), vec![thread("$c", 40, true), thread("$b", 20, false), thread("$a", 10, true)], false);
+    for want in ["$a", "$c"] {
+        s.open_next_unread_thread();
+        assert_eq!(open(&s).as_deref(), Some(want));
+    }
+    // All read: the thread on screen stays.
+    publish(&mut s, scope(), vec![thread("$c", 40, false), thread("$b", 20, false), thread("$a", 10, false)], false);
+    s.open_next_unread_thread();
+    assert_eq!(open(&s).as_deref(), Some("$c"));
+    drop(s);
+    let _ = std::fs::remove_dir_all(dir);
+}
