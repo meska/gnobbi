@@ -2083,7 +2083,7 @@ impl RoomSync {
             }
             let peer_receipts = open_receipts(&self.timelines, &room).await;
             let latest = matrix_sdk_ui::timeline::RoomExt::latest_event(&room).await;
-            let (thread_unread, thread_mentions) = self.thread_index.unread(&room).await;
+            let (thread_unread, thread_mentions) = self.thread_index.unread(&room, stored).await;
             let unread = room.num_unread_notifications() + thread_unread;
             let stamp = room.recency_stamp().map(u64::from);
             let (mut preview, last_event_ts, mut preview_is_label) = row_preview(&latest, unread > 0 || room.is_marked_unread(), &mut self.activity_seen, &id, stamp, now_ms());
@@ -2196,7 +2196,7 @@ impl RoomSync {
     pub(crate) async fn refresh_unread(&mut self, id: &matrix_sdk::ruma::RoomId) -> Option<RoomListDiff> {
         let room = self.session.client.as_ref()?.get_room(id)?;
         self.previous.get(id.as_str())?;
-        let (thread_unread, thread_mentions) = self.thread_index.unread(&room).await;
+        let (thread_unread, thread_mentions) = self.thread_index.unread(&room, false).await;
         let summary = self.previous.get_mut(id.as_str())?;
         let unread = room.num_unread_notifications() + thread_unread;
         let mentions = room.num_unread_mentions() + thread_mentions;

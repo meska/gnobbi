@@ -394,8 +394,8 @@ diff -ruN a/src/event_cache/caches/room/state.rs b/src/event_cache/caches/room/s
              //
              // - either the event was an `AnyTimelineEvent` cast to
 diff -ruN a/src/event_cache/caches/thread/mod.rs b/src/event_cache/caches/thread/mod.rs
---- a/src/event_cache/caches/thread/mod.rs	2026-12-28 09:40:34
-+++ b/src/event_cache/caches/thread/mod.rs	2026-12-28 09:40:34
+--- a/src/event_cache/caches/thread/mod.rs	2026-12-31 21:58:06.660486658 +0100
++++ b/src/event_cache/caches/thread/mod.rs	2026-12-31 21:58:06.660932366 +0100
 @@ -84,6 +84,10 @@
 
      /// Update sender for this thread.
@@ -415,20 +415,33 @@ diff -ruN a/src/event_cache/caches/thread/mod.rs b/src/event_cache/caches/thread
              }),
          };
 
-@@ -231,6 +236,13 @@
-         trace!("added a thread event cache subscriber; new count: {}", subscribers_handle.count());
-
+@@ -233,6 +238,13 @@
          Ok((events, subscriber))
-+    }
-+
+     }
+
 +    /// Gnobbi: while `on`, back-pagination reads the saved chunks across the gaps (no network),
 +    /// so a thread whose live events each left a gap shows what the store holds when the
 +    /// server cannot be reached. The holes stay marked as gaps in memory.
 +    pub fn set_read_through_gaps(&self, on: bool) {
 +        self.inner.read_through_gaps.store(on, std::sync::atomic::Ordering::Relaxed);
++    }
++
+     /// Return a [`ThreadPagination`] useful for running back-pagination queries
+     /// in this thread.
+     pub fn pagination(&self) -> ThreadPagination {
+@@ -249,6 +261,12 @@
+         &self.inner.update_sender
      }
 
-     /// Return a [`ThreadPagination`] useful for running back-pagination queries
++    /// Gnobbi: adds newer replies the sync skipped, fetched by the caller (oldest first), as a limited sync
++    /// would: `prev_batch` is the token for the replies before them. Paging only goes back from the cache.
++    pub async fn push_missed(&self, events: Vec<crate::deserialized_responses::TimelineEvent>, prev_batch: Option<String>) -> Result<()> {
++        self.handle_timeline(Timeline { limited: true, prev_batch, events }, MaybeReceiptEventContent::none()).await
++    }
++
+     /// Handle an update from a joined room.
+     #[instrument(skip_all, fields(room_id = %self.inner.room_id, thread_root = %self.inner.thread_id))]
+     pub(super) async fn handle_joined_room_update(
 --- a/src/event_cache/caches/thread/pagination.rs	2026-12-29 08:32:47.566345209 +0100
 +++ b/src/event_cache/caches/thread/pagination.rs	2026-12-29 08:32:47.566992792 +0100
 @@ -101,9 +101,14 @@
