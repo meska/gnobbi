@@ -517,6 +517,11 @@ mod tests {
         assert_eq!((usage.score(&habit, share::now_ms()) > 0., usage.score(&left, share::now_ms()) > 0.), (true, false));
         let order: Vec<_> = targets(&[&s], &rooms, "", &usage).iter().map(|t| rooms[0][t.room].name.clone()).collect();
         assert_eq!(order, ["Bbb", "Aaa"]);
+        // The user is known but the list is not there yet.
+        s.sidebar = matrix_desktop::Sidebar::connected(AccountId::new(1));
+        assert!(!s.room_list_arrived());
+        forget_left(&dirs.data, &[&s], &[summaries(&s)]);
+        assert!(share::Usage::load(&dirs.data).score(&habit, share::now_ms()) > 0., "list not arrived: nothing is forgotten");
         std::fs::remove_dir_all(&base).unwrap();
     }
 

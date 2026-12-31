@@ -1011,6 +1011,28 @@ fn the_last_message_sent_by_the_user_comes_from_the_cache_or_is_asked_once() {
     });
 }
 
+/// A room where the user never wrote keeps that answer: it is not asked again at every start.
+#[test]
+fn a_room_with_nothing_of_the_user_is_asked_once() {
+    use serde_json::json;
+    let theirs = json!({"type": "m.room.message", "event_id": "$other", "sender": "@bob:test", "origin_server_ts": 8_000, "content": {"msgtype": "m.text", "body": "x"}});
+    let (url, asked) = logged_server(
+        vec![json!({"next_batch": "s1", "rooms": {"join": {"!quiet:test": {"timeline": {"events": [theirs]}}}}})],
+        json!({"start": "a", "chunk": []}),
+    );
+    runtime().block_on(async {
+        use matrix_sdk::{authentication::matrix::MatrixSession, store::RoomLoadSettings};
+        let client = matrix_sdk::Client::builder().homeserver_url(url).server_versions([matrix_sdk::ruma::api::MatrixVersion::V1_11]).build().await.unwrap();
+        let session: MatrixSession = serde_json::from_value(json!({"user_id": "@alice:test", "device_id": "D", "access_token": "t"})).unwrap();
+        client.matrix_auth().restore_session(session, RoomLoadSettings::default()).await.unwrap();
+        client.sync_once(Default::default()).await.unwrap();
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        crate::own_sent::backfill(&client, &stop).await;
+        crate::own_sent::backfill(&client, &stop).await;
+        assert_eq!(asked.lock().unwrap().len(), 1);
+    });
+}
+
 /// New messages from a limited sync unload all but the newest chunk of the Timeline: the page older than
 /// the rows already on screen must still arrive, in server order.
 #[test]
