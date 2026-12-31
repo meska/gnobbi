@@ -967,30 +967,48 @@ fn logged_server(syncs: Vec<serde_json::Value>, messages: serde_json::Value) -> 
     (url, asked)
 }
 
-/// The list at start comes from the store alone: no Timeline is built for it (with hundreds of small rooms that
-/// kept the list away for seconds). The first live round adds the reader circles.
+/// The list builds no Timeline, at start or live (with hundreds of small rooms that held it for seconds): reader
+/// circles come when a view opens the room, and follow the receipts that arrive while it is open.
 #[test]
-fn the_saved_list_builds_no_timeline_and_the_live_round_adds_the_readers() {
+fn the_room_list_builds_no_timeline_and_an_open_room_gets_the_readers() {
     use serde_json::json;
-    let message = json!({"type": "m.room.message", "event_id": "$m", "sender": "@alice:test", "origin_server_ts": 5_000, "content": {"msgtype": "m.text", "body": "x"}});
-    let url = scripted_server(
-        vec![json!({"next_batch": "s1", "rooms": {"join": {"!two:test": {
-            "timeline": {"events": [message]},
-            "ephemeral": {"events": [{"type": "m.receipt", "content": {"$m": {"m.read": {"@bob:test": {"ts": 6_000}}}}}]},
-        }}}})],
-        json!({}),
-    );
+    let batch = |batch: &str, event: &str, ts: u64| json!({"next_batch": batch, "rooms": {"join": {"!two:test": {
+        "timeline": {"events": [{"type": "m.room.message", "event_id": event, "sender": "@alice:test", "origin_server_ts": ts, "content": {"msgtype": "m.text", "body": "x"}}]},
+        "ephemeral": {"events": [{"type": "m.receipt", "content": {event: {"m.read": {"@bob:test": {"ts": ts + 1}}}}}]},
+    }}}});
+    let url = scripted_server(vec![batch("s1", "$m", 5_000), batch("s2", "$n", 7_000)], json!({}));
     runtime().block_on(async {
         use matrix_sdk::{authentication::matrix::MatrixSession, store::RoomLoadSettings};
         let client = matrix_sdk::Client::builder().homeserver_url(url).server_versions([matrix_sdk::ruma::api::MatrixVersion::V1_11]).build().await.unwrap();
         let session: MatrixSession = serde_json::from_value(json!({"user_id": "@alice:test", "device_id": "D", "access_token": "t"})).unwrap();
         client.matrix_auth().restore_session(session, RoomLoadSettings::default()).await.unwrap();
         client.sync_once(Default::default()).await.unwrap();
-        let mut sync = RoomSync::from_client(matrix_domain::AccountId::new(1), client);
+        let mut sync = RoomSync::from_client(matrix_domain::AccountId::new(1), client.clone());
+        let readers_on = |diffs: &[RoomListDiff], event: &str| matches!(diffs, [RoomListDiff::Upsert(room)]
+            if matches!(&room.info.public_read_receipts[..], [r] if r.event_id.as_str() == event && r.readers == 1));
         assert_eq!(sync.saved_batch().await.unwrap().len(), 1);
-        assert!(sync.timelines.0.lock().await.is_empty(), "the saved list built a timeline");
-        let live = sync.summarize().await.unwrap();
-        assert!(matches!(&live[..], [RoomListDiff::Upsert(room)] if room.info.public_read_receipts.len() == 1), "the live round adds the reader");
+        sync.summarize().await.unwrap();
+        assert!(sync.timelines.0.lock().await.is_empty(), "the room list built a timeline");
+
+        let changed = sync.timelines_changed();
+        let room = client.get_room(matrix_sdk::ruma::room_id!("!two:test")).unwrap();
+        sync.timelines.get(&room).await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(5), changed.notified()).await.expect("opening signals");
+        let opened = sync.refresh_receipts().await;
+        assert!(readers_on(&opened, "$m"), "the opened room gets its readers");
+        assert!(sync.summarize().await.unwrap().is_empty(), "the next round keeps them");
+
+        client.sync_once(Default::default()).await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                changed.notified().await;
+                if readers_on(&sync.refresh_receipts().await, "$n") {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("a later receipt reaches the open room");
     });
 }
 
@@ -1117,5 +1135,46 @@ fn older_page_arrives_after_new_messages_unloaded_the_rows_on_screen() {
 
         let older = page(next).await.expect("older page after new messages");
         assert_eq!(ids(&older), expected(50..75));
+    });
+}
+
+/// Temporary measurement (not committed): 800 small rooms in a sqlite store, time of the first live projection.
+#[test]
+#[ignore = "measurement"]
+fn measure_first_live_round_800() {
+    use serde_json::json;
+    let join: serde_json::Map<String, serde_json::Value> = (0..800).map(|n| {
+        let id = format!("$m{n}");
+        let member = |u: &str| json!({"type": "m.room.member", "state_key": u, "sender": u, "event_id": format!("$j{n}{u}"), "origin_server_ts": 1_000, "content": {"membership": "join", "displayname": u}});
+        (format!("!r{n}:test"), json!({
+            "summary": {"m.joined_member_count": 2},
+            "state": {"events": [
+                {"type": "m.room.create", "state_key": "", "sender": "@alice:test", "event_id": format!("$c{n}"), "origin_server_ts": 500, "content": {"room_version": "11"}},
+                member("@alice:test"), member("@bob:test"),
+            ]},
+            "timeline": {"events": [{"type": "m.room.message", "event_id": id, "sender": "@alice:test", "origin_server_ts": 5_000 + n, "content": {"msgtype": "m.text", "body": "x"}}]},
+            "ephemeral": {"events": [{"type": "m.receipt", "content": {id.clone(): {"m.read": {"@bob:test": {"ts": 6_000}}}}}]},
+        }))
+    }).collect();
+    let url = scripted_server(vec![json!({"next_batch": "s1", "rooms": {"join": join}})], json!({}));
+    tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+        use matrix_sdk::{authentication::matrix::MatrixSession, store::RoomLoadSettings};
+        let dir = std::env::temp_dir().join(format!("gnobbi-measure-{}", std::process::id()));
+        let client = matrix_sdk::Client::builder().homeserver_url(url).server_versions([matrix_sdk::ruma::api::MatrixVersion::V1_11]).sqlite_store(&dir, None).build().await.unwrap();
+        let session: MatrixSession = serde_json::from_value(json!({"user_id": "@alice:test", "device_id": "D", "access_token": "t"})).unwrap();
+        client.matrix_auth().restore_session(session, RoomLoadSettings::default()).await.unwrap();
+        client.sync_once(Default::default()).await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        let mut sync = RoomSync::from_client(matrix_domain::AccountId::new(1), client);
+        let t = std::time::Instant::now();
+        let saved = sync.saved_batch().await.unwrap().len();
+        println!("MEASURE saved_batch rooms={saved} ms={}", t.elapsed().as_millis());
+        let t = std::time::Instant::now();
+        let live = sync.summarize().await.unwrap().len();
+        println!("MEASURE first_live_round changed={live} ms={}", t.elapsed().as_millis());
+        let t = std::time::Instant::now();
+        let again = sync.summarize().await.unwrap().len();
+        println!("MEASURE next_round changed={again} ms={}", t.elapsed().as_millis());
+        let _ = std::fs::remove_dir_all(&dir);
     });
 }

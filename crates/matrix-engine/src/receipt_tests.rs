@@ -10,6 +10,7 @@ fn disposable_receipt_public_peer_reaches_incremental_room_projection() {
         room_request(&config, "bob", reqwest::Method::POST, &format!("join/{room}"), serde_json::json!({})).await;
         let mut sync = RoomSync::new(login(&config, "alice", 54).await);
         sync.sliding_round().await.unwrap();
+        sync.open_view(room).await;
         let sent = room_request(&config, "alice", reqwest::Method::PUT,
             &format!("rooms/{room}/send/m.room.message/p054-message"),
             serde_json::json!({"msgtype":"m.text","body":"città 🦀"})).await;
@@ -241,6 +242,7 @@ fn disposable_receipt_bob_reads_through_timeline() {
         let (bob, alice) = (sessions.pop().unwrap(), sessions.pop().unwrap());
         let (mut alice, mut bob) = (RoomSync::new(alice), RoomSync::new(bob));
         alice.sliding_round().await.unwrap();
+        alice.open_view(&room).await;
         // Alice sends while bob's sliding run is live, so bob counts it as unread.
         let mut bob_unread = None;
         for change in bob.sliding_round_after(async {
@@ -408,6 +410,7 @@ fn disposable_receipt_times_of_each_reader_match_the_server() {
         for n in &readers { room_request(&config, n, reqwest::Method::POST, &format!("join/{room}"), serde_json::json!({})).await; }
         let mut sync = RoomSync::new(login(&config, "alice", 61).await);
         sync.sliding_round().await.unwrap();
+        sync.open_view(&room).await;
         let sent = room_request(&config, "alice", reqwest::Method::PUT, &format!("rooms/{room}/send/m.room.message/rcpt-ts"),
             serde_json::json!({"msgtype":"m.text","body":"letto da molti"})).await;
         let event = sent["event_id"].as_str().unwrap().to_owned();

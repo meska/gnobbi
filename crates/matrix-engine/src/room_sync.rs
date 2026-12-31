@@ -496,9 +496,9 @@ impl RoomListWorker {
                     let operation_client = client.clone();
                     let presence = crate::presence::Publisher::default();
                     let presence_close = presence.clone();
-                    let timelines = Timelines::new(sync.session.store.as_ref());
+                    // One set with the room list: it reads the reader circles from the views' timelines.
+                    let timelines = sync.timelines.clone();
                     let operation_timelines = timelines.clone();
-                    sync.view_timelines = Some(timelines.clone());
                     let operation_state = sync.operation_state.clone();
                     let room_list = sync.room_list.subscribe();
                     let operation_stop = cancelled.clone();
@@ -1657,8 +1657,6 @@ pub struct RoomSync {
     /// SDK space graph, created at the first projection.
     spaces: Option<matrix_sdk_ui::spaces::SpaceService>,
     timelines: Timelines,
-    /// The worker's timelines of the open views (history and operations), dropped with `timelines` on an ignore change.
-    view_timelines: Option<Timelines>,
     operation_state: std::sync::Arc<tokio::sync::Mutex<crate::operations::OperationJournal>>,
     /// The SDK room list service of the running sync (set by `sliding::run`), for the open room's subscription.
     pub(crate) room_list: tokio::sync::watch::Sender<Option<std::sync::Arc<matrix_sdk_ui::RoomListService>>>,
@@ -1733,7 +1731,6 @@ impl RoomSync {
             activity_seen: Default::default(),
             spaces: None,
             timelines,
-            view_timelines: None,
             operation_state: std::sync::Arc::new(tokio::sync::Mutex::new(Default::default())),
             room_list: tokio::sync::watch::channel(None).0,
         }
@@ -1760,10 +1757,7 @@ impl RoomSync {
         {
             tracing::warn!("clear event cache after ignore change: {e}");
         }
-        for timelines in std::iter::once(&self.timelines).chain(&self.view_timelines) {
-            timelines.0.lock().await.clear();
-            timelines.2.clear();
-        }
+        self.timelines.clear().await;
     }
 
     pub(crate) fn client(&self) -> Option<&matrix_sdk::Client> {
@@ -1973,6 +1967,13 @@ impl RoomSync {
         Ok(diffs)
     }
 
+    /// Fixture: what a view does when it opens a room, so the list carries its reader circles.
+    #[cfg(test)]
+    pub(crate) async fn open_view(&self, room: &str) {
+        let room = self.client().unwrap().get_room(&matrix_sdk::ruma::RoomId::parse(room).unwrap()).unwrap();
+        self.timelines.get(&room).await.unwrap();
+    }
+
     /// Fixture: one sliding round for a bare client, the only way tests catch a client up.
     #[cfg(test)]
     pub(crate) async fn sliding_catch_up(client: &matrix_sdk::Client) -> Result<(), SyncError> {
@@ -2078,18 +2079,7 @@ impl RoomSync {
                     let _ = latest.listen_to_room(room.room_id()).await;
                 }
             }
-            // Peer markers are drawn in small rooms only (cost: every item is scanned); the Timeline reads them from the SDK store and receipt events.
-            let peer_receipts = if !stored && room.state() == RoomState::Joined && room.joined_members_count() <= crate::receipts::MAX_RECEIPT_ROOM {
-                match self.timelines.get(&room).await {
-                    Ok(timeline) => {
-                        let own = client.user_id().map(ToString::to_string).unwrap_or_default();
-                        crate::receipts::peer_receipts(&timeline, &own).await
-                    }
-                    Err(_) => Vec::new(),
-                }
-            } else {
-                Vec::new()
-            };
+            let peer_receipts = open_receipts(&self.timelines, &room).await;
             let latest = matrix_sdk_ui::timeline::RoomExt::latest_event(&room).await;
             let unread = room.num_unread_notifications();
             let stamp = room.recency_stamp().map(u64::from);
@@ -2195,6 +2185,31 @@ impl RoomSync {
         self.activity_seen.retain(|id, _| current.contains_key(id));
         self.previous = current;
         Ok(changes)
+    }
+
+    /// Reader circles of the open rooms only, as changes to the summaries already published.
+    pub(crate) async fn refresh_receipts(&mut self) -> Vec<RoomListDiff> {
+        let Some(client) = self.session.client.clone() else {
+            return Vec::new();
+        };
+        let mut changes = Vec::new();
+        // shortcut: every open room is read again at each change; track the changed one if many open rooms make this show.
+        for id in self.timelines.open_rooms().await {
+            let Some(room) = client.get_room(&id) else { continue };
+            let receipts = open_receipts(&self.timelines, &room).await;
+            if let Some(summary) = self.previous.get_mut(id.as_str())
+                && summary.info.public_read_receipts != receipts
+            {
+                summary.info.public_read_receipts = receipts;
+                changes.push(RoomListDiff::Upsert(Box::new(summary.clone())));
+            }
+        }
+        changes
+    }
+
+    /// Fires when the timeline of an open room changes (receipts included).
+    pub(crate) fn timelines_changed(&self) -> std::sync::Arc<tokio::sync::Notify> {
+        self.timelines.3.changed.clone()
     }
 
     /// Direct children of each joined space, from the SDK space graph (parents are joined spaces
@@ -2905,15 +2920,49 @@ pub(crate) struct Timelines(
     std::sync::Arc<tokio::sync::Mutex<std::collections::HashMap<TimelineKey, std::sync::Arc<matrix_sdk_ui::timeline::Timeline>>>>,
     pub(crate) crate::sending::VideoContext,
     pub(crate) crate::thread_counts::ThreadCounts,
+    Watchers,
 );
+
+/// One task per room timeline that signals its changes; dropped with the set.
+#[derive(Clone, Default)]
+pub(crate) struct Watchers {
+    changed: std::sync::Arc<tokio::sync::Notify>,
+    tasks: std::sync::Arc<std::sync::Mutex<tokio::task::JoinSet<()>>>,
+}
+
+/// Peer markers of a small room some view has open. Reader circles are drawn there only, so the room list
+/// never builds a `Timeline` (one per room held the first live round for seconds).
+async fn open_receipts(timelines: &Timelines, room: &matrix_sdk::Room) -> Vec<crate::receipts::PublicReadReceipt> {
+    if room.state() != RoomState::Joined || room.joined_members_count() > crate::receipts::MAX_RECEIPT_ROOM {
+        return Vec::new();
+    }
+    let Some(timeline) = timelines.0.lock().await.get(&(room.room_id().to_owned(), None)).cloned() else {
+        return Vec::new();
+    };
+    let own = room.own_user_id().to_string();
+    crate::receipts::peer_receipts(&timeline, &own).await
+}
 
 /// A room's own timeline (no root) or one of its threads.
 type TimelineKey = (matrix_sdk::ruma::OwnedRoomId, Option<matrix_sdk::ruma::OwnedEventId>);
 
 impl Timelines {
     pub(crate) fn new(store: Option<&crate::persistence::AccountStore>) -> Self {
-        Self(Default::default(), crate::sending::VideoContext::for_store(store), Default::default())
+        Self(Default::default(), crate::sending::VideoContext::for_store(store), Default::default(), Default::default())
     }
+    async fn open_rooms(&self) -> Vec<matrix_sdk::ruma::OwnedRoomId> {
+        self.0.lock().await.keys().filter(|k| k.1.is_none()).map(|k| k.0.clone()).collect()
+    }
+
+    pub(crate) async fn clear(&self) {
+        self.0.lock().await.clear();
+        self.2.clear();
+        // A subscription keeps the SDK timeline alive: stop them too.
+        if let Ok(mut tasks) = self.3.tasks.lock() {
+            tasks.abort_all();
+        }
+    }
+
     pub(crate) async fn get(
         &self,
         room: &matrix_sdk::Room,
@@ -2988,6 +3037,21 @@ impl Timelines {
                 .await
                 .map_err(|_| crate::history::HistoryError::Unavailable)?,
         );
+        if key.1.is_none() {
+            let (_, changes) = timeline.subscribe().await;
+            let changed = self.3.changed.clone();
+            if let Ok(mut tasks) = self.3.tasks.lock() {
+                tasks.spawn(async move {
+                    let mut changes = std::pin::pin!(changes);
+                    loop {
+                        changed.notify_one();
+                        if futures_util::StreamExt::next(&mut changes).await.is_none() {
+                            break;
+                        }
+                    }
+                });
+            }
+        }
         all.insert(key, timeline.clone());
         Ok(timeline)
     }
