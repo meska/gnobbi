@@ -50,7 +50,7 @@ async fn plain(config: &serde_json::Value, who: &str) -> Client {
 
 /// The engine worker of bob, logged in like the app does.
 struct App {
-    _worker: RoomListWorker,
+    worker: RoomListWorker,
     events: Receiver<RoomListEvent>,
     ops: Sender<OperationCommand>,
     results: Receiver<OperationResult>,
@@ -65,21 +65,31 @@ struct App {
 }
 
 fn app(config: &serde_json::Value) -> App {
+    start(config, false)
+}
+
+/// `restart`: the same profile, unlocked again as after closing the app.
+fn start(config: &serde_json::Value, restart: bool) -> App {
     let root = PathBuf::from(std::env::var("FIXTURE_RUN_ROOT").unwrap()).join("profile-bob");
-    std::fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+    if !restart {
+        std::fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+    }
     let (url, password) = (config["url"].as_str().unwrap().to_owned(), config["bob_password"].as_str().unwrap().to_owned());
     let ca = std::fs::read(config["ca"].as_str().unwrap()).unwrap();
     let (mut worker, events) = RoomListWorker::spawn(move || async move {
         let mut profile = SignInProfile::open(root).unwrap();
-        profile
-            .password_login(url, format!("@bob:{SERVER}"), Secret::new(password).unwrap(), Secret::new("gnobbi-test-phrase-0123456789".into()).unwrap(), Some(ca))
-            .await
-            .map_err(|_| matrix_engine::auth::AuthError::Storage)
+        let phrase = Secret::new("gnobbi-test-phrase-0123456789".into()).unwrap();
+        let session = if restart {
+            profile.unlock(phrase, Some(ca)).await
+        } else {
+            profile.password_login(url, format!("@bob:{SERVER}"), Secret::new(password).unwrap(), phrase, Some(ca)).await
+        };
+        session.map_err(|_| matrix_engine::auth::AuthError::Storage)
     })
     .unwrap();
     let (ops, results) = worker.take_operation_route().unwrap();
     let (history, pages) = worker.take_history_route().unwrap();
-    App { _worker: worker, events, ops, results, history, pages, views: ViewRequests::new(), changes: 0, alerts: Vec::new(), rooms: BTreeMap::new() }
+    App { worker, events, ops, results, history, pages, views: ViewRequests::new(), changes: 0, alerts: Vec::new(), rooms: BTreeMap::new() }
 }
 
 impl App {
@@ -304,5 +314,76 @@ fn ignored_users_vanish_and_come_back() {
         assert!(!alerts.is_empty() && alerts.iter().all(|a| a.starts_with("carol")), "alerts while ignored: {alerts:?}");
         assert_eq!(unread, Some(1), "carol's message stays unread");
         assert!(complete(&again), "after own unignore only {again:?}");
+    });
+}
+
+
+/// Rooms whose history the search index has marked as fully fetched, in any `rooms.txt` under `dir`.
+fn indexed(dir: &std::path::Path) -> usize {
+    std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| {
+        let path = e.path();
+        if path.is_dir() { return indexed(&path); }
+        if e.file_name() != "rooms.txt" { return 0; }
+        std::fs::read_to_string(path).map_or(0, |t| t.lines().filter(|l| l.starts_with("d ")).count())
+    }).sum()
+}
+
+/// Closing the app before the previews are fetched again must not lose them: the next start goes on.
+/// PROBE_TARGET=ignore_live PROBE_TEST=previews_come_back_after_a_restart python3 tools/timeline_probe.py
+#[test]
+#[ignore = "requires the timeline_probe script"]
+fn previews_come_back_after_a_restart() {
+    let config = config();
+    tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+        let bob = plain(&config, "bob").await;
+        // More rooms than the start warm-up covers, made by three users (Synapse limits room creation per user).
+        let (alice, carol) = (plain(&config, "alice").await, plain(&config, "carol").await);
+        let bob_id: OwnedUserId = format!("@bob:{SERVER}").try_into().unwrap();
+        let mut rooms = Vec::new();
+        for n in 0..14 {
+            let owner = [&bob, &alice, &carol][n % 3];
+            let room = owner.create_room(assign!(CreateRoomRequest::new(), { name: Some(format!("stanza {n}")), invite: if n % 3 == 0 { vec![] } else { vec![bob_id.clone()] } })).await.unwrap();
+            let mine = if n % 3 == 0 { room.clone() } else { joined(&bob, &room).await };
+            mine.send(RoomMessageEventContent::text_plain(format!("zebra {n}"))).await.unwrap();
+            // The newest event is not a message: the sync alone brings no preview, only history does.
+            room.set_room_topic(&format!("topic {n}")).await.unwrap();
+            rooms.push(mine.room_id().to_string());
+        }
+        let missing = |app: &App| rooms.iter().enumerate().filter(|(n, id)| app.rooms.get(*id).and_then(|r| r.info.preview.as_deref()) != Some(&format!("zebra {n}"))).count();
+        let mut app = app(&config);
+        let start_time = Instant::now();
+        while missing(&app) > 0 {
+            assert!(start_time.elapsed() < WAIT, "fixture: {} rooms without preview", missing(&app));
+            app.pump(Duration::from_secs(1)).await;
+        }
+
+        // The app has been open for a while: the search index marked every history as fetched ('d') and will not page it again.
+        let profile = PathBuf::from(std::env::var("FIXTURE_RUN_ROOT").unwrap()).join("profile-bob");
+        while indexed(&profile) < rooms.len() {
+            assert!(start_time.elapsed() < 3 * WAIT, "fixture: {} rooms indexed", indexed(&profile));
+            app.pump(Duration::from_secs(1)).await;
+        }
+        app.ignore(&format!("@dave:{SERVER}"), true).await;
+        while app.changes == 0 {
+            app.pump(Duration::from_millis(20)).await;
+        }
+        let lost = missing(&app);
+        println!("[chiusa] senza anteprima: {lost}");
+        assert!(lost > 0, "refill already over, nothing to test");
+        let App { worker, .. } = app;
+        worker.shutdown().unwrap();
+
+        let mut app = start(&config, true);
+        // As the app does: the last room is opened at once, which ends the warm-up.
+        let scope = RoomScope { account_id: AccountId::new(1), room_id: RoomId::new(rooms[13].as_str()) };
+        let tag = app.views.start(scope).unwrap();
+        app.history.send(HistoryRequest { tag, before: None, open: true }).await.ok().expect("history route closed");
+        let start_time = Instant::now();
+        // The SDK waits 3 s per room for a sync token before asking the server.
+        while missing(&app) > 0 && start_time.elapsed() < 3 * WAIT {
+            let _ = tokio::time::timeout(Duration::from_millis(10), app.pages.recv()).await;
+            app.pump(Duration::from_secs(1)).await;
+        }
+        assert_eq!(missing(&app), 0, "rooms still without preview after the restart");
     });
 }

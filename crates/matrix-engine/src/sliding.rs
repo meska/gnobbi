@@ -262,6 +262,7 @@ pub async fn run(
             }
             // Both our own «Ignore» and another device's come back through sync.
             Some(_) = ignored.next() => {
+                crate::warm::mark_refill(&client).await;
                 sync.forget_ignored().await;
                 refill.abort_all();
                 refill.spawn(crate::warm::refill(client.clone()));
@@ -379,6 +380,9 @@ pub async fn run(
             if !emit(sender, RoomListEvent::Status(RoomSyncStatus::Ready)).await {
                 return;
             }
+            // Previews a previous run, or an offline spell, did not get to fetch again.
+            refill.abort_all();
+            refill.spawn(crate::warm::refill(client.clone()));
             if !std::mem::replace(&mut warmed, true) {
                 on_ready();
             }

@@ -48,17 +48,36 @@ pub(crate) async fn warm(
     interrupt: &AtomicBool,
 ) -> usize {
     prune(client, CACHE_LIMIT).await;
-    fill(client, RECENT, stop, interrupt).await
+    fill(client, RECENT, stop, interrupt).await.0
+}
+
+/// Saved while previews are still to be fetched again, so that closing the app does not lose them.
+const REFILL: &[u8] = b"gnobbi.refill_previews";
+
+/// Call before clearing the whole event cache.
+pub(crate) async fn mark_refill(client: &matrix_sdk::Client) {
+    if let Err(e) = client.state_store().set_custom_value_no_read(REFILL, vec![1]).await {
+        tracing::warn!("mark previews to fetch again: {e}");
+    }
 }
 
 /// After the whole cache was cleared (ignore list changed) every row of the list lost its preview: one page each.
+/// Does nothing without `mark_refill`; the mark stays until every room answered.
 /// shortcut: one request per joined room, one at a time; upgrade if a large account shows the load.
 pub(crate) async fn refill(client: matrix_sdk::Client) {
+    if !matches!(client.state_store().get_custom_value(REFILL).await, Ok(Some(_))) {
+        return;
+    }
     let never = AtomicBool::new(false);
-    fill(&client, usize::MAX, &never, &never).await;
+    if fill(&client, usize::MAX, &never, &never).await.1
+        && let Err(e) = client.state_store().remove_custom_value(REFILL).await
+    {
+        tracing::warn!("forget previews to fetch again: {e}");
+    }
 }
 
-async fn fill(client: &matrix_sdk::Client, recent: usize, stop: &AtomicBool, interrupt: &AtomicBool) -> usize {
+/// Returns how many rooms it filled, and whether none was left out or failed.
+async fn fill(client: &matrix_sdk::Client, recent: usize, stop: &AtomicBool, interrupt: &AtomicBool) -> (usize, bool) {
     let rooms: Vec<_> = client
         .joined_rooms()
         .into_iter()
@@ -73,9 +92,10 @@ async fn fill(client: &matrix_sdk::Client, recent: usize, stop: &AtomicBool, int
             )
         })
         .collect();
-    let mut warmed = 0;
+    let (mut warmed, mut complete) = (0, true);
     for id in pick(&rooms, recent) {
         if stop.load(Ordering::Acquire) || interrupt.load(Ordering::Acquire) {
+            complete = false;
             break;
         }
         let Some(room) = client.get_room(&id) else {
@@ -96,9 +116,11 @@ async fn fill(client: &matrix_sdk::Client, recent: usize, stop: &AtomicBool, int
             Ok(Some(_))
         ) {
             warmed += 1;
+        } else {
+            complete = false;
         }
     }
-    warmed
+    (warmed, complete)
 }
 
 #[cfg(test)]
