@@ -154,6 +154,35 @@ mod tests {
         State::new(RoomScope { account_id: matrix_domain::AccountId::new(1), room_id: matrix_domain::RoomId::new("!r:x") })
     }
 
+    /// Both button rows of a request end where the full-width line above them ends (its start edge right to left).
+    #[test]
+    fn the_buttons_of_a_request_sit_at_the_far_end_of_the_panel() {
+        let t = matrix_desktop::Theme::Dark.tokens();
+        let mut wrong = Vec::new();
+        for lang in ["en", "ar"] {
+            i18n::apply(i18n::Preference::Fixed(lang), None);
+            for declining in [false, true] {
+                let mut k = state();
+                k.set(vec![KnockRequestItem { reason: Some("May I?".into()), ..req("@dario:x", true) }]);
+                k.open = true;
+                k.declining = declining.then(|| ("@dario:x".into(), String::new()));
+                let out = crate::media_cards::probe::bounds(egui::vec2(300., 500.), |ui| {
+                    crate::dir::scope(ui, |ui| { show(ui, &mut k, &Default::default(), &t); });
+                });
+                let find = |name: &str| out.iter().find(|n| n.1 == name).unwrap_or_else(|| panic!("no «{name}»: {out:?}")).2;
+                let head = find(&i18n::t("Join requests ({n})").replace("{n}", "1"));
+                // The first of the two is the one at the far end.
+                let last = find(i18n::t(if declining { "Cancel" } else { "Decline" }));
+                let off = if lang == "ar" { last.left() - head.left() } else { last.right() - head.right() };
+                if off.abs() > 1. {
+                    wrong.push(format!("{lang} declining={declining}: head {head:?} button {last:?}"));
+                }
+            }
+        }
+        i18n::apply(i18n::Preference::Fixed("en"), None);
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
     #[test]
     fn the_list_asks_for_seen_only_while_open_and_with_unseen_requests() {
         let mut k = state();
