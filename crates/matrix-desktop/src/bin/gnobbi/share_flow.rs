@@ -169,8 +169,13 @@ fn locate<'a>(users: &[String], key: &'a str) -> Option<(usize, &'a str)> {
     Some((users.iter().position(|u| u == user)?, room))
 }
 
+/// The user id of the account: from its profile, or from the catalog while the network has not answered.
+fn known_user(s: &crate::session::Session) -> Option<String> {
+    s.verification.as_ref().and_then(|v| v.profile()).map(|(id, _)| id.clone()).or_else(|| s.catalog_user.clone())
+}
+
 fn user_id(s: &crate::session::Session) -> String {
-    s.verification.as_ref().and_then(|v| v.profile()).map(|(id, _)| id.clone()).unwrap_or_else(|| s.user.clone())
+    known_user(s).unwrap_or_else(|| s.user.clone())
 }
 
 fn summaries(s: &crate::session::Session) -> Vec<RoomSummary> {
@@ -183,6 +188,15 @@ fn targets(sessions: &[&crate::session::Session], rooms: &[Vec<RoomSummary>], qu
     let users: Vec<String> = sessions.iter().map(|s| user_id(s)).collect();
     let now = share::now_ms();
     share::share_targets(&refs, query, |account, r| usage.score(&share::share_key(&users[account], r.scope.room_id.as_str()), now))
+}
+
+/// Drops the habits of left rooms and signed-out accounts, only once every account's list and user id are there.
+#[cfg(any(test, target_os = "android"))]
+fn forget_left(data: &std::path::Path, sessions: &[&crate::session::Session], rooms: &[Vec<RoomSummary>]) {
+    if sessions.iter().all(|s| s.account.is_some() && s.room_list_arrived() && known_user(s).is_some()) {
+        let listed = sessions.iter().zip(rooms).flat_map(|(s, r)| r.iter().map(|r| share::share_key(&user_id(s), r.scope.room_id.as_str()))).collect();
+        share::Usage::retain(data, &listed);
+    }
 }
 
 impl App {
@@ -371,9 +385,8 @@ impl App {
             let sessions = self.share_sessions();
             let rooms: Vec<Vec<RoomSummary>> = sessions.iter().map(|s| summaries(s)).collect();
             // Left rooms and signed-out accounts are forgotten, once every list is there.
-            if let Some(dirs) = &self.dirs && !sessions.is_empty() && sessions.iter().all(|s| s.account.is_some() && s.room_list_arrived()) {
-                let listed = sessions.iter().zip(&rooms).flat_map(|(s, r)| r.iter().map(|r| share::share_key(&user_id(s), r.scope.room_id.as_str()))).collect();
-                share::Usage::retain(&dirs.data, &listed);
+            if let Some(dirs) = &self.dirs && !sessions.is_empty() {
+                forget_left(&dirs.data, &sessions, &rooms);
             }
             let entries: Vec<Tile> = targets(&sessions, &rooms, "", &self.share_usage())
                 .into_iter()
@@ -388,7 +401,7 @@ impl App {
             if entries.is_empty() && !state.published.is_empty() {
                 mobile::commit_shortcuts();
                 state.published.clear();
-                if let Some(dirs) = &self.dirs {
+                if let Some(dirs) = &self.dirs && sessions.iter().all(|s| s.account.is_none()) {
                     share::Usage::retain(&dirs.data, &Default::default());
                 }
             }
@@ -476,6 +489,35 @@ mod tests {
         });
         assert!(!purposes.is_empty(), "the sheet has a text field");
         assert_eq!(told, Some(false));
+    }
+
+    /// Offline start: the room list comes from the cache before the profile comes from the network.
+    #[test]
+    fn habits_survive_a_start_without_the_profile() {
+        let base = std::env::temp_dir().join(format!("gnobbi-share-habits-{}", std::process::id()));
+        let dirs = matrix_desktop::AppDirs { config: base.join("c"), data: base.join("d"), cache: base.join("k") };
+        std::fs::create_dir_all(&dirs.data).unwrap();
+        let mut s = crate::session::Session::start(&dirs, base.join("root"), None).expect("session");
+        s.account = Some(AccountId::new(1));
+        s.sidebar = matrix_desktop::Sidebar::connected(AccountId::new(1));
+        for name in ["Aaa", "Bbb"] {
+            s.sidebar.apply_diff(matrix_engine::RoomListDiff::Upsert(Box::new(RoomSummary { scope: scope(name), name: name.into(), unread: 0, info: Default::default() })));
+        }
+        let habit = share::share_key("@marco:t.invalid", "!Bbb:t.invalid");
+        share::Usage::record(&dirs.data, std::slice::from_ref(&habit), share::now_ms());
+        let rooms = vec![summaries(&s)];
+        forget_left(&dirs.data, &[&s], &rooms);
+        assert!(share::Usage::load(&dirs.data).score(&habit, share::now_ms()) > 0., "user unknown: nothing is forgotten");
+        // The account catalog knows the user without the network.
+        s.catalog_user = Some("@marco:t.invalid".into());
+        let left = share::share_key("@marco:t.invalid", "!left:t.invalid");
+        share::Usage::record(&dirs.data, std::slice::from_ref(&left), share::now_ms());
+        forget_left(&dirs.data, &[&s], &rooms);
+        let usage = share::Usage::load(&dirs.data);
+        assert_eq!((usage.score(&habit, share::now_ms()) > 0., usage.score(&left, share::now_ms()) > 0.), (true, false));
+        let order: Vec<_> = targets(&[&s], &rooms, "", &usage).iter().map(|t| rooms[0][t.room].name.clone()).collect();
+        assert_eq!(order, ["Bbb", "Aaa"]);
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     fn scope(r: &str) -> RoomScope {

@@ -1024,7 +1024,9 @@ impl eframe::App for App {
             let mut catalog = None;
             for (s, root) in std::iter::once((&mut *session, &self.root)).chain(self.parked.iter_mut().map(|p| (&mut p.session, &p.root))) {
                 if s.catalog_id.is_none() && s.account.is_some() {
-                    s.catalog_id = catalog.get_or_insert_with(|| matrix_desktop::AccountCatalog::load(d)).id_for_root(d, root);
+                    let catalog = catalog.get_or_insert_with(|| matrix_desktop::AccountCatalog::load(d));
+                    s.catalog_id = catalog.id_for_root(d, root);
+                    s.catalog_user = s.catalog_id.and_then(|id| catalog.get(id)?.user_id.clone());
                     // The pusher of this account says which store the notification extension must open.
                     if let Some(id) = s.catalog_id && let Ok(dir) = root.strip_prefix(&d.data) {
                         matrix_engine::push::set_account(root.clone(), matrix_engine::push::AccountTag { catalog: id, dir: dir.to_string_lossy().into_owned() });

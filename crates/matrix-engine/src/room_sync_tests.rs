@@ -929,9 +929,16 @@ fn members_read_of_a_huge_room() {
 }
 /// A homeserver that answers only `/sync` (the batches given, in order) and `/messages` (the page given).
 fn scripted_server(syncs: Vec<serde_json::Value>, messages: serde_json::Value) -> String {
+    logged_server(syncs, messages).0
+}
+
+/// `scripted_server` that also keeps the request line of every `/messages`.
+fn logged_server(syncs: Vec<serde_json::Value>, messages: serde_json::Value) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
     use std::io::{BufRead, Read, Write};
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = asked.clone();
     std::thread::spawn(move || {
         let mut syncs = syncs.into_iter();
         for mut stream in listener.incoming().map_while(Result::ok) {
@@ -948,6 +955,7 @@ fn scripted_server(syncs: Vec<serde_json::Value>, messages: serde_json::Value) -
             let (status, body) = if first.contains("/sync") {
                 ("200 OK", syncs.next().expect("scripted sync"))
             } else if first.contains("/messages") {
+                log.lock().unwrap().push(first.clone());
                 ("200 OK", messages.clone())
             } else {
                 ("404 Not Found", serde_json::json!({"errcode": "M_UNRECOGNIZED", "error": ""}))
@@ -956,7 +964,7 @@ fn scripted_server(syncs: Vec<serde_json::Value>, messages: serde_json::Value) -
             let _ = write!(stream, "HTTP/1.1 {status}\r\ncontent-type: application/json\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{body}", body.len());
         }
     });
-    url
+    (url, asked)
 }
 
 /// The share picker orders by what the user sent: a later received message does not count, a room whose own message is
@@ -966,12 +974,15 @@ fn the_last_message_sent_by_the_user_comes_from_the_cache_or_is_asked_once() {
     use serde_json::json;
     let event = |id: &str, sender: &str, ts: u64| json!({"type": "m.room.message", "event_id": id, "sender": sender, "origin_server_ts": ts, "content": {"msgtype": "m.text", "body": "x"}});
     let room = |events: Vec<serde_json::Value>| json!({"timeline": {"events": events}});
-    let url = scripted_server(
+    // A reaction of the user is not a message sent.
+    let reaction = |id: &str, ts: u64| json!({"type": "m.reaction", "event_id": id, "sender": "@alice:test", "origin_server_ts": ts, "content": {"m.relates_to": {"rel_type": "m.annotation", "event_id": "$theirs", "key": "+"}}});
+    let (url, asked) = logged_server(
         vec![json!({"next_batch": "s1", "rooms": {"join": {
-            "!seen:test": room(vec![event("$mine", "@alice:test", 5_000), event("$theirs", "@bob:test", 9_000)]),
+            "!seen:test": room(vec![event("$mine", "@alice:test", 5_000), event("$theirs", "@bob:test", 9_000), reaction("$r", 9_500)]),
             "!quiet:test": room(vec![event("$other", "@bob:test", 8_000)]),
         }}})],
-        json!({"start": "a", "chunk": [event("$old", "@alice:test", 3_000)]}),
+        // Encrypted events are filtered by the server as `m.room.encrypted`, so the newest of the page may be no message.
+        json!({"start": "a", "chunk": [reaction("$r2", 4_000), event("$old", "@alice:test", 3_000)]}),
     );
     runtime().block_on(async {
         use matrix_sdk::{authentication::matrix::MatrixSession, store::RoomLoadSettings};
@@ -990,7 +1001,12 @@ fn the_last_message_sent_by_the_user_comes_from_the_cache_or_is_asked_once() {
         }
         assert_eq!(crate::own_sent::latest(&seen).await, Some(5_000));
         assert_eq!(crate::own_sent::latest(&quiet).await, None);
-        crate::own_sent::backfill(&client, &std::sync::atomic::AtomicBool::new(false)).await;
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        crate::own_sent::backfill(&client, &stop).await;
+        crate::own_sent::backfill(&client, &stop).await;
+        let asked = asked.lock().unwrap().clone();
+        assert_eq!(asked.len(), 1, "once, and only for the room with nothing of the user's: {asked:?}");
+        assert!(asked[0].contains("limit=50"), "a page wide enough to get past events that are no messages: {}", asked[0]);
         assert_eq!((crate::own_sent::latest(&seen).await, crate::own_sent::latest(&quiet).await), (Some(5_000), Some(3_000)));
     });
 }

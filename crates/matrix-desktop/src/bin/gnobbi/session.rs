@@ -302,6 +302,8 @@ pub struct Session {
     pub account: Option<matrix_domain::AccountId>,
     /// Catalog id of this account (worker ids repeat between profile folders); set by the window.
     pub catalog_id: Option<matrix_domain::AccountId>,
+    /// The user id the catalog keeps for this account: known without the network, unlike the profile.
+    pub catalog_user: Option<String>,
     /// Display names of the other connected accounts, set by the window (a title names the recipient only with 2+ accounts).
     pub peers: Vec<String>,
     /// A notification click waiting for its room: when it came and how many rooms the user had opened by then.
@@ -841,6 +843,7 @@ impl Session {
             rooms,
             account: None,
             catalog_id: None,
+            catalog_user: None,
             peers: Vec::new(),
             pending_open: None,
             tap_jump: None,

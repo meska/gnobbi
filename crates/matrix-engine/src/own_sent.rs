@@ -68,7 +68,8 @@ pub(crate) async fn backfill(client: &Client, stop: &AtomicBool) {
             continue;
         }
         let mut options = MessagesOptions::backward();
-        options.limit = uint!(1);
+        // Not 1: the server cannot see the type of an encrypted event (call signals, verification, votes are no messages).
+        options.limit = uint!(50);
         options.filter.senders = Some(vec![me.clone()]);
         options.filter.types = Some(SENT.map(str::to_owned).to_vec());
         // A failure keeps nothing: asked again at the next start.
