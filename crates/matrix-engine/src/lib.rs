@@ -111,6 +111,8 @@ pub mod email_push;
 #[cfg(feature = "sdk")]
 mod warm;
 #[cfg(feature = "sdk")]
+mod own_sent;
+#[cfg(feature = "sdk")]
 pub mod call;
 
 /// A server-backed room-list projection; never log remote names or identities.
@@ -233,6 +235,8 @@ pub struct RoomInfo {
     pub forwarded: bool,
     /// Timestamp (ms since epoch) of the SDK latest event; None when the room has none yet.
     pub last_event_ts: Option<u64>,
+    /// When the user last sent something here (ms since epoch); None when unknown or never. Orders the share picker.
+    pub own_sent_ts: Option<u64>,
     /// The user has an invitation to this room and has not answered it. Listed by the SDK
     /// filter; the other fields describe the room as the invite shows it.
     pub invited: bool,

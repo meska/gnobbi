@@ -78,7 +78,7 @@ async fn main() {
             for c in [&ea, &eb, &va, &vb] { sync(c).await; }
             let sum = |id: &str, name: &str, ts: u64| RoomSummary { scope: RoomScope { account_id: AccountId::new(1), room_id: DomainRoomId::new(id) }, name: name.into(), unread: 0, info: RoomInfo { last_event_ts: Some(ts), ..Default::default() } };
             let (ra_rooms, rb_rooms) = ([sum(&r1, "gnobbi-test-share-ios-1", 3000), sum(&ra, "gnobbi-test-share-ios-alpha", 1000)], [sum(&r2, "gnobbi-test-share-ios-2", 4000), sum(&rb, "gnobbi-test-share-ios-beta", 2000)]);
-            write_index(&out, &[IndexAccount { tag: "1:1:accounts/1", label: "@gnobbi-test-a", rooms: &ra_rooms, loaded: true, secret: Some(sp) }, IndexAccount { tag: "2:2:accounts/2", label: "@gnobbi-test-b", rooms: &rb_rooms, loaded: true, secret: Some(sp) }], true, &Default::default()).unwrap();
+            write_index(&out, &[IndexAccount { tag: "1:1:accounts/1", label: "@gnobbi-test-a", rooms: &ra_rooms, loaded: true, secret: Some(sp), avatar: None }, IndexAccount { tag: "2:2:accounts/2", label: "@gnobbi-test-b", rooms: &rb_rooms, loaded: true, secret: Some(sp), avatar: None }], true, &Default::default()).unwrap();
             println!("{}", json!({"r1": r1, "alpha": ra, "r2": r2, "beta": rb}));
         }
         "verify" => {

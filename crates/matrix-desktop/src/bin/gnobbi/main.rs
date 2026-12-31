@@ -249,11 +249,11 @@ fn list_max_width(window_width: f32) -> f32 { (window_width - MIN_WIDTH).clamp(2
 fn publish_share_index(data: &std::path::Path, accounts: &[(&Session, &std::path::Path)], suggest: bool, pictures: &mut suggestions::Pictures) {
     let rooms: Vec<Vec<matrix_engine::RoomSummary>> = accounts.iter().map(|(s, _)| s.sidebar.rooms().iter().map(|r| matrix_engine::RoomSummary {
         scope: r.scope.clone(), name: r.name.clone(), unread: 0,
-        info: matrix_engine::RoomInfo { last_event_ts: r.info.last_event_ts, dm_user_id: r.info.dm_user_id.clone(), invited: r.info.invited, knocked: r.info.knocked, is_space: r.info.is_space, avatar: r.info.avatar.clone(), ..Default::default() },
+        info: r.info.clone(),
     }).collect()).collect();
     let tags: Vec<Option<String>> = accounts.iter().map(|(s, root)| suggestions::tag(data, root, s)).collect();
     let secrets: Vec<_> = accounts.iter().zip(&tags).map(|((s, _), tag)| suggestions::secret(data, s, tag.as_deref()?)).collect();
-    let index: Vec<_> = accounts.iter().zip(&rooms).zip(&tags).zip(&secrets).filter_map(|((((s, _), rooms), tag), secret)| Some(gnobbi_share::IndexAccount { tag: tag.as_deref()?, label: &s.account_name, rooms, loaded: s.room_list_arrived(), secret: secret.as_ref().map(|s| s.as_str()) })).collect();
+    let index: Vec<_> = accounts.iter().zip(&rooms).zip(&tags).zip(&secrets).filter_map(|((((s, _), rooms), tag), secret)| Some(gnobbi_share::IndexAccount { tag: tag.as_deref()?, label: &s.account_name, rooms, loaded: s.room_list_arrived(), secret: secret.as_ref().map(|s| s.as_str()), avatar: s.verification.as_ref().and_then(|v| v.profile_avatar()) })).collect();
     let written = gnobbi_share::write_index(data, &index, suggest, &pictures.ready);
     pictures.published();
     if let Ok(published) = &written {
@@ -296,7 +296,7 @@ struct App {
     merged_hit: Option<(usize, matrix_engine::operations::MessageHit)>,
     /// iOS: what the share extension's room index was last written for (sidebar revision, list arrived, account name, catalog id and suggestions on, per account).
     #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
-    share_key: Vec<(u64, bool, String, Option<u64>, bool)>,
+    share_key: Vec<(u64, bool, String, Option<u64>, Option<String>, bool)>,
     /// iOS: the chat pictures on their way to that index.
     #[cfg(target_os = "ios")]
     share_pictures: suggestions::Pictures,
@@ -1038,7 +1038,7 @@ impl eframe::App for App {
                 // Previews or notifications hidden: nothing is suggested, and what was is deleted.
                 let suggest = self.prefs.notifications && self.prefs.message_preview;
                 // An empty list arrives without a revision change, the account's name after the rooms of the cache.
-                let key: Vec<_> = all.iter().map(|(s, _)| (s.sidebar.revision(), s.room_list_arrived(), s.account_name.clone(), s.catalog_id.map(|c| c.as_u64()), suggest)).collect();
+                let key: Vec<_> = all.iter().map(|(s, _)| (s.sidebar.revision(), s.room_list_arrived(), s.account_name.clone(), s.catalog_id.map(|c| c.as_u64()), s.verification.as_ref().and_then(|v| v.profile_avatar()).map(str::to_owned), suggest)).collect();
                 if self.share_pictures.arrived() || key != self.share_key {
                     publish_share_index(&d.data, &all, suggest, &mut self.share_pictures);
                     self.share_key = key;

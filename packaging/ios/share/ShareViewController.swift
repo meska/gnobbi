@@ -24,6 +24,8 @@ private struct Row {
     let tag: String, label: String, room: String, name: String, conversation: String
     /// File of the chat's sealed picture (`share-avatars/`); nil = initials.
     let avatar: String?
+    /// The same for the picture of the chat's account.
+    let accountAvatar: String?
 }
 
 /// One shared file, already copied out of the provider (the system deletes its file when the callback returns).
@@ -87,20 +89,51 @@ private final class Avatars {
     }
 }
 
+/// The account of a chat, over the top-right corner of its avatar as in the app's room list: the account's picture, else its
+/// initial; a ring in the colour behind it keeps it apart. Proportions of the app: ring 20, picture 17 over a 40 pt avatar.
+private final class AccountBadge: UIView {
+    static let side: CGFloat = 28
+    private let initial = UILabel(), photo = UIImageView()
+    private var file: String?
+    init(behind: UIColor) {
+        super.init(frame: .zero)
+        backgroundColor = behind; layer.cornerRadius = Self.side / 2; translatesAutoresizingMaskIntoConstraints = false
+        isAccessibilityElement = false
+        // The app's avatar fallback colour and `on_accent` of its light and dark themes.
+        initial.backgroundColor = UIColor(red: 0x53 / 255, green: 0x93 / 255, blue: 0x6b / 255, alpha: 1)
+        initial.textColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0x10 / 255, green: 0x19 / 255, blue: 0x22 / 255, alpha: 1) : .white }
+        initial.textAlignment = .center; initial.font = .systemFont(ofSize: 13)
+        photo.contentMode = .scaleAspectFill
+        for v in [initial, photo] {
+            v.clipsToBounds = true; v.layer.cornerRadius = 12; v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v)
+            NSLayoutConstraint.activate([v.widthAnchor.constraint(equalToConstant: 24), v.heightAnchor.constraint(equalToConstant: 24),
+                                         v.centerXAnchor.constraint(equalTo: centerXAnchor), v.centerYAnchor.constraint(equalTo: centerYAnchor)])
+        }
+        NSLayoutConstraint.activate([widthAnchor.constraint(equalToConstant: Self.side), heightAnchor.constraint(equalToConstant: Self.side)])
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    /// Shown only with several accounts.
+    func show(_ r: Row, accounts: Int, avatars: Avatars, base: URL?) {
+        isHidden = accounts < 2; photo.image = nil; file = r.accountAvatar
+        initial.text = r.label.drop(while: { $0 == "@" }).first.map { $0.uppercased() } ?? "?"
+        guard !isHidden, let wanted = r.accountAvatar, let base else { return }
+        avatars.picture(wanted, tag: r.tag, base: base, pixels: 24 * traitCollection.displayScale) { [weak self] image in
+            guard let self, self.file == wanted, image.size != .zero else { return }
+            self.photo.image = image; self.initial.text = nil
+        }
+    }
+}
+
 private final class ChatCell: UICollectionViewCell {
     static let id = "chat"
-    private let avatar = UILabel(), badge = UILabel(), name = UILabel(), ring = UIView(), photo = UIImageView()
+    private let avatar = UILabel(), badge = AccountBadge(behind: .systemBackground), name = UILabel(), ring = UIView(), photo = UIImageView()
     /// The picture this cell is waiting for: a reused cell ignores the one of its earlier chat.
     private var file: String?
     override init(frame: CGRect) {
         super.init(frame: frame)
-        for l in [avatar, badge] {
-            l.textAlignment = .center; l.textColor = .white; l.clipsToBounds = true; l.translatesAutoresizingMaskIntoConstraints = false
-            l.isAccessibilityElement = false
-        }
+        avatar.textAlignment = .center; avatar.textColor = .white; avatar.clipsToBounds = true; avatar.translatesAutoresizingMaskIntoConstraints = false
+        avatar.isAccessibilityElement = false
         avatar.font = .systemFont(ofSize: 20, weight: .semibold); avatar.layer.cornerRadius = 28
-        badge.font = .systemFont(ofSize: 10, weight: .bold); badge.layer.cornerRadius = 11
-        badge.layer.borderWidth = 2; badge.layer.borderColor = UIColor.systemBackground.cgColor
         photo.contentMode = .scaleAspectFill; photo.clipsToBounds = true; photo.layer.cornerRadius = 28; photo.translatesAutoresizingMaskIntoConstraints = false
         ring.layer.cornerRadius = 33; ring.layer.borderWidth = 3; ring.layer.borderColor = UIColor.tintColor.cgColor
         ring.isHidden = true; ring.translatesAutoresizingMaskIntoConstraints = false
@@ -114,8 +147,8 @@ private final class ChatCell: UICollectionViewCell {
             photo.leadingAnchor.constraint(equalTo: avatar.leadingAnchor), photo.trailingAnchor.constraint(equalTo: avatar.trailingAnchor),
             ring.centerXAnchor.constraint(equalTo: avatar.centerXAnchor), ring.centerYAnchor.constraint(equalTo: avatar.centerYAnchor),
             ring.widthAnchor.constraint(equalToConstant: 66), ring.heightAnchor.constraint(equalToConstant: 66),
-            badge.widthAnchor.constraint(equalToConstant: 22), badge.heightAnchor.constraint(equalToConstant: 22),
-            badge.trailingAnchor.constraint(equalTo: avatar.trailingAnchor, constant: 4), badge.bottomAnchor.constraint(equalTo: avatar.bottomAnchor, constant: 2),
+            // Top-right: 14 of 40 from the centre in the app, 20 of 56 here; mirrored in right-to-left.
+            NSLayoutConstraint(item: badge, attribute: .leading, relatedBy: .equal, toItem: avatar, attribute: .centerX, multiplier: 1, constant: 20 - AccountBadge.side / 2), badge.centerYAnchor.constraint(equalTo: avatar.centerYAnchor, constant: -20),
             name.topAnchor.constraint(equalTo: avatar.bottomAnchor, constant: 8), name.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 2),
             name.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -2), name.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -8),
         ])
@@ -132,7 +165,7 @@ private final class ChatCell: UICollectionViewCell {
                 self.photo.image = image; self.avatar.text = nil; self.avatar.backgroundColor = .clear
             }
         }
-        badge.isHidden = accounts < 2; badge.text = initials(r.label); badge.backgroundColor = color(r.tag)
+        badge.show(r, accounts: accounts, avatars: avatars, base: base)
         name.text = r.name
         accessibilityLabel = accounts < 2 ? r.name : "\(r.name), \(r.label)"
         accessibilityTraits = isSelected ? [.button, .selected] : .button
@@ -142,6 +175,7 @@ private final class ChatCell: UICollectionViewCell {
 
 final class ShareViewController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegate, UISearchBarDelegate {
     private let search = UISearchBar(), error = UILabel(), panel = UIStackView(), to = UILabel(), summary = UILabel()
+    private let mark = AccountBadge(behind: .secondarySystemBackground), markSlot = UIView()
     private let caption = UITextField(), send = UIButton(configuration: .filled()), thumb = UIImageView(), spin = UIActivityIndicatorView(style: .medium)
     private var grid: UICollectionView!
     private var rows: [Row] = [], accounts = 0
@@ -179,7 +213,11 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         thumb.isAccessibilityElement = false
         thumb.widthAnchor.constraint(equalToConstant: 56).isActive = true; thumb.heightAnchor.constraint(equalToConstant: 56).isActive = true
         let texts = UIStackView(arrangedSubviews: [to, summary]); texts.axis = .vertical; texts.spacing = 2
-        let head = UIStackView(arrangedSubviews: [thumb, texts]); head.spacing = 12; head.alignment = .center
+        // The chosen chat's account, at the top-right of the send box.
+        markSlot.addSubview(mark)
+        NSLayoutConstraint.activate([markSlot.widthAnchor.constraint(equalToConstant: AccountBadge.side), markSlot.heightAnchor.constraint(equalToConstant: 56),
+                                     mark.topAnchor.constraint(equalTo: markSlot.topAnchor), mark.centerXAnchor.constraint(equalTo: markSlot.centerXAnchor)])
+        let head = UIStackView(arrangedSubviews: [thumb, texts, markSlot]); head.spacing = 12; head.alignment = .center
         caption.placeholder = tr("Caption"); caption.borderStyle = .roundedRect; caption.font = .preferredFont(forTextStyle: .body)
         caption.adjustsFontForContentSizeCategory = true; caption.accessibilityLabel = tr("Caption"); caption.returnKeyType = .done
         caption.addTarget(self, action: #selector(dismissKeyboard), for: .editingDidEndOnExit)
@@ -246,7 +284,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         accounts = json["accounts"] as? Int ?? 0
         rows = (json["rows"] as? [[String: Any]] ?? []).compactMap { r in
             guard let tag = r["tag"] as? String, let room = r["room"] as? String, let name = r["name"] as? String else { return nil }
-            return Row(tag: tag, label: r["label"] as? String ?? "", room: room, name: name, conversation: r["conversation"] as? String ?? "", avatar: r["avatar"] as? String)
+            return Row(tag: tag, label: r["label"] as? String ?? "", room: room, name: name, conversation: r["conversation"] as? String ?? "", avatar: r["avatar"] as? String, accountAvatar: r["account_avatar"] as? String)
         }
         suggest = json["suggest"] as? Bool ?? false
         // A tapped suggestion opens on its chat, of its account. One that no longer exists leaves the plain picker.
@@ -269,7 +307,8 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     }
     private func pick(_ row: Row) {
         chosen = row; sentCount = 0
-        to.text = row.name; clearError(); updatePanel()
+        to.text = row.name; mark.show(row, accounts: accounts, avatars: avatars, base: base); markSlot.isHidden = accounts < 2
+        clearError(); updatePanel()
     }
     func searchBar(_ s: UISearchBar, textDidChange t: String) { reload() }
     func searchBarSearchButtonClicked(_ s: UISearchBar) { s.resignFirstResponder() }
@@ -341,7 +380,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         if loaded && items.isEmpty { show(error: skipped > 0 ? tr("Too large or not supported") : tr("Nothing to send")) }
         else if skipped > 0 { show(error: String(format: tr("%d skipped: too large or not supported"), skipped)) }
         send.isEnabled = chosen != nil && !items.isEmpty && !busy
-        panel.accessibilityLabel = chosen.map { String(format: tr("Send to %@"), $0.name) }
+        panel.accessibilityLabel = chosen.map { String(format: tr("Send to %@"), accounts < 2 ? $0.name : "\($0.name), \($0.label)") }
         showPanel()
     }
 
@@ -390,6 +429,8 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
                     done = i + 1
                 }
             } else { code = 3 }
+            // What one usually shares to comes first next time.
+            if code == 0 { gnobbi_share_record(base.path, chosen.tag, chosen.room) }
             let image = picture.map { Data(bytes: $0, count: pictureLen) }
             gnobbi_nse_free_bytes(picture, pictureLen)
             // Asked again: previews or notifications may have been hidden, or the chat left, while sending.

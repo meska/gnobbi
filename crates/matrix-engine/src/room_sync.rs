@@ -1453,6 +1453,7 @@ impl RoomListWorker {
                             let index_dir = index_dir.clone();
                             tokio::spawn(async move {
                                 crate::warm::warm(&client, &stop, &opened).await;
+                                crate::own_sent::backfill(&client, &stop).await;
                                 // Then the message index: what the cache holds, and older history, a little at a time.
                                 crate::search_index::backfill(&client, index_dir.as_deref().filter(|_| !cfg!(windows)), &stop).await;
                             });
@@ -2099,6 +2100,7 @@ impl RoomSync {
                         preview_is_label,
                         forwarded: forwarded.is_some(),
                         last_event_ts,
+                        own_sent_ts: crate::own_sent::latest(&room).await,
                         invited: room.state() == RoomState::Invited,
                         inviter: room_inviter(&room).await,
                         knocked: room.state() == RoomState::Knocked,

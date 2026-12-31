@@ -3,7 +3,7 @@
 //! with `show` and acts on the returned `Action`. Nothing here searches, reads an intent or sends.
 use crate::avatar::Avatar;
 use crate::icons::Icon;
-use crate::list::{one_line, rgb};
+use crate::list::{AccountMark, one_line, rgb};
 use eframe::egui::{self, Rect, Sense, Vec2};
 use matrix_desktop::{DesignTokens, i18n};
 
@@ -12,13 +12,6 @@ const AVATAR: f32 = 40.;
 const THUMB: f32 = 44.;
 const CHECK: f32 = 22.;
 
-/// The account a chat belongs to, drawn over its avatar when more than one account is signed in.
-pub struct Account {
-    pub avatar: Avatar,
-    pub initial: String,
-    pub name: String,
-}
-
 pub struct Target {
     /// Stable across searches (account + room): what `Sheet::selected` holds.
     pub key: String,
@@ -26,7 +19,8 @@ pub struct Target {
     pub initials: String,
     pub color: u32,
     pub avatar: Avatar,
-    pub account: Option<Account>,
+    /// Drawn over its avatar when more than one account is signed in, as in the room list.
+    pub account: Option<AccountMark>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -172,10 +166,8 @@ fn targets(ui: &mut egui::Ui, s: &mut Sheet, t: &DesignTokens) {
             let c = flip(egui::pos2(rect.left() + PAD + AVATAR / 2., rect.center().y));
             crate::avatar::paint(ui, c, AVATAR, rgb(target.color), &target.avatar, &target.initials, 15., rgb(t.avatar_text));
             if let Some(a) = &target.account {
-                // A ring in the row colour keeps the small picture apart from the chat's, as in the merged room list.
-                let o = flip(egui::pos2(rect.left() + PAD + AVATAR / 2. + 14., rect.center().y + 14.));
-                ui.painter().circle_filled(o, 10., row_fill);
-                crate::avatar::paint(ui, o, 17., rgb(crate::AVATAR), &a.avatar, &a.initial, 9., rgb(t.on_accent));
+                // Top-right, where the room list puts it.
+                a.paint(ui, flip(egui::pos2(rect.left() + PAD + AVATAR / 2. + 14., rect.center().y - 14.)), row_fill, t);
             }
             let text_left = rect.left() + PAD + AVATAR + PAD;
             let tick = on || s.multi;
@@ -341,7 +333,7 @@ fn fixture(ctx: &egui::Context, state: &str) -> Sheet {
         &["Anna Rossi", "Famiglia", "Luca Bianchi", "Condominio via Garibaldi", "Giulia", "Lavoro", "Paolo Verdi", "Calcetto del giovedì", "Mamma", "Vicini di casa"]
     };
     let colors = [0x53936b, 0x4a7fb5, 0xb5654a, 0x8a5fb0, 0xb09a3f];
-    let account = |i: usize| (state != "one-account").then(|| if i % 3 == 1 { Account { avatar: Avatar::Missing, initial: "L".into(), name: "Lavoro".into() } } else { Account { avatar: Avatar::Missing, initial: "M".into(), name: "Marco".into() } });
+    let account = |i: usize| (state != "one-account").then(|| if i % 3 == 1 { AccountMark { avatar: Avatar::Missing, initial: "L".into(), name: "Lavoro".into() } } else { AccountMark { avatar: Avatar::Missing, initial: "M".into(), name: "Marco".into() } });
     let mut targets: Vec<Target> = names.iter().enumerate().map(|(i, n)| Target { key: i.to_string(), name: (*n).to_owned(), initials: matrix_desktop::initials(n), color: colors[i % colors.len()], avatar: Avatar::Missing, account: account(i) }).collect();
     let mut sheet = Sheet { query: String::new(), caption: String::new(), targets: Vec::new(), selected: Vec::new(), multi: state != "single", items, phase: Phase::Pick };
     match state {

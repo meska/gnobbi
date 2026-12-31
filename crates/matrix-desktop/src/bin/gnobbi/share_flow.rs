@@ -3,7 +3,8 @@
 //! upload limit as the composer), then the shell finishes and gives the screen back to the app the share came from.
 //! Also publishes the newest chats as Direct Share tiles. Look: `share_sheet`; everything here is state and sending.
 use crate::avatar;
-use crate::share_sheet::{self, Account, Action, Item, Kind, Phase, Sheet, Target};
+use crate::list::AccountMark;
+use crate::share_sheet::{self, Action, Item, Kind, Phase, Sheet, Target};
 use crate::{mobile, App};
 use eframe::egui;
 use matrix_desktop::{i18n, share_intake, DesignTokens};
@@ -78,6 +79,8 @@ pub struct Flow {
     want: Option<((String, String), Instant)>,
     sending: Option<Sending>,
     born: Instant,
+    /// Where one has shared to before, read once when the sheet opens.
+    usage: share::Usage,
 }
 
 fn is_link(text: &str) -> bool {
@@ -174,6 +177,14 @@ fn summaries(s: &crate::session::Session) -> Vec<RoomSummary> {
     s.sidebar.rooms().iter().map(|r| RoomSummary { scope: r.scope.clone(), name: r.name.clone(), unread: r.unread, info: r.info.clone() }).collect()
 }
 
+/// The chats of every account that match `query`, in the order of the picker (`matrix_engine::share`).
+fn targets(sessions: &[&crate::session::Session], rooms: &[Vec<RoomSummary>], query: &str, usage: &share::Usage) -> Vec<share::ShareTarget> {
+    let refs: Vec<&[RoomSummary]> = rooms.iter().map(Vec::as_slice).collect();
+    let users: Vec<String> = sessions.iter().map(|s| user_id(s)).collect();
+    let now = share::now_ms();
+    share::share_targets(&refs, query, |account, r| usage.score(&share::share_key(&users[account], r.scope.room_id.as_str()), now))
+}
+
 impl App {
     fn share_sessions(&self) -> Vec<&crate::session::Session> {
         self.session.iter().chain(self.parked.iter().map(|p| &p.session)).collect()
@@ -183,25 +194,27 @@ impl App {
         if slot == 0 { self.session.as_mut() } else { self.parked.get_mut(slot - 1).map(|p| &mut p.session) }
     }
 
-    /// Rows of the sheet: the chats of every account that match the search, newest first (shared logic), with the Direct Share tile ticked.
+    fn share_usage(&self) -> share::Usage {
+        self.dirs.as_ref().map(|d| share::Usage::load(&d.data)).unwrap_or_default()
+    }
+
+    /// Rows of the sheet: the chats of every account that match the search, in the shared order, with the Direct Share tile ticked.
     fn share_fill(&self, flow: &mut Flow) {
         let sessions = self.share_sessions();
         let rooms: Vec<Vec<RoomSummary>> = sessions.iter().map(|s| summaries(s)).collect();
-        let refs: Vec<&[RoomSummary]> = rooms.iter().map(Vec::as_slice).collect();
         let users: Vec<String> = sessions.iter().map(|s| user_id(s)).collect();
         let several = sessions.iter().filter(|s| s.account.is_some()).count() > 1;
-        flow.sheet.targets = share::share_targets(&refs, &flow.sheet.query)
+        flow.sheet.targets = targets(&sessions, &rooms, &flow.sheet.query, &flow.usage)
             .into_iter()
             .map(|t| {
                 let (owner, room) = (sessions[t.account], &sessions[t.account].sidebar.rooms()[t.room]);
-                let who = if owner.account_name.is_empty() { &owner.user } else { &owner.account_name };
                 Target {
                     key: key(&users[t.account], &room.scope),
                     name: room.name.clone(),
                     initials: room.initials.clone(),
                     color: room.color,
                     avatar: avatar::lookup(&owner.avatars, room.info.avatar.as_deref()),
-                    account: several.then(|| Account { avatar: owner.own_avatar(), initial: who.trim_start_matches('@').chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_else(|| "?".to_owned()), name: who.clone() }),
+                    account: several.then(|| AccountMark::of(owner)),
                 }
             })
             .collect();
@@ -274,7 +287,7 @@ impl App {
         if ready && flow.as_ref().is_none_or(|f| !matches!(f.sheet.phase, Phase::Sending(_))) && let Some(inc) = share_intake::take() {
             let want = inc.shortcut.as_deref().and_then(|s| s.split_once('\t')).map(|(u, r)| ((u.to_owned(), r.to_owned()), Instant::now()));
             let sheet = Sheet { query: String::new(), caption: String::new(), targets: Vec::new(), selected: Vec::new(), multi: true, items: items(ctx, &inc.draft, &inc.names), phase: Phase::Pick };
-            flow = Some(Flow { sheet, draft: inc.draft, names: inc.names, want, sending: None, born: Instant::now() });
+            flow = Some(Flow { sheet, draft: inc.draft, names: inc.names, want, sending: None, born: Instant::now(), usage: self.share_usage() });
         }
         let Some(mut f) = flow else { return false };
         // The Back key (Android) or Esc is Cancel, as on the button.
@@ -287,7 +300,14 @@ impl App {
         if let Some(mut sending) = f.sending.take() {
             if matches!(f.sheet.phase, Phase::Sending(_)) {
                 match self.share_drive(&mut sending) {
-                    Some(true) => { mobile::finish_share(Some(i18n::t("Sent"))); return true; }
+                    Some(true) => {
+                        if let Some(dirs) = &self.dirs {
+                            let keys: Vec<_> = self.share_chats(&f.sheet.selected).iter().map(|(user, scope)| share::share_key(user, scope.room_id.as_str())).collect();
+                            share::Usage::record(&dirs.data, &keys, share::now_ms());
+                        }
+                        mobile::finish_share(Some(i18n::t("Sent")));
+                        return true;
+                    }
                     Some(false) => {
                         sending.queue = std::mem::take(&mut sending.failed).into();
                         f.sheet.phase = Phase::Failed(i18n::t("Failed").to_owned());
@@ -350,8 +370,12 @@ impl App {
             state.checked = Some(Instant::now());
             let sessions = self.share_sessions();
             let rooms: Vec<Vec<RoomSummary>> = sessions.iter().map(|s| summaries(s)).collect();
-            let refs: Vec<&[RoomSummary]> = rooms.iter().map(Vec::as_slice).collect();
-            let entries: Vec<Tile> = share::share_targets(&refs, "")
+            // Left rooms and signed-out accounts are forgotten, once every list is there.
+            if let Some(dirs) = &self.dirs && sessions.iter().all(|s| s.room_list_arrived()) {
+                let listed = sessions.iter().zip(&rooms).flat_map(|(s, r)| r.iter().map(|r| share::share_key(&user_id(s), r.scope.room_id.as_str()))).collect();
+                share::Usage::retain(&dirs.data, &listed);
+            }
+            let entries: Vec<Tile> = targets(&sessions, &rooms, "", &self.share_usage())
                 .into_iter()
                 .take(TILES)
                 .map(|t| {
@@ -440,7 +464,7 @@ mod tests {
         let sheet = Sheet { query: String::new(), caption: String::new(), targets: Vec::new(), selected: Vec::new(), multi: true, items: Vec::new(), phase: Phase::Pick };
         // Old enough to show the sheet with its search field rather than the wait for the first sync.
         let born = Instant::now() - Duration::from_secs(11);
-        app.share = Some(Flow { sheet, draft, names, want: None, sending: None, born });
+        app.share = Some(Flow { sheet, draft, names, want: None, sending: None, born, usage: Default::default() });
         let mut frame = eframe::Frame::_new_kittest();
         let mut told = None;
         let purposes = crate::exact_fields_tests::purposes(&ctx, |ui| {

@@ -1,6 +1,7 @@
 //! Shared logic of «Condividi in Gnobbi» (Android, iOS) and of the multi-account list: which rooms
 //! of every account match a search, newest first, and what a share intent carries. No UI, no SDK.
 use crate::RoomSummary;
+use std::cmp::Reverse;
 
 /// True when `room` matches the search `needle` (already trimmed and lowercase; empty matches all):
 /// its name (the room name, or the display name of the peer in a DM) or the peer's MXID in a DM.
@@ -19,10 +20,12 @@ pub struct ShareTarget {
 }
 
 /// Rooms of all accounts that can receive a share (no invitations, no spaces; spaces are never selectable)
-/// and match `query` (case-insensitive, see `room_matches`), newest message first. Rooms with no
-/// message yet come last; ties go to room name, room id, then account position, so the order is stable.
-pub fn share_targets(accounts: &[&[RoomSummary]], query: &str) -> Vec<ShareTarget> {
+/// and match `query` (case-insensitive, see `room_matches`), in the order of the picker: pinned (`m.favourite`, by its
+/// `order`), then those usually shared to (`usage` > 0, highest first), then by the last message the user sent (never:
+/// last); `m.lowpriority` rooms always at the bottom. Ties go to room name, room id, then account position.
+pub fn share_targets(accounts: &[&[RoomSummary]], query: &str, usage: impl Fn(usize, &RoomSummary) -> f64) -> Vec<ShareTarget> {
     let needle = query.trim().to_lowercase();
+    let tagged = |r: &RoomSummary, tag: &str| r.info.tags.iter().any(|t| t == tag);
     let mut out: Vec<_> = accounts
         .iter()
         .enumerate()
@@ -30,16 +33,99 @@ pub fn share_targets(accounts: &[&[RoomSummary]], query: &str) -> Vec<ShareTarge
             let needle = &needle;
             rooms.iter().enumerate().filter(move |(_, r)| !r.info.pending() && !r.info.is_space && room_matches(&r.name, &r.info, needle)).map(move |(room, _)| ShareTarget { account, room })
         })
+        .map(|t| {
+            let r = &accounts[t.account][t.room];
+            let pin = tagged(r, "m.favourite").then(|| r.info.favourite_order.unwrap_or(u64::MAX));
+            (tagged(r, "m.lowpriority"), pin, usage(t.account, r), t)
+        })
         .collect();
     let at = |t: &ShareTarget| &accounts[t.account][t.room];
-    out.sort_by(|a, b| {
+    out.sort_by(|(low_a, pin_a, use_a, a), (low_b, pin_b, use_b, b)| {
         let (ra, rb) = (at(a), at(b));
-        rb.info.last_event_ts.cmp(&ra.info.last_event_ts)
+        low_a.cmp(low_b)
+            .then_with(|| pin_a.is_none().cmp(&pin_b.is_none()))
+            .then_with(|| pin_a.cmp(pin_b))
+            .then_with(|| use_b.total_cmp(use_a))
+            .then_with(|| Reverse(ra.info.own_sent_ts).cmp(&Reverse(rb.info.own_sent_ts)))
             .then_with(|| ra.name.to_lowercase().cmp(&rb.name.to_lowercase()))
             .then_with(|| ra.scope.room_id.as_str().cmp(rb.scope.room_id.as_str()))
             .then_with(|| a.account.cmp(&b.account))
     });
-    out
+    out.into_iter().map(|(.., t)| t).collect()
+}
+
+/// How often and how lately chats were shared to (see `Usage::record`): ids are hashes, nothing about rooms or content.
+#[cfg(feature = "sdk")]
+#[derive(Default)]
+pub struct Usage(std::collections::BTreeMap<String, (f64, u64)>);
+
+/// The key of a chat in `Usage`: `account` is whatever identifies the account on this platform.
+#[cfg(feature = "sdk")]
+pub fn share_key(account: &str, room: &str) -> String {
+    gnobbi_nse::suggest::conversation_id(account, room)
+}
+
+#[cfg(feature = "sdk")]
+pub const USAGE_FILE: &str = "share-usage.json";
+
+#[cfg(feature = "sdk")]
+pub fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+/// A share counts half as much after this long.
+#[cfg(feature = "sdk")]
+const HALF_LIFE_MS: f64 = 30. * 86_400_000.;
+
+#[cfg(feature = "sdk")]
+fn faded((score, last): (f64, u64), now: u64) -> f64 {
+    score * 0.5f64.powf(now.saturating_sub(last) as f64 / HALF_LIFE_MS)
+}
+
+#[cfg(feature = "sdk")]
+impl Usage {
+    /// Nothing recorded, or an unreadable file: empty (the order then ignores habits).
+    pub fn load(dir: &std::path::Path) -> Self {
+        Self(std::fs::read(dir.join(USAGE_FILE)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default())
+    }
+
+    /// 0 = not a habit: never shared to, or once and more than two half-lives ago.
+    pub fn score(&self, key: &str, now: u64) -> f64 {
+        self.0.get(key).map(|&v| faded(v, now)).filter(|s| *s >= 0.25).unwrap_or(0.)
+    }
+
+    /// One share to each of `keys`. Best effort: without the file the order only loses the habit.
+    // shortcut: no lock, iOS writes from the extension and Android from the app; two writers at once would need one.
+    pub fn record(dir: &std::path::Path, keys: &[String], now: u64) {
+        let mut all = Self::load(dir);
+        for key in keys {
+            let before = all.0.get(key).map_or(0., |&v| faded(v, now));
+            all.0.insert(key.clone(), (before + 1., now));
+        }
+        all.save(dir);
+    }
+
+    /// Forgets every chat that is not in `keep` (left rooms, signed-out accounts).
+    pub fn retain(dir: &std::path::Path, keep: &std::collections::HashSet<String>) {
+        let mut all = Self::load(dir);
+        let before = all.0.len();
+        all.0.retain(|k, _| keep.contains(k));
+        if all.0.len() != before {
+            all.save(dir);
+        }
+    }
+
+    fn save(&self, dir: &std::path::Path) {
+        let file = dir.join(USAGE_FILE);
+        if self.0.is_empty() {
+            let _ = std::fs::remove_file(file);
+            return;
+        }
+        let tmp = file.with_extension("tmp");
+        if serde_json::to_vec(&self.0).ok().and_then(|b| std::fs::write(&tmp, b).ok()).is_some() {
+            let _ = std::fs::rename(tmp, file);
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,16 +183,16 @@ mod tests {
             scope: RoomScope { account_id: AccountId::new(1), room_id: RoomId::new(format!("!{id}:t.invalid")) },
             name: name.into(),
             unread: 0,
-            info: RoomInfo { last_event_ts: ts, dm_user_id: dm.map(Into::into), ..Default::default() },
+            info: RoomInfo { own_sent_ts: ts, dm_user_id: dm.map(Into::into), ..Default::default() },
         }
     }
 
     fn found(accounts: &[&[RoomSummary]], q: &str) -> Vec<(usize, String)> {
-        share_targets(accounts, q).into_iter().map(|t| (t.account, accounts[t.account][t.room].name.clone())).collect()
+        share_targets(accounts, q, |_, _| 0.).into_iter().map(|t| (t.account, accounts[t.account][t.room].name.clone())).collect()
     }
 
     #[test]
-    fn newest_first_across_accounts_without_stamp_last() {
+    fn last_sent_first_across_accounts_without_stamp_last() {
         let a = [room("1", "old", Some(10), None), room("2", "idle", None, None), room("3", "mid", Some(30), None)];
         let b = [room("4", "new", Some(50), None), room("5", "same", Some(30), None)];
         let names: Vec<_> = found(&[&a, &b], "").into_iter().map(|(s, n)| (s, n)).collect();
@@ -124,7 +210,7 @@ mod tests {
         assert_eq!(found(all, "anna"), [(1, "Bob".into()), (0, "Anna Rossi".into())]);
         assert!(found(all, "zzz").is_empty());
         assert_eq!(found(all, "").len(), 4);
-        assert!(share_targets(&[], "x").is_empty());
+        assert!(share_targets(&[], "x", |_, _| 0.).is_empty());
     }
 
     #[test]
@@ -135,6 +221,63 @@ mod tests {
         space.info.is_space = true;
         let a = [inv, space, room("3", "chat", Some(1), None)];
         assert_eq!(found(&[&a], ""), [(0, "chat".into())]);
+    }
+
+    #[test]
+    fn pinned_then_usual_then_last_sent_then_low_priority() {
+        let tagged = |id: &str, ts, tag: &str, order: Option<f64>| {
+            let mut r = room(id, id, Some(ts), None);
+            r.info.tags = vec![tag.into()];
+            r.info.favourite_order = order.map(f64::to_bits);
+            r
+        };
+        let mut received = room("received", "received", None, None);
+        received.info.last_event_ts = Some(999);
+        let a = [
+            tagged("low", 900, "m.lowpriority", None),
+            room("sent-old", "sent-old", Some(10), None),
+            received,
+            room("usual", "usual", Some(1), None),
+            tagged("pin-second", 2, "m.favourite", Some(0.9)),
+        ];
+        let b = [
+            tagged("pin-first", 1, "m.favourite", Some(0.1)),
+            room("usual-more", "usual-more", None, None),
+            room("sent-new", "sent-new", Some(20), None),
+            tagged("low-usual", 1, "m.lowpriority", None),
+        ];
+        let all: &[&[RoomSummary]] = &[&a, &b];
+        let usage = |_, r: &RoomSummary| match r.name.as_str() {
+            "usual" => 1.,
+            "usual-more" | "low-usual" => 3.,
+            _ => 0.,
+        };
+        let names: Vec<_> = share_targets(all, "", usage).into_iter().map(|t| all[t.account][t.room].name.as_str()).collect();
+        assert_eq!(names, ["pin-first", "pin-second", "usual-more", "usual", "sent-new", "sent-old", "received", "low-usual", "low"]);
+    }
+
+    #[cfg(feature = "sdk")]
+    #[test]
+    fn usage_counts_frequency_fades_with_time_and_is_pruned() {
+        const DAY: u64 = 86_400_000;
+        let dir = std::env::temp_dir().join(format!("gnobbi-usage-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (a, b) = (share_key("@a:x", "!a:x"), share_key("@a:x", "!b:x"));
+        assert!(!a.contains('!') && a != b);
+        for _ in 0..3 {
+            Usage::record(&dir, std::slice::from_ref(&a), DAY);
+        }
+        Usage::record(&dir, std::slice::from_ref(&b), 10 * DAY);
+        let at = |key: &str, now| Usage::load(&dir).score(key, now);
+        assert!(at(&a, 10 * DAY) > at(&b, 10 * DAY), "often beats once");
+        assert!(at(&b, 130 * DAY) == 0., "one old share is not a habit");
+        assert!(at(&b, 11 * DAY) > 0.);
+        Usage::retain(&dir, &[b.clone()].into());
+        assert_eq!((at(&a, 10 * DAY), at(&b, 10 * DAY) > 0.), (0., true));
+        Usage::retain(&dir, &Default::default());
+        assert!(!dir.join(USAGE_FILE).exists(), "nothing left to remember: no file");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

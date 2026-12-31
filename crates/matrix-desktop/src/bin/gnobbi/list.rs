@@ -389,7 +389,7 @@ impl AccountMark {
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Image, true, &self.name));
     }
 
-    /// The small picture at `o`, the lower corner of a 40 pt avatar; a ring in the row's colour keeps it apart from that one.
+    /// The small picture at `o`, the top-right corner of a 40 pt avatar; a ring in the row's colour keeps it apart from that one.
     pub(crate) fn paint(&self, ui: &egui::Ui, o: egui::Pos2, row_color: Color32, t: &DesignTokens) {
         ui.painter().circle_filled(o, 10., row_color);
         crate::avatar::paint(ui, o, 17., rgb(crate::AVATAR), &self.avatar, &self.initial, 9., rgb(t.on_accent));

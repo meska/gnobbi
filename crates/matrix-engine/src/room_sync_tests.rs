@@ -959,6 +959,42 @@ fn scripted_server(syncs: Vec<serde_json::Value>, messages: serde_json::Value) -
     url
 }
 
+/// The share picker orders by what the user sent: a later received message does not count, a room whose own message is
+/// not in the sync is asked to the server once, and both are kept.
+#[test]
+fn the_last_message_sent_by_the_user_comes_from_the_cache_or_is_asked_once() {
+    use serde_json::json;
+    let event = |id: &str, sender: &str, ts: u64| json!({"type": "m.room.message", "event_id": id, "sender": sender, "origin_server_ts": ts, "content": {"msgtype": "m.text", "body": "x"}});
+    let room = |events: Vec<serde_json::Value>| json!({"timeline": {"events": events}});
+    let url = scripted_server(
+        vec![json!({"next_batch": "s1", "rooms": {"join": {
+            "!seen:test": room(vec![event("$mine", "@alice:test", 5_000), event("$theirs", "@bob:test", 9_000)]),
+            "!quiet:test": room(vec![event("$other", "@bob:test", 8_000)]),
+        }}})],
+        json!({"start": "a", "chunk": [event("$old", "@alice:test", 3_000)]}),
+    );
+    runtime().block_on(async {
+        use matrix_sdk::{authentication::matrix::MatrixSession, store::RoomLoadSettings};
+        let client = matrix_sdk::Client::builder().homeserver_url(url).server_versions([matrix_sdk::ruma::api::MatrixVersion::V1_11]).build().await.unwrap();
+        let session: MatrixSession = serde_json::from_value(json!({"user_id": "@alice:test", "device_id": "D", "access_token": "t"})).unwrap();
+        client.matrix_auth().restore_session(session, RoomLoadSettings::default()).await.unwrap();
+        client.sync_once(Default::default()).await.unwrap();
+        let get = |id: &str| client.get_room(<&matrix_sdk::ruma::RoomId>::try_from(id).unwrap()).unwrap();
+        let (seen, quiet) = (get("!seen:test"), get("!quiet:test"));
+        // The event cache takes the sync on its own task.
+        for _ in 0..100 {
+            if crate::own_sent::latest(&seen).await.is_some() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert_eq!(crate::own_sent::latest(&seen).await, Some(5_000));
+        assert_eq!(crate::own_sent::latest(&quiet).await, None);
+        crate::own_sent::backfill(&client, &std::sync::atomic::AtomicBool::new(false)).await;
+        assert_eq!((crate::own_sent::latest(&seen).await, crate::own_sent::latest(&quiet).await), (Some(5_000), Some(3_000)));
+    });
+}
+
 /// New messages from a limited sync unload all but the newest chunk of the Timeline: the page older than
 /// the rows already on screen must still arrive, in server order.
 #[test]
