@@ -1,6 +1,5 @@
-//! Avatar thumbnails: fetched through the SDK, capped while received, with a small
-//! private on-disk cache (dir 0700, files 0600) that is deleted at logout.
-//! Avatars are public `mxc` images, so the cache holds exactly what the server sent.
+//! Avatar thumbnails: fetched through the SDK, capped while received, kept only in the account's sealed SDK media
+//! store (no plain picture on disk; size, expiry, «Clear» and logout are the store's).
 //! A missing, refused or broken avatar is `Ok(None)`: the caller shows the initials.
 use matrix_sdk::media::MediaFetcher as _;
 use crate::auth::AccountSession;
@@ -12,10 +11,9 @@ use matrix_sdk::ruma::{
     MxcUri, api::client::media::get_content_thumbnail::v3::Method, events::room::MediaSource,
 };
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::{io::Write, time::Duration};
+use std::time::Duration;
 
 /// Requested thumbnail side in pixels (cropped square), not the original.
 pub const AVATAR_PX: u32 = 96;
@@ -24,43 +22,29 @@ pub const AVATAR_MAX_BYTES: usize = 256 * 1024;
 /// The big picture of a profile card (about 110 pt at 3x), with its own cap.
 pub const AVATAR_LARGE_PX: u32 = 384;
 pub const AVATAR_LARGE_MAX_BYTES: usize = 1024 * 1024;
-/// Files kept on disk; the oldest go first.
-pub const AVATAR_MAX_ENTRIES: usize = 512;
 /// Simultaneous downloads.
 pub const AVATAR_MAX_CONCURRENT: usize = 4;
 
 pub struct AvatarCache {
-    dir: PathBuf,
     max_bytes: usize,
-    max_entries: usize,
     permits: tokio::sync::Semaphore,
-    // One lock per file name: a second request for the same avatar waits, then hits the disk.
+    // One lock per avatar and size: a second request waits, then hits the store.
     inflight: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     downloads: AtomicUsize,
     active: AtomicUsize,
     peak: AtomicUsize,
 }
 
-impl AvatarCache {
-    pub fn new(dir: PathBuf) -> Self {
-        Self::with_limits(
-            dir,
-            AVATAR_MAX_BYTES,
-            AVATAR_MAX_ENTRIES,
-            AVATAR_MAX_CONCURRENT,
-        )
+impl Default for AvatarCache {
+    fn default() -> Self {
+        Self::with_limits(AVATAR_MAX_BYTES, AVATAR_MAX_CONCURRENT)
     }
+}
 
-    pub fn with_limits(
-        dir: PathBuf,
-        max_bytes: usize,
-        max_entries: usize,
-        concurrent: usize,
-    ) -> Self {
+impl AvatarCache {
+    pub fn with_limits(max_bytes: usize, concurrent: usize) -> Self {
         Self {
-            dir,
             max_bytes,
-            max_entries,
             permits: tokio::sync::Semaphore::new(concurrent),
             inflight: Mutex::default(),
             downloads: AtomicUsize::new(0),
@@ -79,11 +63,7 @@ impl AvatarCache {
         self.peak.load(Ordering::Relaxed)
     }
 
-    pub fn dir(&self) -> &Path {
-        &self.dir
-    }
-
-    /// The avatar thumbnail bytes for `mxc`, from disk when cached.
+    /// The avatar thumbnail bytes for `mxc`, from the sealed store when cached.
     pub async fn get(&self, client: &matrix_sdk::Client, mxc: &str) -> Option<Vec<u8>> {
         self.try_get(client, mxc).await.ok()
     }
@@ -91,23 +71,23 @@ impl AvatarCache {
     /// Like `get`; `Err(true)` is a transient failure (no connection, timeout, 5xx, 429)
     /// worth asking again later, `Err(false)` is final (missing, refused, junk, too big).
     pub async fn try_get(&self, client: &matrix_sdk::Client, mxc: &str) -> Result<Vec<u8>, bool> {
-        self.try_get_sized(client, mxc, AVATAR_PX, self.max_bytes, "").await
+        self.try_get_sized(client, mxc, AVATAR_PX, self.max_bytes).await
     }
 
     /// The big thumbnail of the profile card; cached beside the small one.
     pub async fn try_get_large(&self, client: &matrix_sdk::Client, mxc: &str) -> Result<Vec<u8>, bool> {
-        self.try_get_sized(client, mxc, AVATAR_LARGE_PX, AVATAR_LARGE_MAX_BYTES, "-large").await
+        self.try_get_sized(client, mxc, AVATAR_LARGE_PX, AVATAR_LARGE_MAX_BYTES).await
     }
 
-    async fn try_get_sized(&self, client: &matrix_sdk::Client, mxc: &str, px: u32, max_bytes: usize, suffix: &str) -> Result<Vec<u8>, bool> {
+    async fn try_get_sized(&self, client: &matrix_sdk::Client, mxc: &str, px: u32, max_bytes: usize) -> Result<Vec<u8>, bool> {
         let uri = <&MxcUri>::from(mxc);
-        // The file name comes from the validated URI: media id is [A-Za-z0-9_-], server name is sanitised.
-        let (server, id) = uri.parts().map_err(|_| false)?;
-        let name = format!("{}-{id}{suffix}", server.as_str().replace([':', '[', ']'], "_"));
-        let path = self.dir.join(&name);
-        if let Ok(bytes) = std::fs::read(&path) {
-            return Ok(bytes);
+        uri.parts().map_err(|_| false)?;
+        let thumbnail = MediaFormat::Thumbnail(MediaThumbnailSettings::with_method(Method::Crop, px.into(), px.into()));
+        let request = MediaRequestParameters { source: MediaSource::Plain(uri.to_owned()), format: thumbnail };
+        if let Some(hit) = crate::media_sdk::stored_image(client, &request, max_bytes).await {
+            return Ok(hit);
         }
+        let name = format!("{px}|{mxc}");
         let lock = self
             .inflight
             .lock()
@@ -117,13 +97,13 @@ impl AvatarCache {
             .clone();
         let _turn = lock.lock().await;
         let result = async {
-            if let Ok(bytes) = std::fs::read(&path) {
-                return Ok(bytes);
+            if let Some(hit) = crate::media_sdk::stored_image(client, &request, max_bytes).await {
+                return Ok(hit);
             }
             let _permit = self.permits.acquire().await.map_err(|_| false)?;
-            let thumbnail = MediaFormat::Thumbnail(MediaThumbnailSettings::with_method(Method::Crop, px.into(), px.into()));
-            let bytes = self.fetch(client, uri, thumbnail, max_bytes).await?;
-            self.store(&name, &bytes).map_err(|_| false)?;
+            let since = crate::media_cache::clears();
+            let bytes = self.fetch(client, &request, max_bytes).await?;
+            crate::media_cache::keep(client, &request, bytes.clone(), since).await;
             Ok(bytes)
         }
         .await;
@@ -141,48 +121,26 @@ impl AvatarCache {
     pub async fn original_capped(&self, client: &matrix_sdk::Client, mxc: &str, max_bytes: usize) -> Result<Vec<u8>, bool> {
         let uri = <&MxcUri>::from(mxc);
         let _permit = self.permits.acquire().await.map_err(|_| false)?;
-        self.fetch(client, uri, MediaFormat::File, max_bytes).await
+        let request = MediaRequestParameters { source: MediaSource::Plain(uri.to_owned()), format: MediaFormat::File };
+        self.fetch(client, &request, max_bytes).await
     }
 
-    async fn fetch(&self, client: &matrix_sdk::Client, uri: &MxcUri, format: MediaFormat, max_bytes: usize) -> Result<Vec<u8>, bool> {
+    async fn fetch(&self, client: &matrix_sdk::Client, request: &MediaRequestParameters, max_bytes: usize) -> Result<Vec<u8>, bool> {
         let now = self.active.fetch_add(1, Ordering::SeqCst) + 1;
         self.peak.fetch_max(now, Ordering::SeqCst);
         self.downloads.fetch_add(1, Ordering::SeqCst);
-        let request = MediaRequestParameters { source: MediaSource::Plain(uri.to_owned()), format };
         let config = client
             .request_config()
             .timeout(Some(Duration::from_secs(15)))
             .max_response_size(Some(max_bytes));
-        // Calling the fetcher directly skips the SDK media store: only our private cache holds it.
+        // The fetcher only: what goes into the store is decided by the caller.
         let bytes = DefaultMediaFetcher
-            .fetch_media_content_with_config(client, &request, config, None)
+            .fetch_media_content_with_config(client, request, config, None)
             .await;
         self.active.fetch_sub(1, Ordering::SeqCst);
         let bytes = bytes.map_err(|e| is_transient(&e))?;
         crate::media_sdk::mime_of(&bytes).ok_or(false)?;
         Ok(bytes)
-    }
-
-    fn store(&self, name: &str, bytes: &[u8]) -> std::io::Result<()> {
-        match crate::fsx::create_private_dir(&self.dir) {
-            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e),
-            _ => {}
-        }
-        let tmp = self.dir.join(format!(".{name}.tmp"));
-        crate::fsx::private_file(std::fs::OpenOptions::new().write(true).create(true).truncate(true))
-            .open(&tmp)?
-            .write_all(bytes)?;
-        std::fs::rename(&tmp, self.dir.join(name))?;
-        let mut files: Vec<_> = std::fs::read_dir(&self.dir)?
-            .filter_map(|e| e.ok())
-            .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
-            .collect();
-        files.sort();
-        let excess = files.len().saturating_sub(self.max_entries);
-        for (_, path) in files.into_iter().take(excess) {
-            let _ = std::fs::remove_file(path);
-        }
-        Ok(())
     }
 }
 
@@ -208,7 +166,7 @@ fn http_transient(e: &matrix_sdk::HttpError) -> bool {
 
 impl AccountSession {
     /// Avatar thumbnail for an `mxc` URI from `RoomInfo.avatar` or `HistorySender.avatar`.
-    /// `Ok(None)` means show the initials. Needs a saved profile (the cache lives beside it).
+    /// `Ok(None)` means show the initials. Needs a saved profile (its sealed store).
     pub async fn avatar_thumbnail(&self, mxc: &str) -> Result<Option<Vec<u8>>, MediaError> {
         let client = self.client.as_ref().ok_or(MediaError::LoggedOut)?;
         Ok(match self.avatar_cache() {

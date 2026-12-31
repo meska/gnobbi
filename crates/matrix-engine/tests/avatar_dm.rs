@@ -214,8 +214,7 @@ fn dm_avatar_rules_hot_update_and_cache_reuse() {
         until!("group's own avatar", |r: &BTreeMap<String, RoomSummary>| av(r, &g) == Some(Some(mxc_own.to_string())));
 
         step("(g) cache reuse");
-        let dir = std::path::PathBuf::from(std::env::var("TMPDIR").unwrap_or_else(|_| "/tmp".into())).join("avatar-dm-cache");
-        let cache = AvatarCache::new(dir);
+        let cache = AvatarCache::default();
         let first = cache.get(&alice, &mxc_b).await.expect("download");
         let again = cache.get(&alice, &mxc_b).await.expect("cached");
         assert_eq!(first, again);

@@ -339,11 +339,12 @@ impl AccountStore {
                 }
             })?;
         let lock = Self::lock(&path)?;
+        Self::purge_plain_avatars(&path)?;
         #[cfg(any(test, target_os = "ios", target_os = "macos"))]
         Self::purge_posters(&path)?;
         Ok(Self {
             account_id,
-            avatars: std::sync::Arc::new(crate::avatar_cache::AvatarCache::new(avatar_dir(&path))),
+            avatars: Default::default(),
             path,
             _lock: lock,
             #[cfg(any(test, target_os = "ios", target_os = "macos"))]
@@ -357,11 +358,12 @@ impl AccountStore {
         Self::private_directory(&path)?;
         Self::regular_files(&path)?;
         let lock = Self::lock(&path)?;
+        Self::purge_plain_avatars(&path)?;
         #[cfg(any(test, target_os = "ios", target_os = "macos"))]
         Self::purge_posters(&path)?;
         Ok(Self {
             account_id,
-            avatars: std::sync::Arc::new(crate::avatar_cache::AvatarCache::new(avatar_dir(&path))),
+            avatars: Default::default(),
             path,
             _lock: lock,
             #[cfg(any(test, target_os = "ios", target_os = "macos"))]
@@ -383,6 +385,16 @@ impl AccountStore {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(_) => Err(StoreError::Io),
+        }
+    }
+
+    /// Older versions kept avatar pictures in the clear beside the account dir: remove them.
+    fn purge_plain_avatars(account: &Path) -> Result<(), StoreError> {
+        let mut name = account.file_name().unwrap_or_default().to_owned();
+        name.push("-avatars");
+        match fs::remove_dir_all(account.with_file_name(name)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(StoreError::Io),
+            _ => Ok(()),
         }
     }
 
@@ -467,7 +479,8 @@ impl AccountStore {
 
     pub(crate) fn forget(&self) -> Result<(), StoreError> {
         Self::private_directory(&self.path)?;
-        for dir in [self.avatars.dir().to_owned(), self.video_dir(), self.search_dir()] {
+        Self::purge_plain_avatars(&self.path)?;
+        for dir in [self.video_dir(), self.search_dir()] {
             match fs::remove_dir_all(dir) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(StoreError::Io),
                 _ => (),
@@ -563,11 +576,4 @@ impl AccountStore {
         }
         Ok(plain["value"].clone())
     }
-}
-
-/// Beside the account dir, not inside it: that dir may hold regular files only.
-fn avatar_dir(account: &Path) -> PathBuf {
-    let mut name = account.file_name().unwrap_or_default().to_owned();
-    name.push("-avatars");
-    account.with_file_name(name)
 }

@@ -1322,7 +1322,7 @@ fn a_picture_gone_from_the_server_is_not_found_and_a_server_fault_is_a_plain_fai
 fn disposable_avatar_thumbnails_download_cache_cap_and_logout() {
     use crate::avatar_cache::{AVATAR_MAX_BYTES, AVATAR_PX, AvatarCache};
     use image::GenericImageView;
-    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    use std::os::unix::fs::DirBuilderExt;
     let png = |w: u32, h: u32, f: &dyn Fn(u32, u32) -> [u8; 3]| {
         let mut out = std::io::Cursor::new(Vec::new());
         image::RgbImage::from_fn(w, h, |x, y| image::Rgb(f(x, y))).write_to(&mut out, image::ImageFormat::Png).unwrap();
@@ -1354,7 +1354,8 @@ fn disposable_avatar_thumbnails_download_cache_cap_and_logout() {
         }
         let upload = |data: Vec<u8>| { let client = client.clone(); let mime = mime.clone(); async move { client.media().upload(&mime, data, None).await.unwrap().content_uri.to_string() } };
         let cache = session.avatar_cache().unwrap();
-        let dir = cache.dir().to_owned();
+        // Where older versions wrote pictures in the clear: nothing may come back there.
+        let plain = root.join("account-195-avatars");
 
         // Download: user, room and space avatars arrive as 96x96 thumbnails, not the 400x400 originals.
         for mxc in &mxcs {
@@ -1363,11 +1364,7 @@ fn disposable_avatar_thumbnails_download_cache_cap_and_logout() {
             assert!(bytes.len() <= AVATAR_MAX_BYTES);
         }
         assert_eq!(cache.downloads(), 3);
-        let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode(&dir), 0o700);
-        let files: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
-        assert_eq!(files.len(), 3);
-        assert!(files.iter().all(|f| mode(f) == 0o600));
+        assert!(!plain.exists());
 
         // Cache: a second round does no network request; broken or missing avatars give the initials.
         for mxc in &mxcs { assert!(session.avatar_thumbnail(mxc).await.unwrap().is_some()); }
@@ -1375,32 +1372,28 @@ fn disposable_avatar_thumbnails_download_cache_cap_and_logout() {
         let server = mxcs[0].trim_start_matches("mxc://").split('/').next().unwrap().to_owned();
         assert!(session.avatar_thumbnail(&format!("mxc://{server}/doesnotexist")).await.unwrap().is_none());
         assert!(session.avatar_thumbnail("https://example.invalid/a.png").await.unwrap().is_none());
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3, "failures leave no file");
 
-        // Cap: a thumbnail over the byte cap is cut while received and not stored.
-        let capped = AvatarCache::with_limits(root.join("cap"), 2048, 8, 4);
+        // Cap: a thumbnail over the byte cap is cut while received.
+        let capped = AvatarCache::with_limits(2048, 4);
         assert!(capped.get(&client, &upload(noise).await).await.is_none());
-        assert_eq!((capped.downloads(), capped.dir().exists()), (1, false));
-        // Cap on entries: the oldest file goes.
-        let few = AvatarCache::with_limits(root.join("few"), AVATAR_MAX_BYTES, 2, 4);
-        for mxc in &mxcs { assert!(few.get(&client, mxc).await.is_some()); }
-        assert_eq!(std::fs::read_dir(few.dir()).unwrap().count(), 2);
+        assert_eq!(capped.downloads(), 1);
         // Cap on concurrency and no duplicate requests.
         let mut many = Vec::new();
         for c in 0..12 { many.push(upload(colour(c)).await); }
-        let narrow = AvatarCache::with_limits(root.join("narrow"), AVATAR_MAX_BYTES, 512, 2);
+        let narrow = AvatarCache::with_limits(AVATAR_MAX_BYTES, 2);
         let got = futures_util::future::join_all(many.iter().map(|m| narrow.get(&client, m))).await;
         assert!(got.iter().all(Option::is_some));
         assert_eq!(narrow.downloads(), 12);
         assert!(narrow.peak_concurrent() <= 2, "peak {}", narrow.peak_concurrent());
-        let same = AvatarCache::with_limits(root.join("same"), AVATAR_MAX_BYTES, 512, 4);
-        let got = futures_util::future::join_all((0..8).map(|_| same.get(&client, &many[0]))).await;
+        let fresh = upload(colour(99)).await;
+        let same = AvatarCache::with_limits(AVATAR_MAX_BYTES, 4);
+        let got = futures_util::future::join_all((0..8).map(|_| same.get(&client, &fresh))).await;
         assert!(got.iter().all(Option::is_some));
         assert_eq!(same.downloads(), 1);
 
-        // Logout deletes the whole cache; nothing is served afterwards.
+        // Logout empties the account; nothing is served afterwards.
         session.logout().await.unwrap();
-        assert!(!dir.exists());
+        assert_eq!(std::fs::read_dir(root.join("account-195")).unwrap().count(), 1, "only the lock stays");
         assert!(matches!(session.avatar_thumbnail(&mxcs[0]).await, Err(crate::media::MediaError::LoggedOut)));
     });
 }
@@ -1411,7 +1404,7 @@ fn disposable_avatar_thumbnails_download_cache_cap_and_logout() {
 fn disposable_avatar_edge_cases_corrupt_huge_unreachable_changed() {
     use crate::avatar_cache::{AVATAR_MAX_BYTES, AVATAR_PX};
     use image::GenericImageView;
-    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    use std::os::unix::fs::DirBuilderExt;
     let png = |w: u32, h: u32, c: u8| {
         let mut out = std::io::Cursor::new(Vec::new());
         image::RgbImage::from_pixel(w, h, image::Rgb([c, 90, 200])).write_to(&mut out, image::ImageFormat::Png).unwrap();
@@ -1429,15 +1422,13 @@ fn disposable_avatar_edge_cases_corrupt_huge_unreachable_changed() {
         let client = session.client.clone().unwrap();
         let mime: mime_guess::mime::Mime = "image/png".parse().unwrap();
         let cache = session.avatar_cache().unwrap();
-        let dir = cache.dir().to_owned();
-        let files = || std::fs::read_dir(&dir).map(|d| d.count()).unwrap_or(0);
 
         // Corrupt: PNG signature then junk. Never a panic; whatever is returned must not be a usable picture.
         let mut junk = b"\x89PNG\r\n\x1a\n".to_vec();
         junk.extend((0..2000u32).map(|i| (i * 31 % 251) as u8));
         let corrupt = client.media().upload(&mime, junk, None).await.unwrap().content_uri.to_string();
         let got = session.avatar_thumbnail(&corrupt).await.unwrap();
-        eprintln!("EDGE corrupt: returned={:?} files={}", got.as_ref().map(Vec::len), files());
+        eprintln!("EDGE corrupt: returned={:?}", got.as_ref().map(Vec::len));
         assert!(got.as_ref().is_none_or(|b| image::load_from_memory(b).is_err()));
 
         // Enormous: 5000x5000 (under Synapse's pixel limit) is cut to a thumbnail; 9000x9000 is refused.
@@ -1451,12 +1442,10 @@ fn disposable_avatar_edge_cases_corrupt_huge_unreachable_changed() {
         if let Some(b) = &thumb { assert!(b.len() <= AVATAR_MAX_BYTES); }
 
         // Unreachable: a remote server that does not exist gives the initials, within the request timeout.
-        let before = files();
         let started = std::time::Instant::now();
         let none = session.avatar_thumbnail("mxc://unreachable.invalid/abcdefghijklmnop").await.unwrap();
         eprintln!("EDGE unreachable: {:?} in {:?}", none.as_ref().map(Vec::len), started.elapsed());
         assert!(none.is_none() && started.elapsed() < std::time::Duration::from_secs(40));
-        assert_eq!(files(), before, "failure leaves no file");
 
         // Final vs transient: a missing media id is final; a homeserver nobody listens on is worth a retry.
         let missing = "mxc://matrix-desktop.test/doesnotexist";
@@ -1475,10 +1464,7 @@ fn disposable_avatar_edge_cases_corrupt_huge_unreachable_changed() {
         assert_eq!(cache.downloads(), downloads + 1);
         let again = session.avatar_thumbnail(&first).await.unwrap().unwrap();
         assert_eq!(again, a, "the old picture is still served from the cache for the old mxc");
-        let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode(&dir), 0o700);
-        assert!(std::fs::read_dir(&dir).unwrap().all(|e| mode(&e.unwrap().path()) == 0o600));
-        eprintln!("EDGE changed: ok; files={}", files());
+        assert!(!root.join("account-196-avatars").exists(), "no plain cache");
     });
 }
 
@@ -1507,18 +1493,24 @@ fn disposable_avatar_logout_with_requests_in_flight_leaves_nothing() {
         let mime: mime_guess::mime::Mime = "image/png".parse().unwrap();
         let mut mxcs = Vec::new();
         for c in 0..40 { mxcs.push(client.media().upload(&mime, png(c), None).await.unwrap().content_uri.to_string()); }
-        let dir = session.avatar_cache().unwrap().dir().to_owned();
         let fetcher = crate::avatar_cache::AvatarFetcher::new(&session, tokio::runtime::Handle::current()).unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
         for m in &mxcs { fetcher.request(m.clone(), tx.clone()); }
         tokio::time::sleep(std::time::Duration::from_millis(30)).await;
         session.logout().await.unwrap();
-        let after_logout = dir.exists();
+        let account = root.join("account-197");
+        let names = || std::fs::read_dir(&account).unwrap().map(|e| e.unwrap().file_name()).collect::<Vec<_>>();
         let mut answered = 0;
-        for _ in 0..40 { if rx.recv_timeout(std::time::Duration::from_secs(20)).is_ok() { answered += 1; } }
-        let left = std::fs::read_dir(&dir).map(|d| d.count()).ok();
-        eprintln!("RACE answered={answered} dir_after_logout={after_logout} dir_after_settle={} files={left:?}", dir.exists());
-        assert!(!dir.exists(), "avatar cache recreated after logout: {left:?} files");
+        // Sleeping, not blocking: the runtime has one thread and the pending requests need it.
+        for _ in 0..600 {
+            answered += rx.try_iter().count();
+            if answered == 40 { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        assert_eq!(answered, 40, "every request answers");
+        eprintln!("RACE answered={answered} left={:?}", names());
+        assert_eq!(names(), [".lock"], "media store recreated after logout");
+        assert!(!root.join("account-197-avatars").exists());
     });
 }
 

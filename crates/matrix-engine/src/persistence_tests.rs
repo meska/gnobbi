@@ -689,3 +689,58 @@ fn a_video_as_large_as_the_receive_cap_is_stored() {
         assert_eq!(cached.get_media_content(&request).await.unwrap().map(|b| b.len()), Some(crate::video_file::MAX_VIDEO_BYTES));
     });
 }
+
+#[test]
+fn avatar_is_never_plain_on_disk_and_old_plain_files_go_at_open() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let root = TestRoot::new("avatar-sealed");
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_fn(16, 16, |x, y| image::Rgb([x as u8 * 16, y as u8 * 16, 7])).write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let png = png.into_inner();
+    let plain = |dir: &std::path::Path| {
+        let mut hits = Vec::new();
+        files_containing(dir, &png, &mut hits);
+        hits
+    };
+    // What an older version left behind; it is also the positive control of the scan.
+    drop(AccountStore::create(&root.0, AccountId::new(9)).unwrap());
+    let legacy = root.0.join("account-9-avatars");
+    fs::create_dir(&legacy).unwrap();
+    fs::write(legacy.join("example.invalid-old"), &png).unwrap();
+    assert_eq!(plain(&root.0).len(), 1, "the scan sees a plain picture");
+    block(async {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = crate::discovery::HomeserverUrl::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        let body = png.clone();
+        let server = tokio::spawn(async move {
+            loop {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut headers = Vec::new();
+                while !headers.ends_with(b"\r\n\r\n") {
+                    let Ok(byte) = stream.read_u8().await else { break };
+                    headers.push(byte);
+                }
+                let out = if String::from_utf8_lossy(&headers).contains("/versions") { br#"{"versions":["v1.1"]}"#.to_vec() } else { body.clone() };
+                let _ = stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", out.len()).as_bytes()).await;
+                let _ = stream.write_all(&out).await;
+            }
+        });
+        let store = AccountStore::open(&root.0, AccountId::new(9)).unwrap();
+        assert!(!legacy.exists(), "plain files of older versions are removed at open");
+        let client = store.client(&url, PASSPHRASE, reqwest::Client::new()).await.ok().unwrap();
+        let mxc = "mxc://example.invalid/face";
+        assert_eq!(store.avatars.get(&client, mxc).await.as_deref(), Some(png.as_slice()));
+        assert_eq!(plain(&root.0), Vec::<std::path::PathBuf>::new(), "no picture in the clear under the account root");
+        assert_eq!(store.avatars.get(&client, mxc).await.as_deref(), Some(png.as_slice()));
+        assert_eq!(store.avatars.downloads(), 1, "the second request does not download");
+        // Restart with the server gone: only the sealed store can answer.
+        server.abort();
+        drop(client);
+        drop(store);
+        let store = AccountStore::open(&root.0, AccountId::new(9)).unwrap();
+        let client = store.client(&url, PASSPHRASE, reqwest::Client::new()).await.ok().unwrap();
+        assert_eq!(store.avatars.get(&client, mxc).await.as_deref(), Some(png.as_slice()));
+        assert_eq!(store.avatars.downloads(), 0);
+        assert!(plain(&root.0).is_empty());
+    });
+}

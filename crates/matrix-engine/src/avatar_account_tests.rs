@@ -208,23 +208,18 @@ fn disposable_account_avatar_download_cap_cache_hit_needs_no_network_bad_mxc_no_
         let mxc = avatar_set(&config, "alice", Some(avatar_noise_png())).await.unwrap();
         let session = login(&config, "alice", 91).await;
         let client = session.client.clone().expect("logged in");
-        let dir = avatar_root(&config).join("cap-test");
-        let (small, normal) = (dir.join("small"), dir.join("normal"));
-        std::fs::create_dir_all(&dir).unwrap(); // the cache creates only its own last directory
-
-        // 1. Over the cap: stopped while received, final failure (initials), nothing written to disk.
-        let capped = AvatarCache::with_limits(small.clone(), 4 * 1024, 8, 2);
+        // 1. Over the cap: stopped while received, final failure (initials), nothing kept.
+        let capped = AvatarCache::with_limits(4 * 1024, 2);
         assert_eq!(capped.try_get(&client, &mxc).await, Err(false), "over the cap must be final");
         assert_eq!(capped.downloads(), 1);
-        assert!(!small.exists() || std::fs::read_dir(&small).unwrap().next().is_none(), "no file for a refused body");
 
-        // 2. Under the real cap: bytes arrive, are within AVATAR_MAX_BYTES and are saved once.
-        let cache = AvatarCache::new(normal.clone());
+        // 2. Under the real cap: bytes arrive, are within AVATAR_MAX_BYTES and are stored once.
+        let cache = AvatarCache::default();
         let bytes = cache.try_get(&client, &mxc).await.expect("picture");
         assert!(bytes.len() > 4 * 1024 && bytes.len() <= AVATAR_MAX_BYTES, "{} bytes", bytes.len());
         assert_eq!(cache.downloads(), 1);
 
-        // 3. Parked account with a saved profile: the server is away, the row is served from disk, no request starts.
+        // 3. Parked account with a saved profile: the server is away, the row is served from the store, no request starts.
         let paused = PausedServer::new(&config);
         assert_eq!(cache.try_get(&client, &mxc).await.as_deref(), Ok(bytes.as_slice()));
         assert_eq!(cache.downloads(), 1, "cache hit must not touch the network");
@@ -235,6 +230,5 @@ fn disposable_account_avatar_download_cap_cache_hit_needs_no_network_bad_mxc_no_
             assert_eq!(cache.try_get(&client, bad).await, Err(false), "{bad:?}");
         }
         assert_eq!(cache.downloads(), 1, "invalid mxc must not start a download");
-        let _ = std::fs::remove_dir_all(&dir);
     });
 }

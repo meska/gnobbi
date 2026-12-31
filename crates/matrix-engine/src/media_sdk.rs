@@ -124,6 +124,12 @@ pub(crate) async fn reporting<T>(read: impl std::future::Future<Output = T>, mut
     }
 }
 
+/// The stored copy of `request`, if it is an image within `cap`.
+pub(crate) async fn stored_image(client: &matrix_sdk::Client, request: &matrix_sdk::media::MediaRequestParameters, cap: usize) -> Option<Vec<u8>> {
+    let stored = async { client.media_store().lock().await.ok()?.get_media_content(request).await.ok()? };
+    crate::media_cache::read(stored).await.filter(|hit| hit.len() <= cap && sniff(hit).is_some())
+}
+
 /// Disk-then-network read through the SDK media store (sealed at rest, retention in `persistence.rs`).
 /// Like `Media::get_media_content(use_cache=true)` but the network leg keeps the receive-time cap of `config`.
 /// A store error never fails the download: it only means a miss.
@@ -136,11 +142,7 @@ pub(crate) async fn fetch_cached(
     cap: usize,
 ) -> matrix_sdk::Result<Vec<u8>> {
     let since = crate::media_cache::clears();
-    let stored = async { client.media_store().lock().await.ok()?.get_media_content(request).await.ok()? };
-    if let Some(hit) = crate::media_cache::read(stored).await
-        && hit.len() <= cap
-        && sniff(&hit).is_some()
-    {
+    if let Some(hit) = stored_image(client, request, cap).await {
         return Ok(hit);
     }
     let bytes = matrix_sdk::media::DefaultMediaFetcher
