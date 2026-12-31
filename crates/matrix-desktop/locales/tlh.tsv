@@ -1121,3 +1121,9 @@ tab	Join	yI'el
 	No ignored users	ghot buSHa'lu'bogh tu'lu'be'
 	Couldn't load ignored users	ghotpu' buSHa'lu'bogh lI'laHbe'
 	Couldn't unignore	buSHa'Qo'laHbe'lu'
+	Threads	QIn tlheghmey
+	No threads	QIn tlheghmey tu'lu'be'
+	Couldn't load threads	QIn tlheghmey lI'laHbe'
+	Next unread thread	QIn tlhegh laDlu'pu'be'bogh veb
+@plural	{n} unread thread	{n} QIn tlhegh laDlu'pu'be'bogh|{n} QIn tlheghmey laDlu'pu'be'bogh
+@plural	{n} mention	{n} qawmoHwI'|{n} qawmoHwI'mey

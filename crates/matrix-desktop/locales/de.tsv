@@ -1278,3 +1278,9 @@ emoji	Pin	Stecknadel
 	No ignored users	Keine ignorierten Nutzer
 	Couldn't load ignored users	Ignorierte Nutzer konnten nicht geladen werden
 	Couldn't unignore	Ignorieren konnte nicht aufgehoben werden
+	Threads	Threads
+	No threads	Keine Threads
+	Couldn't load threads	Threads nicht geladen
+	Next unread thread	Nächster ungelesener Thread
+@plural	{n} unread thread	{n} ungelesener Thread|{n} ungelesene Threads
+@plural	{n} mention	{n} Erwähnung|{n} Erwähnungen

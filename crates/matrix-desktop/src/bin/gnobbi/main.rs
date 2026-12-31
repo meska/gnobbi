@@ -59,6 +59,7 @@ mod call_audio;
 mod call_test;
 mod forward_picker;
 mod pinned;
+mod thread_list;
 mod page;
 #[cfg(target_os = "linux")]
 mod desktop_entry;
@@ -1466,6 +1467,8 @@ impl App {
         calendar::demo(&ctx, &t);
         #[cfg(debug_assertions)]
         pinned::demo(&ctx, &t);
+        #[cfg(debug_assertions)]
+        thread_list::demo(&ctx, &t);
         #[cfg(all(debug_assertions, feature = "mt-local"))]
         msg_translate::bar::demo(&ctx, &t);
         #[cfg(debug_assertions)]

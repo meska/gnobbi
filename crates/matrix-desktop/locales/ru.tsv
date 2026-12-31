@@ -1278,3 +1278,9 @@ emoji	Pin	Булавка
 	No ignored users	Нет игнорируемых пользователей
 	Couldn't load ignored users	Не удалось загрузить игнорируемых пользователей
 	Couldn't unignore	Не удалось отменить игнорирование
+	Threads	Обсуждения
+	No threads	Нет обсуждений
+	Couldn't load threads	Не удалось загрузить обсуждения
+	Next unread thread	Следующее непрочитанное обсуждение
+@plural	{n} unread thread	{n} непрочитанное обсуждение|{n} непрочитанных обсуждения|{n} непрочитанных обсуждений
+@plural	{n} mention	{n} упоминание|{n} упоминания|{n} упоминаний

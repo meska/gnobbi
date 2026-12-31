@@ -1123,3 +1123,9 @@ tab	Join	Intra
 	No ignored users	Nulli usores neglecti
 	Couldn't load ignored users	Usores neglecti onerari non potuerunt
 	Couldn't unignore	Neglectio tolli non potuit
+	Threads	Fila
+	No threads	Nulla fila
+	Couldn't load threads	Fila onerari non potuerunt
+	Next unread thread	Filum non lectum proximum
+@plural	{n} unread thread	{n} filum non lectum|{n} fila non lecta
+@plural	{n} mention	{n} mentio|{n} mentiones

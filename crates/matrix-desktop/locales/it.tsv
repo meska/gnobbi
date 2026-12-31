@@ -1285,3 +1285,11 @@ emoji	Pin	Puntina
 	No ignored users	Nessun utente ignorato
 	Couldn't load ignored users	Impossibile caricare gli utenti ignorati
 	Couldn't unignore	Impossibile smettere di ignorare
+
+# thread list
+	Threads	Thread
+	No threads	Nessun thread
+	Couldn't load threads	Impossibile caricare i thread
+	Next unread thread	Prossimo thread non letto
+@plural	{n} unread thread	{n} thread non letto|{n} thread non letti
+@plural	{n} mention	{n} menzione|{n} menzioni

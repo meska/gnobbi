@@ -1123,3 +1123,9 @@ tab	Join	Vien drento
 	No ignored users	Nisun utente ignorà
 	Couldn't load ignored users	No se riesse a cargar i utenti ignorai
 	Couldn't unignore	No se riesse a no ignorar pì
+	Threads	Thread
+	No threads	Nissun thread
+	Couldn't load threads	No se riesse a cargar i thread
+	Next unread thread	Pròssimo thread no leto
+@plural	{n} unread thread	{n} thread no leto|{n} thread no leti
+@plural	{n} mention	{n} mension|{n} mensioni
