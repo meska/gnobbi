@@ -18,7 +18,19 @@ pub struct Suggestion {
 
 /// `conversationIdentifier` of one room of one account (`tag` = its `gnobbi_account`): stable, and says nothing about either.
 pub fn conversation_id(tag: &str, room: &str) -> String {
-    Sha256::digest(format!("{tag}\0{room}")).iter().map(|b| format!("{b:02x}")).collect()
+    hashed_id(&[tag, room])
+}
+
+/// SHA-256 in hex of `parts` joined by NUL, without building the joined string (a part may be a secret).
+pub fn hashed_id(parts: &[&str]) -> String {
+    let mut hash = Sha256::new();
+    for (i, part) in parts.iter().enumerate() {
+        if i > 0 {
+            hash.update([0]);
+        }
+        hash.update(part);
+    }
+    hash.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// What to donate for `room` of the account `tag`; None = donate nothing.

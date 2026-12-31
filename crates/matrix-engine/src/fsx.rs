@@ -5,14 +5,14 @@
 use std::{fs, io, path::Path};
 
 /// New files are created owner-only (0600 on Unix).
-pub(crate) fn private_file(opts: &mut fs::OpenOptions) -> &mut fs::OpenOptions {
+pub fn private_file(opts: &mut fs::OpenOptions) -> &mut fs::OpenOptions {
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(opts, 0o600);
     opts
 }
 
 /// Create one directory owner-only (0700 on Unix); the parent must exist.
-pub(crate) fn create_private_dir(path: &Path) -> io::Result<()> {
+pub fn create_private_dir(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     return std::os::unix::fs::DirBuilderExt::mode(&mut fs::DirBuilder::new(), 0o700).create(path);
     #[cfg(not(unix))]

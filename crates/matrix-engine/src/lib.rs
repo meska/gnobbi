@@ -363,7 +363,7 @@ pub mod media_sdk;
 pub mod operations;
 pub mod stickers;
 #[cfg(feature = "sdk")]
-mod fsx;
+pub mod fsx;
 #[cfg(feature = "sdk")]
 pub mod persistence;
 pub mod receipts;

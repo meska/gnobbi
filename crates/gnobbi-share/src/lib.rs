@@ -4,6 +4,7 @@
 use matrix_domain::{AccountId, RoomId, RoomScope};
 use matrix_engine::{
     RoomInfo, RoomSummary,
+    fsx::{create_private_dir, private_file},
     share::{ShareTarget, Usage, now_ms, share_key, share_targets},
 };
 use matrix_sdk_store_encryption::StoreCipher;
@@ -11,7 +12,7 @@ use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
     ffi::{CStr, CString, c_char},
-    io,
+    io::{self, Write},
     path::Path,
 };
 
@@ -53,10 +54,20 @@ pub struct Published {
     pub missing: Vec<(String, String)>,
 }
 
+/// Only the shape `write_index` makes.
+fn is_avatar_name(file: &str) -> bool {
+    file.len() == 64 && file.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Writes `bytes` to a file only the owner can read.
+fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    private_file(std::fs::OpenOptions::new().write(true).create(true).truncate(true)).open(path)?.write_all(bytes)
+}
+
 /// The PNG of a published row's `avatar`, opened with the account's passphrase. None = show the initials.
 pub fn read_avatar(dir: &Path, secret: &str, file: &str) -> Option<Vec<u8>> {
-    // The name comes from a file on disk: only the shape `write_index` makes.
-    if file.len() != 64 || !file.bytes().all(|b| b.is_ascii_hexdigit()) {
+    // The name comes from a file on disk.
+    if !is_avatar_name(file) {
         return None;
     }
     let path = dir.join(AVATAR_DIR).join(file);
@@ -79,7 +90,7 @@ fn seal(path: &Path, secret: &str, png: &[u8]) -> Option<()> {
     let cipher = StoreCipher::new().ok()?;
     let sealed = json!({"c": cipher.export_with_key(secret.as_bytes()).ok()?, "v": cipher.encrypt_value_base64_data(png.to_vec()).ok()?});
     let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, sealed.to_string()).ok()?;
+    write_private(&tmp, sealed.to_string().as_bytes()).ok()?;
     std::fs::rename(tmp, path).ok()
 }
 
@@ -115,20 +126,21 @@ fn ordered(dir: &Path, accounts: &[Value], rooms: &[Vec<RoomSummary>], query: &s
 
 /// Gives each account and each row of `list` its `avatar`: the accounts always, the chats in the picker's order up to the
 /// cap. `mxcs`: what the loaded ones want, by (tag, room); the account's own picture has room "".
-fn publish_avatars(dir: &Path, list: &mut [Value], mxcs: &HashMap<(String, String), (String, String)>, pictures: &HashMap<String, Vec<u8>>) -> Vec<(String, String)> {
+fn publish_avatars(dir: &Path, list: &mut [Value], mxcs: &HashMap<(String, String), (String, &str)>, pictures: &HashMap<String, Vec<u8>>) -> Vec<(String, String)> {
     let avatars = dir.join(AVATAR_DIR);
     // Best effort: without the folder every write fails and the rows stay with initials.
-    let _ = std::fs::create_dir_all(&avatars);
+    let _ = create_private_dir(&avatars);
     let exists = |file: &str| avatars.join(file).is_file();
     let mut missing = Vec::new();
     // Writes `row["avatar"]`; true when it takes a place under the cap.
     let mut give = |row: &mut Value, tag: &str, room: &str, full: bool| {
         let wanted = mxcs.get(&(tag.to_owned(), room.to_owned()));
-        let kept = row["avatar"].as_str().filter(|f| exists(f)).map(str::to_owned);
+        let kept = row["avatar"].as_str().filter(|f| is_avatar_name(f) && exists(f)).map(str::to_owned);
         let file = match wanted {
             _ if full => None,
             Some((mxc, secret)) => {
-                let file = suggest::conversation_id(&suggest::conversation_id(tag, room), &format!("{mxc}\0{secret}"));
+                // Hashed piece by piece: no temporary string holds the passphrase.
+                let file = suggest::hashed_id(&[&suggest::conversation_id(tag, room), mxc, secret]);
                 let ready = exists(&file) || pictures.get(mxc).filter(|p| within_caps(p)).and_then(|p| seal(&avatars.join(&file), secret, p)).is_some();
                 if !ready && !pictures.contains_key(mxc) {
                     missing.push((tag.to_owned(), mxc.clone()));
@@ -211,7 +223,7 @@ pub fn write_index(dir: &Path, accounts: &[IndexAccount], suggest: bool, picture
                             row["avatar"] = file.into();
                         }
                         if let Some(secret) = a.secret {
-                            mxcs.insert((a.tag.to_owned(), id.to_owned()), (mxc.clone(), secret.to_owned()));
+                            mxcs.insert((a.tag.to_owned(), id.to_owned()), (mxc.clone(), secret));
                         }
                     }
                     row
@@ -223,7 +235,7 @@ pub fn write_index(dir: &Path, accounts: &[IndexAccount], suggest: bool, picture
                     account["avatar"] = file.into();
                 }
                 if let Some(secret) = a.secret {
-                    mxcs.insert((a.tag.to_owned(), String::new()), (mxc.to_owned(), secret.to_owned()));
+                    mxcs.insert((a.tag.to_owned(), String::new()), (mxc.to_owned(), secret));
                 }
             }
             account
@@ -235,7 +247,7 @@ pub fn write_index(dir: &Path, accounts: &[IndexAccount], suggest: bool, picture
     let missing = publish_avatars(dir, &mut list, &mxcs, pictures);
     let new = json!({"version": VERSION, "suggest": suggest, "accounts": list});
     let tmp = dir.join(format!("{INDEX_FILE}.tmp"));
-    std::fs::write(&tmp, new.to_string())?;
+    write_private(&tmp, new.to_string().as_bytes())?;
     std::fs::rename(tmp, dir.join(INDEX_FILE))?;
     sweep_avatars(dir, &new);
     let listed = list_of(&new["accounts"]).iter().flat_map(|a| list_of(&a["rooms"]).iter().filter_map(|r| Some(share_key(a["tag"].as_str()?, r["id"].as_str()?))).collect::<Vec<_>>()).collect();
@@ -318,8 +330,10 @@ pub unsafe extern "C" fn gnobbi_share_avatar(data_dir: *const c_char, secret: *c
         *len = 0;
     }
     let s = |p: *const c_char| unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned();
-    let (dir, secret, file) = (s(data_dir), s(secret), s(file));
-    match std::panic::catch_unwind(|| read_avatar(Path::new(&dir), &secret, &file)) {
+    let (dir, file) = (s(data_dir), s(file));
+    // The passphrase is borrowed, never copied.
+    let Ok(secret) = unsafe { CStr::from_ptr(secret) }.to_str() else { return 1 };
+    match std::panic::catch_unwind(|| read_avatar(Path::new(&dir), secret, &file)) {
         Ok(Some(png)) => {
             // The layout `gnobbi_nse_free_bytes` frees: a boxed slice.
             let png = png.into_boxed_slice();
@@ -531,11 +545,80 @@ mod tests {
     }
 
     #[test]
+    fn the_file_name_of_a_picture_never_changes() {
+        let dir = fresh("name");
+        publish(&dir, &[pictured("1", 1, Some("mxc://s/a"))], true, &[("mxc://s/a", png(96, 100))]);
+        // A different name would rewrite every published picture.
+        assert_eq!(files(&dir), ["3899fd23f876af6e9d37172b487b403ed941f06ee5bf7d572d2ace79277db1b7"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn read_avatar_opens_only_names_of_its_shape_and_bounded_files() {
+        let dir = fresh("read");
+        publish(&dir, &[pictured("1", 1, Some("mxc://s/a"))], true, &[("mxc://s/a", png(96, 100))]);
+        let file = avatar_of(&dir, "1").unwrap();
+        let path = dir.join(AVATAR_DIR).join(&file);
+        // The same sealed picture under names `write_index` never makes.
+        assert_eq!(read_avatar(&dir, SECRET, &format!("../{AVATAR_DIR}/{file}")), None);
+        let other = "z".repeat(64);
+        std::fs::copy(&path, dir.join(AVATAR_DIR).join(&other)).unwrap();
+        assert_eq!(read_avatar(&dir, SECRET, &other), None);
+        // Still valid JSON when padded with spaces: only the size cap can refuse it.
+        let mut sealed = std::fs::read(&path).unwrap();
+        sealed.resize(4 * AVATAR_MAX_BYTES, b' ');
+        std::fs::write(&path, &sealed).unwrap();
+        assert!(read_avatar(&dir, SECRET, &file).is_some());
+        sealed.push(b' ');
+        std::fs::write(&path, &sealed).unwrap();
+        assert_eq!(read_avatar(&dir, SECRET, &file), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_name_from_the_index_that_is_not_a_picture_name_is_dropped() {
+        let dir = fresh("kept");
+        std::fs::write(dir.join(INDEX_FILE), r#"{"version":1,"suggest":true,"accounts":[{"tag":"1:1:accounts/1","label":"l","avatar":"../share-index.json","rooms":[{"id":"!1:t.invalid","name":"Anna","ts":1,"dm":null,"avatar":"../share-index.json"}]}]}"#).unwrap();
+        publish(&dir, &[], false, &[]);
+        let row = search(&dir, "").unwrap()["rows"][0].clone();
+        assert!(row["avatar"].is_null() && row["account_avatar"].is_null(), "{row}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_is_published_is_readable_by_the_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = fresh("mode");
+        publish(&dir, &[pictured("1", 1, Some("mxc://s/a"))], true, &[("mxc://s/a", png(96, 100))]);
+        let mode = |p: std::path::PathBuf| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let avatars = dir.join(AVATAR_DIR);
+        assert_eq!((mode(dir.join(INDEX_FILE)), mode(avatars.join(&files(&dir)[0])), mode(avatars)), (0o600, 0o600, 0o700));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_picture_on_its_way_keeps_its_place_under_the_cap() {
+        let dir = fresh("awaited");
+        let last = AVATAR_MAX_COUNT as u64;
+        let many: Vec<_> = (0..=last).map(|i| pictured(&i.to_string(), i, Some(if i == last { "mxc://s/late" } else { "mxc://s/a" }))).collect();
+        publish(&dir, &many, true, &[("mxc://s/a", png(96, 100))]);
+        assert_eq!(files(&dir).len(), AVATAR_MAX_COUNT - 1);
+        assert_eq!(avatar_of(&dir, "0"), None, "the awaited one holds the place");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn size_and_count_caps() {
         let dir = fresh("caps");
         let two = [pictured("side", 2, Some("mxc://s/side")), pictured("bytes", 1, Some("mxc://s/bytes"))];
-        publish(&dir, &two, true, &[("mxc://s/side", png(97, 100)), ("mxc://s/bytes", png(96, AVATAR_MAX_BYTES + 1))]);
+        let refused = publish(&dir, &two, true, &[("mxc://s/side", png(97, 100)), ("mxc://s/bytes", png(96, AVATAR_MAX_BYTES + 1))]);
+        assert!(refused.missing.is_empty(), "a picture over the caps is not asked again");
         assert_eq!((avatar_of(&dir, "side"), avatar_of(&dir, "bytes"), files(&dir).len()), (None, None, 0));
+        let mut other = png(96, 100);
+        other[..4].copy_from_slice(b"JFIF");
+        publish(&dir, &two, true, &[("mxc://s/side", other)]);
+        assert_eq!(files(&dir).len(), 0, "only a PNG is published");
 
         let many: Vec<_> = (0..AVATAR_MAX_COUNT as u64 + 3).map(|i| pictured(&i.to_string(), i, Some("mxc://s/a"))).collect();
         let got = publish(&dir, &many, true, &[("mxc://s/a", png(96, 100))]);
