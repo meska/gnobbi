@@ -371,7 +371,7 @@ impl App {
             let sessions = self.share_sessions();
             let rooms: Vec<Vec<RoomSummary>> = sessions.iter().map(|s| summaries(s)).collect();
             // Left rooms and signed-out accounts are forgotten, once every list is there.
-            if let Some(dirs) = &self.dirs && sessions.iter().all(|s| s.room_list_arrived()) {
+            if let Some(dirs) = &self.dirs && !sessions.is_empty() && sessions.iter().all(|s| s.account.is_some() && s.room_list_arrived()) {
                 let listed = sessions.iter().zip(&rooms).flat_map(|(s, r)| r.iter().map(|r| share::share_key(&user_id(s), r.scope.room_id.as_str()))).collect();
                 share::Usage::retain(&dirs.data, &listed);
             }
@@ -388,6 +388,9 @@ impl App {
             if entries.is_empty() && !state.published.is_empty() {
                 mobile::commit_shortcuts();
                 state.published.clear();
+                if let Some(dirs) = &self.dirs {
+                    share::Usage::retain(&dirs.data, &Default::default());
+                }
             }
             if entries.is_empty() || ids == state.published {
                 self.shortcuts = state;

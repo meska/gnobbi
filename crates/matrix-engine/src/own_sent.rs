@@ -28,9 +28,11 @@ async fn store(room: &Room, ts: u64) {
 }
 
 fn sent_by(event: &TimelineEvent, me: &UserId) -> Option<u64> {
+    if event.sender()? != me {
+        return None;
+    }
     let kind = event.raw().get_field::<String>("type").ok().flatten()?;
-    let mine = event.sender().is_some_and(|sender| sender == me) && SENT.contains(&kind.as_str());
-    event.timestamp().filter(|_| mine).map(|t| u64::from(t.0))
+    event.timestamp().filter(|_| SENT.contains(&kind.as_str())).map(|t| u64::from(t.0))
 }
 
 /// The newest of: what was kept, the loaded events of the cache, a message of ours on its way. Kept when it moved.
