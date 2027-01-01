@@ -124,7 +124,7 @@ pub fn demo(ctx: &egui::Context, t: &DesignTokens) {
                         ui.spacing_mut().item_spacing.y = 5.;
                         ui.add(egui::Label::new(egui::RichText::new(*link).size(14.).color(rgb(t.accent))).truncate().selectable(false));
                         show(ui, p, t);
-                        ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| ui.add(egui::Label::new(egui::RichText::new(*time).size(11.).color(rgb(t.secondary))).selectable(false)));
+                        ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| ui.add(egui::Label::new(egui::RichText::new(*time).size(crate::metrics::get().secondary).color(rgb(t.secondary))).selectable(false)));
                     });
                 });
             });

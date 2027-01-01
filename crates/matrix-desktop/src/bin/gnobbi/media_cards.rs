@@ -141,10 +141,11 @@ fn play_badge(ui: &egui::Ui, rect: Rect, duration: Option<&str>) {
     p.circle_filled(c, 20., Color32::from_black_alpha(140));
     crate::icons::paint(p, c, crate::icons::Icon::Play, true, 20., Color32::WHITE);
     if let Some(d) = duration {
-        let galley = p.layout_no_wrap(d.to_owned(), egui::FontId::proportional(11.), Color32::WHITE);
-        let pill = Rect::from_min_size(rect.left_bottom() + vec2(6., -galley.size().y - 10.), galley.size() + vec2(10., 4.));
+        let galley = p.layout_no_wrap(d.to_owned(), egui::FontId::proportional(crate::metrics::get().secondary), Color32::WHITE);
+        // Tight padding: the label covers no more of the picture than it needs to be read.
+        let pill = Rect::from_min_size(rect.left_bottom() + vec2(6., -galley.size().y - 8.), galley.size() + vec2(6., 2.));
         p.rect_filled(pill, 8., Color32::from_black_alpha(140));
-        p.galley(pill.min + vec2(5., 2.), galley, Color32::WHITE);
+        p.galley(pill.min + vec2(3., 1.), galley, Color32::WHITE);
     }
 }
 
@@ -522,7 +523,7 @@ fn touch_file_card(ui: &mut egui::Ui, size: Option<u64>, name: &str, transfer: O
                     Some((got, total)) => progress_text(got, total),
                     None => size.or(held.flatten()).map_or_else(String::new, human_size),
                 };
-                ui.add(egui::Label::new(RichText::new(text).size(11.).color(rgb(t.secondary))).selectable(false));
+                ui.add(egui::Label::new(RichText::new(text).size(crate::metrics::get().secondary).color(rgb(t.secondary))).selectable(false));
             });
             if share {
                 let (rect, _) = ui.allocate_exact_size(vec2(icon, 44.), egui::Sense::hover());
@@ -583,10 +584,10 @@ pub fn file_card(ui: &mut egui::Ui, size: Option<u64>, name: &str, transfer: Opt
                 Some((got, total)) => {
                     let bar = egui::ProgressBar::new(fraction(got, total).unwrap_or(0.)).desired_height(6.).animate(total.is_none()).fill(rgb(t.accent));
                     ui.add(bar);
-                    ui.label(RichText::new(progress_text(got, total)).size(11.).color(rgb(t.secondary)));
+                    ui.label(RichText::new(progress_text(got, total)).size(crate::metrics::get().secondary).color(rgb(t.secondary)));
                 }
                 None => {
-                    ui.label(RichText::new(size.map_or_else(String::new, human_size)).size(11.).color(rgb(t.secondary)));
+                    ui.label(RichText::new(size.map_or_else(String::new, human_size)).size(crate::metrics::get().secondary).color(rgb(t.secondary)));
                 }
             }
         });
@@ -637,11 +638,11 @@ pub fn upload_card(ui: &mut egui::Ui, name: &str, sent: u64, total: u64, t: &Des
                 match upload_fraction(sent, total) {
                     Some(f) => {
                         ui.add(egui::ProgressBar::new(f).desired_height(6.).fill(rgb(t.accent)));
-                        ui.label(RichText::new(progress_text(sent, total)).size(11.).color(rgb(t.secondary)));
+                        ui.label(RichText::new(progress_text(sent, total)).size(crate::metrics::get().secondary).color(rgb(t.secondary)));
                     }
                     None => {
                         indeterminate_bar(ui, rgb(t.accent));
-                        ui.label(RichText::new(total.map_or_else(String::new, human_size)).size(11.).color(rgb(t.secondary)));
+                        ui.label(RichText::new(total.map_or_else(String::new, human_size)).size(crate::metrics::get().secondary).color(rgb(t.secondary)));
                     }
                 }
             });
@@ -741,6 +742,31 @@ pub mod probe {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_duration_over_a_video_covers_no_more_than_it_did_at_eleven_points() {
+        let ctx = crate::icons::test_context();
+        crate::metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
+        let eleven = 11.;
+        for duration in ["0:07", "12:05", "1:02:33"] {
+            let mut old = egui::Vec2::ZERO;
+            let mut output = ctx.run_ui(Default::default(), |ui| {
+                old = ui.painter().layout_no_wrap(duration.into(), egui::FontId::proportional(eleven), egui::Color32::WHITE).size() + egui::vec2(10., 4.);
+                super::play_badge(ui, egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(120., 120.)), Some(duration));
+            });
+            output.textures_delta.clear();
+            let pill = output.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Rect(r) => Some(r.rect.size()),
+                _ => None,
+            }).expect("the pill");
+            let text = output.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(x) if x.galley.text() == duration => Some(x.galley.job.sections[0].format.font_id.size),
+                _ => None,
+            }).expect("the duration");
+            assert!(text >= crate::metrics::get().secondary, "{text}");
+            assert!(pill.y <= old.y && pill.x * pill.y <= old.x * old.y * 1.05, "{duration}: {pill:?} was {old:?}");
+        }
+    }
+
     #[test]
     fn white_lettering_reads_on_every_file_colour() {
         use super::{Family as F, file_colour};

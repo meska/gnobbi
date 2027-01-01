@@ -371,7 +371,7 @@ fn account_header(ui: &mut egui::Ui, profile: Option<&(String, Option<String>)>,
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 0.;
             ui.add(egui::Label::new(RichText::new(name).color(rgb(t.text))).truncate());
-            if name != id { ui.add(egui::Label::new(RichText::new(id).size(11.).color(rgb(t.secondary))).truncate()); }
+            if name != id { ui.add(egui::Label::new(RichText::new(id).size(crate::metrics::get().secondary).color(rgb(t.secondary))).truncate()); }
         });
     });
 }

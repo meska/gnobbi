@@ -285,7 +285,7 @@ fn footer(ui: &mut egui::Ui, s: &mut Sheet, side: f32, t: &DesignTokens) -> bool
         if s.selected.len() > 1 {
             // How many chats get it: the ticked rows may be scrolled or searched away.
             let at = crate::dir::flip_pos(rect, egui::pos2(rect.right() - 8., rect.top() + 8.));
-            let n = ui.painter().layout_no_wrap(s.selected.len().to_string(), egui::FontId::proportional(11.), rgb(t.accent));
+            let n = ui.painter().layout_no_wrap(s.selected.len().to_string(), egui::FontId::proportional(crate::metrics::get().secondary), rgb(t.accent));
             let w = (n.size().x + 8.).max(18.);
             ui.painter().rect(Rect::from_center_size(at, Vec2::new(w, 18.)), 9., rgb(t.surface), egui::Stroke::new(1.5, rgb(t.accent)), egui::StrokeKind::Inside);
             ui.painter().galley(at - n.size() / 2., n, rgb(t.accent));

@@ -182,7 +182,7 @@ pub fn badge(ui: &egui::Ui, center: egui::Pos2, n: u64, t: &DesignTokens) -> egu
 
 /// The badge's look with any text and colours (the thread summary's mention and unread badges).
 pub fn pill(ui: &egui::Ui, center: egui::Pos2, text: &str, fill: Color32, ink: Color32) -> egui::Rect {
-    let g = ui.painter().layout_no_wrap(text.to_owned(), FontId::proportional(11.), ink);
+    let g = ui.painter().layout_no_wrap(text.to_owned(), FontId::proportional(crate::metrics::get().secondary), ink);
     let w = (g.size().x + 10.).max(20.);
     let r = egui::Rect::from_center_size(center, Vec2::new(w, 20.));
     ui.painter().rect_filled(r, 10., fill);
@@ -192,7 +192,7 @@ pub fn pill(ui: &egui::Ui, center: egui::Pos2, text: &str, fill: Color32, ink: C
 
 /// `pill` in the flow of a horizontal layout.
 pub fn pill_inline(ui: &mut egui::Ui, text: &str, fill: Color32, ink: Color32) {
-    let w = (ui.painter().layout_no_wrap(text.to_owned(), FontId::proportional(11.), ink).size().x + 10.).max(20.);
+    let w = (ui.painter().layout_no_wrap(text.to_owned(), FontId::proportional(crate::metrics::get().secondary), ink).size().x + 10.).max(20.);
     let (r, _) = ui.allocate_exact_size(Vec2::new(w, 20.), Sense::hover());
     pill(ui, r.center(), text, fill, ink);
 }

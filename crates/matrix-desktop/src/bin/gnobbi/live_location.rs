@@ -382,7 +382,7 @@ pub fn bubble(ui: &mut egui::Ui, id: &str, live: &Live, inner: f32, open: &mut O
         if live.line {
             ui.scope(|ui| status(ui, live, side, t));
         }
-        if shown && let Some(url) = crate::tiles::credit(ui, 11.) {
+        if shown && let Some(url) = crate::tiles::credit(ui) {
             *open = Some(url);
         }
     };
@@ -435,7 +435,7 @@ pub fn demo(ctx: &egui::Context, t: &DesignTokens) {
                                 Some(spot) => crate::place::show(ui, "$place-demo", &spot, "Punto di prova", ui.available_width(), &mut open, t),
                                 None => bubble(ui, &format!("$live-demo-{i}"), &share, ui.available_width(), &mut open, t),
                             }
-                            ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| ui.add(egui::Label::new(RichText::new(*time).size(11.).color(rgb(t.secondary))).selectable(false)));
+                            ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| ui.add(egui::Label::new(RichText::new(*time).size(crate::metrics::get().secondary).color(rgb(t.secondary))).selectable(false)));
                         });
                     });
                 });

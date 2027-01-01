@@ -296,9 +296,22 @@ fn byline(i: &SharedItem, t: &DesignTokens) -> RichText {
     RichText::new(format!("{} · {day}", crate::list::clean_single_line(&i.sender_name))).size(crate::metrics::get().secondary).color(rgb(t.secondary))
 }
 
+const TABS: [Tab; 4] = [Tab::Photos, Tab::Videos, Tab::Files, Tab::Links];
+
+fn tabs(ui: &mut egui::Ui, current: Tab, widths: [f32; 4], out: &mut Out) {
+    for (tab, w) in TABS.into_iter().zip(widths) {
+        let on = current == tab;
+        // Sized, not `min_size`: a label wider than `w` is cut, it does not push the next tabs out.
+        if ui.add_sized([w, crate::mobile::target(crate::metrics::button())], egui::Button::new(egui::RichText::new(tab_label(tab))).truncate().selected(on)).clicked() && !on {
+            out.tab = Some(tab);
+        }
+    }
+}
+
 pub fn show(ui: &mut egui::Ui, st: &mut State, pictures: &crate::timeline::Pictures, transfer: Option<(EventId, u64, Option<u64>)>, saved: &std::collections::HashSet<EventId>, cols: usize, t: &DesignTokens) -> Out {
     let mut out = Out::default();
     // One row: the «‹» (no title: the tabs name the page), then the four tabs sharing what is left.
+    let mut below = None;
     ui.horizontal(|ui| {
         ui.add_space(4.);
         if crate::icons::button(ui, crate::icons::Icon::CaretLeft, false, i18n::t("Back")).clicked() {
@@ -309,23 +322,34 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, pictures: &crate::timeline::Pictu
             let after = if calendar { edge + crate::metrics::button() + ui.spacing().item_spacing.x } else { 12. };
             ((ui.available_width() - after - 3. * ui.spacing().item_spacing.x) / 4.).max(0.)
         };
-        // The calendar takes its share of a narrow phone: the air between and inside the tabs goes before their names do.
-        let name = |ui: &egui::Ui, tab| crate::list::one_line(ui, tab_label(tab), crate::metrics::get().body, rgb(t.text), f32::INFINITY).size().x;
-        if calendar && [Tab::Photos, Tab::Videos, Tab::Files, Tab::Links].into_iter().any(|tab| name(ui, tab) + 2. * ui.spacing().button_padding.x > room(ui, 4.)) {
+        let names = TABS.map(|tab| crate::list::one_line(ui, tab_label(tab), crate::metrics::get().body, rgb(t.text), f32::INFINITY).size().x.ceil());
+        let total: f32 = names.iter().sum();
+        // A name longer than its quarter: the air between and inside the tabs goes before their names do.
+        let tight = names.iter().any(|n| n + 2. * ui.spacing().button_padding.x > room(ui, edge));
+        if tight {
             (ui.spacing_mut().item_spacing.x, ui.spacing_mut().button_padding.x, edge) = (2., 0., 0.);
         }
-        let w = room(ui, edge);
-        for tab in [Tab::Photos, Tab::Videos, Tab::Files, Tab::Links] {
-            let on = st.tab == tab;
-            // Sized, not `min_size`: a label wider than `w` is cut, it does not push the next tabs out.
-            if ui.add_sized([w, crate::mobile::target(crate::metrics::button())], egui::Button::new(egui::RichText::new(tab_label(tab))).truncate().selected(on)).clicked() && !on {
-                out.tab = Some(tab);
-            }
+        let quarter = room(ui, edge);
+        if total <= 4. * quarter {
+            let widths = if tight { names.map(|n| n + (4. * quarter - total) / 4.) } else { [quarter; 4] };
+            tabs(ui, st.tab, widths, &mut out);
+        } else {
+            below = Some((names, total));
         }
         if st.calendar && crate::icons::button(ui, crate::icons::Icon::CalendarBlank, false, i18n::t("Calendar")).clicked() {
             out.calendar = true;
         }
     });
+    // Names too long to sit beside «‹»: the tabs take the whole next row, shared by name length.
+    if let Some((names, total)) = below {
+        ui.horizontal(|ui| {
+            (ui.spacing_mut().item_spacing.x, ui.spacing_mut().button_padding.x) = (2., 0.);
+            ui.add_space(4.);
+            let free = (ui.available_width() - 4. - 3. * ui.spacing().item_spacing.x).max(0.);
+            let widths = names.map(|n| if total <= free { n + (free - total) / 4. } else { n * free / total });
+            tabs(ui, st.tab, widths, &mut out);
+        });
+    }
     ui.add_space(8.);
     st.visible.clear();
     let tab = st.tab;
@@ -739,10 +763,13 @@ mod tests {
                 let out = crate::media_cards::probe::bounds(egui::vec2(width, 700.), |ui| { show(ui, &mut st, &Default::default(), None, &Default::default(), 3, &matrix_desktop::LIGHT); });
                 // Found by full name: a cut label still reads whole to a screen reader.
                 let row = ["Back", "Photos", "Videos", "Files", "Links", "Calendar"].map(|k| out.iter().find(|n| n.0 && n.1 == i18n::t(k)).unwrap_or_else(|| panic!("{} {width}: no «{k}»: {out:?}", lang.code)).2);
-                let fits = row[0].left() >= -0.5 && row[5].right() <= width + 0.5
-                    && row.windows(2).all(|w| w[0].right() <= w[1].left() + 0.5)
-                    && row.iter().all(|r| (r.center().y - row[0].center().y).abs() < 1.);
-                if !fits { bad.push(format!("{} {width}: right edge {}", lang.code, row[5].right())); }
+                // Names too long for the row of «‹» and the calendar take the next one whole: only there, only on the narrowest phone.
+                let below = width < 300. && ["la", "tlh"].contains(&lang.code);
+                let lines = if below { vec![vec![row[0], row[5]], row[1..5].to_vec()] } else { vec![row.to_vec()] };
+                let fits = lines.iter().all(|l| l[0].left() >= -0.5 && l[l.len() - 1].right() <= width + 0.5
+                    && l.windows(2).all(|w| w[0].right() <= w[1].left() + 0.5)
+                    && l.iter().all(|r| (r.center().y - l[0].center().y).abs() < 1.));
+                if !fits { bad.push(format!("{} {width}: {row:?}", lang.code)); }
             }
         }
         i18n::apply(i18n::Preference::Fixed("en"), None);
@@ -1045,23 +1072,34 @@ mod tests {
     }
 
     #[test]
-    fn the_tab_names_stay_whole_beside_the_calendar_on_the_narrowest_phone() {
+    fn the_tab_names_stay_whole_on_the_narrowest_phone_in_every_language() {
+        use matrix_desktop::i18n::{self, Preference};
         crate::mobile::FORCE_TOUCH.set(true);
         let ctx = crate::icons::test_context();
         crate::metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
-        let mut st = State::new(scope(), Tab::Photos);
-        st.calendar = true;
-        // A 436 pt phone at zoom 150.
-        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(291., 600.))), ..Default::default() };
-        let mut output = ctx.run_ui(input, |ui| {
-            show(ui, &mut st, &Default::default(), None, &Default::default(), 3, &matrix_desktop::LIGHT);
-        });
-        output.textures_delta.clear();
-        crate::mobile::FORCE_TOUCH.set(false);
-        for tab in [Tab::Photos, Tab::Videos, Tab::Files, Tab::Links] {
-            let whole = output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(x) if x.galley.text() == tab_label(tab) && !x.galley.elided));
-            assert!(whole, "{tab:?} is cut");
+        let mut cut = Vec::new();
+        for language in i18n::LANGUAGES.iter().filter(|l| l.available()) {
+            i18n::apply(Preference::Fixed(language.code), None);
+            for calendar in [false, true] {
+                let mut st = State::new(scope(), Tab::Photos);
+                st.calendar = calendar;
+                // A 436 pt phone at zoom 150.
+                let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(291., 600.))), ..Default::default() };
+                let mut output = ctx.run_ui(input, |ui| {
+                    show(ui, &mut st, &Default::default(), None, &Default::default(), 3, &matrix_desktop::LIGHT);
+                });
+                output.textures_delta.clear();
+                for tab in [Tab::Photos, Tab::Videos, Tab::Files, Tab::Links] {
+                    let whole = output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(x) if x.galley.text() == tab_label(tab) && !x.galley.elided && x.pos.x + x.galley.rect.left() >= 0. && x.pos.x + x.galley.rect.right() <= 291.));
+                    if !whole {
+                        cut.push(format!("{} {tab:?} calendar {calendar}", language.code));
+                    }
+                }
+            }
         }
+        i18n::apply(Preference::Fixed("en"), None);
+        crate::mobile::FORCE_TOUCH.set(false);
+        assert!(cut.is_empty(), "cut: {cut:?}");
     }
 
     #[test]

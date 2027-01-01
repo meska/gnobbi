@@ -229,7 +229,7 @@ fn body(ui: &mut egui::Ui, rect: Rect, safe: Rect, s: &Picker, tiles: impl FnOnc
     if s.tiles != Tiles::Off {
         let slot = Rect::from_min_max(pos2(map.left() + PAD, map.bottom() - PAD - 20.), pos2(map.right() - PAD - fab - PAD, map.bottom() - PAD));
         ui.scope_builder(egui::UiBuilder::new().max_rect(crate::dir::flip(map, slot)), |ui| crate::dir::scope(ui, |ui| {
-            egui::Frame::NONE.fill(rgb(t.surface).gamma_multiply(0.86)).corner_radius(6).inner_margin(egui::Margin::symmetric(6, 2)).show(ui, |ui| link = crate::tiles::credit(ui, 11.));
+            egui::Frame::NONE.fill(rgb(t.surface).gamma_multiply(0.86)).corner_radius(6).inner_margin(egui::Margin::symmetric(4, 1)).show(ui, |ui| link = crate::tiles::credit(ui));
         }));
     }
 

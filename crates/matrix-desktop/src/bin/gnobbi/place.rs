@@ -220,7 +220,7 @@ pub fn show(ui: &mut egui::Ui, id: &str, fix: &Fix, name: &str, inner: f32, open
         if ui.link(egui::RichText::new(coordinates(fix)).color(crate::list::rgb(t.accent))).clicked() {
             open_point(fix, open);
         }
-        if shown && let Some(url) = crate::tiles::credit(ui, 11.) {
+        if shown && let Some(url) = crate::tiles::credit(ui) {
             *open = Some(url);
         }
     });
@@ -408,7 +408,7 @@ mod tests {
                             let mut lines = egui::Rect::NOTHING;
                             let globe = foot(ui, "$globe-test", &fix, inner, open, |ui, _| {
                                 let _ = ui.link(coordinates(&fix));
-                                let _ = crate::tiles::credit(ui, 11.);
+                                let _ = crate::tiles::credit(ui);
                                 lines = ui.min_rect();
                             });
                             rects = Some((map, globe.rect, lines));

@@ -36,7 +36,7 @@ fn draw(ui: &mut egui::Ui, poll: &Poll, t: &DesignTokens) -> (Option<usize>, Vec
     if rtl { head.direction = egui::epaint::text::TextDirection::RightToLeft; }
     let part = |font| egui::TextFormat { font_id: font, color: secondary, valign: egui::Align::Center, ..Default::default() };
     head.append(&Icon::ChartBarHorizontal.ch().to_string(), 0., part(egui::FontId::new(13., crate::icons::family(false))));
-    head.append(&poll_text::header(poll), 4., part(egui::FontId::proportional(11.5)));
+    head.append(&poll_text::header(poll), 4., part(egui::FontId::proportional(crate::metrics::get().secondary)));
     ui.label(head);
     ui.label(RichText::new(&poll.question).strong().size(crate::metrics::get().body + 1.));
     ui.add_space(2.);
@@ -93,7 +93,7 @@ fn draw(ui: &mut egui::Ui, poll: &Poll, t: &DesignTokens) -> (Option<usize>, Vec
         rects.push(rect);
     }
     ui.add_space(2.);
-    ui.label(RichText::new(poll_text::footer(poll)).size(11.).color(secondary));
+    ui.label(RichText::new(poll_text::footer(poll)).size(crate::metrics::get().secondary).color(secondary));
     ui.spacing_mut().item_spacing.y = gap;
     (vote, rects)
 }

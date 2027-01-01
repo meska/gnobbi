@@ -195,7 +195,7 @@ fn point(ui: &mut egui::Ui, fix: &Fix, t: &matrix_desktop::DesignTokens) {
         EXPAND.store(true, std::sync::atomic::Ordering::Release);
     }
     crate::place::map(ui, rect, fix, t);
-    if let Some(url) = crate::tiles::credit(ui, 11.) {
+    if let Some(url) = crate::tiles::credit(ui) {
         drop(matrix_desktop::open_url(&url));
     }
 }

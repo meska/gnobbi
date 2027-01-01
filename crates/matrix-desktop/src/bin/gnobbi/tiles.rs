@@ -222,8 +222,8 @@ pub fn clear() {
 
 /// «© OpenStreetMap contributors»: the licence asks for it next to the map. A click returns the page to open (the caller decides
 /// whether to ask first; eframe has no `links` feature: `ui.hyperlink_to` does nothing here).
-pub fn credit(ui: &mut egui::Ui, size: f32) -> Option<matrix_desktop::SafeWebUrl> {
-    let clicked = ui.link(egui::RichText::new("© OpenStreetMap contributors").size(size)).clicked();
+pub fn credit(ui: &mut egui::Ui) -> Option<matrix_desktop::SafeWebUrl> {
+    let clicked = ui.link(egui::RichText::new("© OpenStreetMap contributors").size(crate::metrics::get().secondary)).clicked();
     clicked.then(|| matrix_desktop::SafeWebUrl::parse("https://www.openstreetmap.org/copyright")).flatten()
 }
 

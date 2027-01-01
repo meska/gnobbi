@@ -232,7 +232,7 @@ pub fn lines_row(ui: &mut egui::Ui, lead: impl FnOnce(&mut egui::Ui), lines: &[L
             let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), block), Sense::hover());
             let mut y = rect.top();
             for (l, h) in lines.iter().zip(&heights) {
-                let tag = l.tag.map(|(text, fill, ink)| (ui.painter().layout_no_wrap(text.to_owned(), FontId::proportional(11.), ink), fill));
+                let tag = l.tag.map(|(text, fill, ink)| (ui.painter().layout_no_wrap(text.to_owned(), FontId::proportional(crate::metrics::get().secondary), ink), fill));
                 let tag_w = tag.as_ref().map_or(0., |(g, _)| g.size().x + 8. + 6.);
                 let mut job = egui::text::LayoutJob::simple_singleline(l.text.to_owned(), font(l), l.color);
                 job.wrap = egui::text::TextWrapping::truncate_at_width((rect.width() - tag_w).max(20.));
