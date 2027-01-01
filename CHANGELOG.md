@@ -1,6 +1,7 @@
 # Changelog
 
 ## Non ancora rilasciato
+- Video nella chat: la bolla è larga quanto l'anteprima, come per le foto, anche durante la riproduzione e prima dello scaricamento; prima con un video verticale restava un grande spazio vuoto.
 - Pannello Media: i nomi delle schede si leggono interi anche sul telefono con testo grande (se non ci stanno, le schede passano su una riga propria). Pillole, badge, orari e dimensioni dei file non sono più più piccoli del testo secondario.
 - Aggiornamento integrato (Linux AppImage, Windows portable, macOS Developer ID e APK Android distribuito direttamente): «Aggiorna» mostra una barra di download con i MB scaricati e, se è nota la dimensione totale, la percentuale. Al termine compare «Riavvia per aggiornare» (su Android «Installa aggiornamento»); in caso di errore c’è «Riprova». Nessun riavvio automatico.
 - Frase di stato: il campo, con la sua etichetta, ora c'è sempre quando il server ha la presenza (anche dopo aver riaperto l'app, prima spariva) e si raggiunge anche dal menu del proprio account, sotto il nome.

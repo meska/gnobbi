@@ -255,3 +255,76 @@ fn a_playing_video_keeps_its_own_proportions() {
         assert!((picture.width() / picture.height() - 270. / 480.).abs() < 0.01, "{width}: {picture:?}");
     }
 }
+
+/// The bubble and the media of one row, drawn like `run`: a thumbnail of `thumb` pixels (None: the tile) and, playing, frames of `playing`.
+fn shrink(kind: matrix_engine::history::MediaKind, width: f32, dims: (u32, u32), thumb: Option<[usize; 2]>, playing: Option<[usize; 2]>, caption: &str, reply: bool) -> (Rect, Rect) {
+    crate::mobile::FORCE_TOUCH.set(width < 600.);
+    let ctx = crate::icons::test_context();
+    crate::metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
+    // The largest preview size: the column is far wider than an upright video.
+    crate::media_cards::set_size(&ctx, matrix_desktop::PreviewSize::Large);
+    let mut e = test_media("$video:fixture.invalid", kind, "Video", Some(VIDEO_BYTES));
+    e.attachment_name = Some("prova.mp4".into());
+    e.time = "12:34".into();
+    e.text = caption.into();
+    e.forwarded = true;
+    e.media.as_mut().unwrap().dims = Some(dims);
+    if reply {
+        e.reply_to = Some(matrix_engine::history::ReplyRef { event_id: matrix_domain::EventId::new("$q"), author: Some("Anna".into()), preview: Some("ciao".into()), placeholder: false, state: matrix_engine::history::ReplyState::Resolved });
+    }
+    let id = matrix_domain::EventId::new("$video:fixture.invalid");
+    let mut pictures = Pictures::new();
+    if let Some(size) = thumb {
+        pictures.insert(id.clone(), ctx.load_texture("thumb", ColorImage::filled(size, Color32::GRAY), Default::default()));
+    }
+    let frames = playing.map(|size| ctx.load_texture("playing", ColorImage::filled(size, Color32::RED), Default::default()));
+    let mut found = (Rect::NOTHING, Rect::NOTHING);
+    for _ in 0..4 {
+        let mut acts = Acts::default();
+        if let Some(texture) = &frames { acts.video_frames.insert(id.clone(), texture.clone()); }
+        let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 900.))), ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| {
+            row(ui, &e, &pictures, &Default::default(), &mut acts, None, (false, false), false, &[], &[], &matrix_desktop::LIGHT);
+        });
+        out.textures_delta.clear();
+        let mut shapes: Vec<&Shape> = out.shapes.iter().map(|s| &s.shape).collect();
+        while let Some(shape) = shapes.pop() {
+            if let Shape::Vec(v) = shape { shapes.extend(v); }
+            let Shape::Rect(r) = shape else { continue };
+            if r.fill_texture_id() == egui::TextureId::default() && r.fill == crate::list::rgb(matrix_desktop::LIGHT.surface) && found.0.width().max(0.) < r.rect.width() { found.0 = r.rect; }
+            if r.fill_texture_id() != egui::TextureId::default() || (r.corner_radius == CornerRadius::same(8) && r.rect.height() > 60.) { found.1 = r.rect; }
+        }
+    }
+    found
+}
+
+/// A video's bubble is as wide as its picture, like a photo's: upright, square and lying; still, playing and not downloaded.
+#[test]
+fn a_video_bubble_is_as_wide_as_the_video() {
+    use matrix_engine::history::MediaKind::{Image, Video};
+    for width in [436., 1280.] {
+        for (dims, tex) in [((270, 480), [270, 480]), ((400, 400), [400, 400]), ((480, 270), [480, 270])] {
+            for (caption, reply) in [("", false), ("ciao", false), ("", true), ("ciao", true)] {
+                let photo = shrink(Image, width, dims, Some(tex), None, caption, reply);
+                let (bubble, media) = shrink(Video, width, dims, Some(tex), None, caption, reply);
+                // A photo with no caption keeps 4 pt less of margin a side.
+                let margin = if caption.is_empty() { 8. } else { 0. };
+                let case = format!("{width} {dims:?} caption={caption:?} reply={reply}");
+                // A lying picture fills the widest bubble, for a photo and a video alike.
+                let expected = (photo.0.width() + margin).min(bubble_max(width, false));
+                assert!((bubble.width() - expected).abs() < 1., "{case}: video bubble {bubble:?}, photo {:?}", photo.0);
+                for (state, thumb, playing) in [("playing", Some(tex), Some(tex)), ("not downloaded", None, None)] {
+                    let (other, shown) = shrink(Video, width, dims, thumb, playing, caption, reply);
+                    assert!((shown.width() - media.width()).abs() < 1. || thumb.is_none(), "{case} {state}: {shown:?} {media:?}");
+                    assert!((other.width() - bubble.width() - (shown.width() - media.width()).max(0.)).abs() < 1., "{case} {state}: bubble {other:?} media {shown:?}");
+                }
+                // A photo (or GIF) still without its picture: the bubble of its tile.
+                let (other, tile) = shrink(Image, width, dims, None, None, caption, reply);
+                assert!((other.width() - bubble.width()).abs() < 1., "{case} photo tile: bubble {other:?} tile {tile:?}");
+            }
+        }
+        // The sender's thumbnail lies on its side, the played pictures are upright: the bubble follows what is drawn.
+        let (bubble, media) = shrink(Video, width, (480, 270), Some([480, 270]), Some([270, 480]), "", false);
+        assert!((bubble.width() - media.width() - 2. * PAD_X).abs() < 1., "{width} turned: bubble {bubble:?} media {media:?}");
+    }
+}

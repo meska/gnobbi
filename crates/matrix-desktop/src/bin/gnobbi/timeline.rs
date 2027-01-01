@@ -1718,6 +1718,12 @@ fn sticker_picture<'a>(e: &DemoEvent, pictures: &'a Pictures, avatars: &'a Avata
     own.or_else(|| match avatars.get(&e.media.as_ref()?.sticker.as_ref()?.url)? { crate::avatar::Avatar::Ready(tex) => Some(tex), _ => None })
 }
 
+/// A picture or video without its thumbnail is drawn as a tile of its shape; a photo nothing is known about, as its label.
+fn tiled(e: &DemoEvent, id: &matrix_domain::EventId, ctx: &egui::Context, acts: &Acts) -> bool {
+    use matrix_engine::history::MediaKind;
+    e.media.as_ref().is_some_and(|m| matches!(m.kind, MediaKind::Image | MediaKind::Video) && (m.dims.is_some() || m.kind == MediaKind::Video || crate::media_cards::is_failed(ctx, id.as_str()) || acts.auto.as_ref().is_some_and(|a| a.button(e).is_some())))
+}
+
 /// Sized by the declared size when there is one: the tab's picture is a thumbnail and must not look smaller than the message's.
 fn sticker_size(media: &matrix_engine::history::Media, tex: &egui::TextureHandle, avail: f32) -> Vec2 {
     let declared = media.sticker.as_ref().and_then(|s| Some(Vec2::new(s.width? as f32, s.height? as f32))).filter(|s| s.x > 0. && s.y > 0.);
@@ -1950,9 +1956,19 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
             // Pictures, videos and albums follow the chosen preview size; every other card keeps its column.
             let pictorial = !sticker && (!album.is_empty() || e.media.as_ref().is_some_and(|m| matches!(m.kind, matrix_engine::history::MediaKind::Image | matrix_engine::history::MediaKind::Video)));
             let column = if pictorial { crate::media_cards::column(ui.ctx()) } else { PIC_COLUMN };
-            // A single still picture: the bubble is as wide as the picture (or the text beside it), never the 320 pt column.
+            // A single picture or video: the bubble is as wide as what is drawn (or the text beside it), never the whole column.
             let pic_w = match (&e.media, &e.id.id) {
-                (Some(m), matrix_domain::TimelineId::Server(id)) if m.kind == matrix_engine::history::MediaKind::Image && !sticker && album.is_empty() => pictures.get(id).map(|tex| crate::media_cards::single_size(m.dims, Some(tex.size_vec2()), max, crate::media_cards::fit_box(column, m.animated)).x),
+                (Some(m), matrix_domain::TimelineId::Server(id)) if pictorial && album.is_empty() => {
+                    let size = |loaded| crate::media_cards::single_size(m.dims, loaded, max - margin.sum().x, crate::media_cards::fit_box(column, m.animated));
+                    match pictures.get(id) {
+                        // Playing frames keep their own shape inside the thumbnail's box.
+                        Some(tex) => {
+                            let still = size(Some(tex.size_vec2()));
+                            Some(acts.video_frames.get(id).map_or(still.x, |f| f.size_vec2().x * (still / f.size_vec2()).min_elem()))
+                        }
+                        None => tiled(e, id, ui.ctx(), acts).then(|| size(None).x),
+                    }
+                }
                 _ => None,
             };
             // The limit is settled before any text is wrapped: narrowing the bubble afterwards left the text sticking out of it.
@@ -2155,7 +2171,7 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                                 if video { crate::media_cards::tile_pill(ui, rect, e, acts); }
                                 Some(rect)
                             }
-                            None if (media.dims.is_some() || video || crate::media_cards::is_failed(ui.ctx(), id.as_str()) || acts.auto.as_ref().is_some_and(|a| a.button(e).is_some())) && !sticker && matches!(media.kind, MediaKind::Image | MediaKind::Video) => {
+                            None if !sticker && tiled(e, id, ui.ctx(), acts) => {
                                 // A tile of the picture's shape with its label, until the thumbnail arrives (or when it cannot).
                                 let tile = crate::media_cards::tile(ui, crate::media_cards::single_size(media.dims, None, media_width, fit), t);
                                 let rect = tile.rect;
