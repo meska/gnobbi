@@ -59,5 +59,10 @@ Files: `src/platform_impl/linux/wayland/window/mod.rs`, `window/state.rs`, `even
 ## Local patch: iOS exact fields
 - Every `raw` purpose (secrets, server, user name, search, terminal) turns off smart quotes, smart dashes, smart insert/delete and inline predictions besides autocorrection, spell checking and autocapitalisation; the hidden sign-in fields (`WinitAutofillField`) turn them all off too, so text from the keyboard's own «Paste» is not rewritten.
 
+## Local patch: macOS without private API (App Store rejection)
+- `Window::set_blur` does nothing on macOS: `CGSMainConnectionID`/`CGSSetWindowBackgroundBlurRadius` are gone. Gnobbi does not use window blur.
+- Cursors use public `NSCursor` API only: the `_...Cursor` selectors, `busyButClickableCursor` and the cursor files inside HIServices are gone. Zoom and diagonal resize use the macOS 15 public selectors (arrow before that); Move/AllScroll is the open hand, Cell the crosshair, Help/Wait/Progress the arrow.
+- `packaging/macos/check-private-api.sh` (run by `build-testflight.sh`) fails the package if such references come back.
+
 ## Patches
 Our changes are also kept as one patch per function in `../winit-a517b38.patches/`, applied in file-name order on the pinned upstream revision. A change to these sources updates the matching patch (or adds one); `scripts/check-vendor-patches.sh` proves that they rebuild this directory.

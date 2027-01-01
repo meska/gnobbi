@@ -6,10 +6,7 @@ use objc2::rc::Retained;
 use objc2::runtime::Sel;
 use objc2::{msg_send, msg_send_id, sel, ClassType};
 use objc2_app_kit::{NSBitmapImageRep, NSCursor, NSDeviceRGBColorSpace, NSImage};
-use objc2_foundation::{
-    ns_string, NSData, NSDictionary, NSNumber, NSObject, NSObjectProtocol, NSPoint, NSSize,
-    NSString,
-};
+use objc2_foundation::{NSData, NSPoint, NSSize};
 
 use crate::cursor::{CursorImage, OnlyCursorImageSource};
 use crate::window::CursorIcon;
@@ -75,92 +72,19 @@ unsafe fn try_cursor_from_selector(sel: Sel) -> Option<Retained<NSCursor>> {
     }
 }
 
-macro_rules! def_undocumented_cursor {
-    {$(
-        $(#[$($m:meta)*])*
-        fn $name:ident();
-    )*} => {$(
-        $(#[$($m)*])*
-        #[allow(non_snake_case)]
-        fn $name() -> Retained<NSCursor> {
-            unsafe { try_cursor_from_selector(sel!($name)).unwrap_or_else(|| default_cursor()) }
+/// macOS 15 has public diagonal resize cursors; older systems keep the arrow.
+fn frame_resize_cursor(position: usize) -> Retained<NSCursor> {
+    // `NSCursorFrameResizePosition` is a bit set: top 1, left 2, bottom 4, right 8.
+    const ALL_DIRECTIONS: usize = 3;
+    let cls = NSCursor::class();
+    let sel = sel!(frameResizeCursorFromPosition:inDirections:);
+    if unsafe { msg_send![cls, respondsToSelector: sel] } {
+        unsafe {
+            msg_send_id![cls, frameResizeCursorFromPosition: position, inDirections: ALL_DIRECTIONS]
         }
-    )*};
-}
-
-def_undocumented_cursor!(
-    // Undocumented cursors: https://stackoverflow.com/a/46635398/5435443
-    fn _helpCursor();
-    fn _zoomInCursor();
-    fn _zoomOutCursor();
-    fn _windowResizeNorthEastCursor();
-    fn _windowResizeNorthWestCursor();
-    fn _windowResizeSouthEastCursor();
-    fn _windowResizeSouthWestCursor();
-    fn _windowResizeNorthEastSouthWestCursor();
-    fn _windowResizeNorthWestSouthEastCursor();
-
-    // While these two are available, the former just loads a white arrow,
-    // and the latter loads an ugly deflated beachball!
-    // pub fn _moveCursor();
-    // pub fn _waitCursor();
-
-    // An even more undocumented cursor...
-    // https://bugs.eclipse.org/bugs/show_bug.cgi?id=522349
-    fn busyButClickableCursor();
-);
-
-// Note that loading `busybutclickable` with this code won't animate
-// the frames; instead you'll just get them all in a column.
-unsafe fn load_webkit_cursor(name: &NSString) -> Retained<NSCursor> {
-    // Snatch a cursor from WebKit; They fit the style of the native
-    // cursors, and will seem completely standard to macOS users.
-    //
-    // https://stackoverflow.com/a/21786835/5435443
-    let root = ns_string!(
-        "/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/\
-         HIServices.framework/Versions/A/Resources/cursors"
-    );
-    let cursor_path = root.stringByAppendingPathComponent(name);
-
-    let pdf_path = cursor_path.stringByAppendingPathComponent(ns_string!("cursor.pdf"));
-    let image = NSImage::initByReferencingFile(NSImage::alloc(), &pdf_path).unwrap();
-
-    // TODO: Handle PLists better
-    let info_path = cursor_path.stringByAppendingPathComponent(ns_string!("info.plist"));
-    let info: Retained<NSDictionary<NSObject, NSObject>> = unsafe {
-        msg_send_id![
-            <NSDictionary<NSObject, NSObject>>::class(),
-            dictionaryWithContentsOfFile: &*info_path,
-        ]
-    };
-    let mut x = 0.0;
-    if let Some(n) = info.get(&*ns_string!("hotx")) {
-        if n.is_kind_of::<NSNumber>() {
-            let ptr: *const NSObject = n;
-            let ptr: *const NSNumber = ptr.cast();
-            x = unsafe { &*ptr }.as_cgfloat()
-        }
+    } else {
+        default_cursor()
     }
-    let mut y = 0.0;
-    if let Some(n) = info.get(&*ns_string!("hotx")) {
-        if n.is_kind_of::<NSNumber>() {
-            let ptr: *const NSObject = n;
-            let ptr: *const NSNumber = ptr.cast();
-            y = unsafe { &*ptr }.as_cgfloat()
-        }
-    }
-
-    let hotspot = NSPoint::new(x, y);
-    NSCursor::initWithImage_hotSpot(NSCursor::alloc(), &image, hotspot)
-}
-
-fn webkit_move() -> Retained<NSCursor> {
-    unsafe { load_webkit_cursor(ns_string!("move")) }
-}
-
-fn webkit_cell() -> Retained<NSCursor> {
-    unsafe { load_webkit_cursor(ns_string!("cell")) }
 }
 
 pub(crate) fn invisible_cursor() -> Retained<NSCursor> {
@@ -206,20 +130,18 @@ pub(crate) fn cursor_from_icon(icon: CursorIcon) -> Retained<NSCursor> {
         CursorIcon::SResize => NSCursor::resizeDownCursor(),
         CursorIcon::EwResize | CursorIcon::ColResize => NSCursor::resizeLeftRightCursor(),
         CursorIcon::NsResize | CursorIcon::RowResize => NSCursor::resizeUpDownCursor(),
-        CursorIcon::Help => _helpCursor(),
-        CursorIcon::ZoomIn => _zoomInCursor(),
-        CursorIcon::ZoomOut => _zoomOutCursor(),
-        CursorIcon::NeResize => _windowResizeNorthEastCursor(),
-        CursorIcon::NwResize => _windowResizeNorthWestCursor(),
-        CursorIcon::SeResize => _windowResizeSouthEastCursor(),
-        CursorIcon::SwResize => _windowResizeSouthWestCursor(),
-        CursorIcon::NeswResize => _windowResizeNorthEastSouthWestCursor(),
-        CursorIcon::NwseResize => _windowResizeNorthWestSouthEastCursor(),
-        // This is the wrong semantics for `Wait`, but it's the same as
-        // what's used in Safari and Chrome.
-        CursorIcon::Wait | CursorIcon::Progress => busyButClickableCursor(),
-        CursorIcon::Move | CursorIcon::AllScroll => webkit_move(),
-        CursorIcon::Cell => webkit_cell(),
+        // Public `zoomInCursor`/`zoomOutCursor` exist since macOS 15.
+        CursorIcon::ZoomIn => unsafe { try_cursor_from_selector(sel!(zoomInCursor)) }
+            .unwrap_or_else(default_cursor),
+        CursorIcon::ZoomOut => unsafe { try_cursor_from_selector(sel!(zoomOutCursor)) }
+            .unwrap_or_else(default_cursor),
+        CursorIcon::NwResize | CursorIcon::NwseResize => frame_resize_cursor(1 | 2),
+        CursorIcon::NeResize | CursorIcon::NeswResize => frame_resize_cursor(1 | 8),
+        CursorIcon::SwResize => frame_resize_cursor(4 | 2),
+        CursorIcon::SeResize => frame_resize_cursor(4 | 8),
+        CursorIcon::Move | CursorIcon::AllScroll => NSCursor::openHandCursor(),
+        CursorIcon::Cell => NSCursor::crosshairCursor(),
+        // No public cursor for Help, Wait and Progress.
         _ => default_cursor(),
     }
 }

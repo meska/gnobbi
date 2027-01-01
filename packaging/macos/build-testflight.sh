@@ -16,6 +16,7 @@ BUILD=${GNOBBI_BUILD:-$(git -C "$root" rev-list --count HEAD)}
 bin="${CARGO_TARGET_DIR:-$root/target}/dist/gnobbi"
 [ -x "$bin" ] || { echo "build first: cargo build --locked -p matrix-desktop --features mac-vault,stt-whisper,stt-apple,mt-local,calls --profile dist" >&2; exit 1; }
 lipo -archs "$bin" | grep -q arm64 || { echo "binary is not arm64" >&2; exit 1; }
+"$root/packaging/macos/check-private-api.sh" "$bin"
 PROFILE=$(grep -l -a "Gnobbi Mac App Store" "$HOME/Library/MobileDevice/Provisioning Profiles/"*.provisionprofile 2>/dev/null | head -1 || true)
 [ -n "$PROFILE" ] || { echo "provisioning profile 'Gnobbi Mac App Store' missing" >&2; exit 2; }
 rm -rf "$OUT"; mkdir -p "$OUT"
