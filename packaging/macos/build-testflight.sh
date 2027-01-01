@@ -37,13 +37,12 @@ cat > "$OUT/app.entitlements" <<E2
 <key>com.apple.security.files.user-selected.read-write</key><true/>
 <key>com.apple.security.files.downloads.read-write</key><true/>
 <key>com.apple.security.network.client</key><true/>
-<!-- calls: WebRTC receives media on its own UDP ports -->
+<!-- calls: WebRTC binds its own UDP ports for ICE and media; without this the sandbox denies bind() -->
 <key>com.apple.security.network.server</key><true/>
 <key>com.apple.security.device.audio-input</key><true/>
 <key>com.apple.security.device.camera</key><true/>
 <key>com.apple.application-identifier</key><string>$APPID</string>
 <key>com.apple.developer.team-identifier</key><string>$TEAM</string>
-<key>keychain-access-groups</key><array><string>$APPID</string></array>
 </dict></plist>
 E2
 # a restrictive umask (service accounts) would leave root-only files in the bundle: App Store Connect rejects it (90255)
