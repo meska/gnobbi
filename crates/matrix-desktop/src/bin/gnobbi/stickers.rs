@@ -154,10 +154,12 @@ pub struct Editor {
     fill: bool,
     ready: Option<Result<Prepared, ()>>,
     texture: Option<egui::TextureHandle>,
-    /// An animated file: uploaded as it is, played by `animation` under `ANIM_KEY`; crop and fill do not apply.
+    /// An animated file: uploaded as it is, played by `preview`; crop and fill do not apply.
     animated: Option<AnimatedSticker>,
     /// The pictures of a video, decoded while it was prepared (seconds of work: never on the UI thread).
     frames: Option<matrix_engine::anim::Frames>,
+    /// The player of the animation; frames dropped for memory are decoded again off the UI thread.
+    preview: Option<crate::animation::Owned>,
     /// Why an animation was not kept (shown in the dialog).
     warning: Option<&'static str>,
     code: String,
@@ -192,7 +194,6 @@ fn load_picture(data: &[u8]) -> Loaded {
     matrix_engine::stickers::decode(data).map_or(Loaded::Unusable("Image cannot be used"), |(w, h, rgba)| Loaded::Still(w, h, rgba, warning))
 }
 
-const ANIM_KEY: &str = "sticker-editor";
 const LOADING_ID: &str = "sticker-loading";
 
 /// State of the «Stickers» window.
@@ -503,7 +504,7 @@ impl Panel {
 
     fn open_editor(&mut self, size: (u32, u32), rgba: Vec<u8>, animated: Option<AnimatedSticker>, warning: Option<&'static str>) {
         self.error = None;
-        self.editor = Some(Editor { size, rgba, fill: self.local.fill.unwrap_or(true), ready: None, texture: None, animated, frames: None, warning, code: String::new(), edited: false, focused: false, pack: None });
+        self.editor = Some(Editor { size, rgba, fill: self.local.fill.unwrap_or(true), ready: None, texture: None, animated, frames: None, preview: None, warning, code: String::new(), edited: false, focused: false, pack: None });
     }
 }
 
@@ -749,7 +750,7 @@ fn section_after_save(target: Option<&str>) -> Option<Section> {
 /// «+» of the tab: a picture for a sticker; for the GIF tab the gallery with pictures and videos.
 fn pick_new(ctx: &egui::Context, gif: bool) {
     if gif {
-        crate::pick::start_many(ctx, i18n::t("Add GIF"), true);
+        crate::pick::start_gif(ctx, i18n::t("Add GIF"));
     } else {
         crate::pick::start(ctx, i18n::t("Add sticker"), true);
     }
@@ -987,10 +988,6 @@ fn editor(ctx: &egui::Context, panel: &mut Panel, t: &DesignTokens) {
     let busy = panel.busy;
     let Some(e) = &mut panel.editor else { return };
     if let Some(a) = &e.animated {
-        // Dropped for memory over the hard cap: decoded again from the bytes the editor holds (the session knows no such key).
-        if crate::animation::is_dropped(ANIM_KEY) {
-            e.texture = None;
-        }
         if e.texture.is_none() {
             let Some(frames) = e.frames.take().or_else(|| matrix_engine::anim::decode(&a.bytes)) else {
                 // Not retried every frame, and «Save» is not left on a broken preview.
@@ -998,8 +995,8 @@ fn editor(ctx: &egui::Context, panel: &mut Panel, t: &DesignTokens) {
                 panel.error = Some(i18n::t("Image cannot be used"));
                 return;
             };
-            e.texture = Some(ctx.load_texture(ANIM_KEY, egui::ColorImage::from_rgba_unmultiplied([frames.width as usize, frames.height as usize], &frames.rgba[0]), Default::default()));
-            crate::animation::insert(ANIM_KEY.to_owned(), frames);
+            e.texture = Some(ctx.load_texture("sticker-editor", egui::ColorImage::from_rgba_unmultiplied([frames.width as usize, frames.height as usize], &frames.rgba[0]), Default::default()));
+            e.preview = Some(crate::animation::Owned::new(frames));
         }
     } else if e.ready.is_none() {
         let ready = matrix_engine::stickers::prepare(e.size.0, e.size.1, &e.rgba, e.fill).map_err(drop);
@@ -1025,7 +1022,9 @@ fn editor(ctx: &egui::Context, panel: &mut Panel, t: &DesignTokens) {
                 (Some(tex), _) if let Some(a) = &e.animated => {
                     let inner = rect.shrink(12.);
                     let fit = tex.size_vec2() * (inner.width() / tex.size_vec2().x.max(tex.size_vec2().y));
-                    crate::animation::step(ctx, ANIM_KEY, tex, true);
+                    if let Some(preview) = &mut e.preview {
+                        preview.play(ctx, tex, crate::animation::Source::Bytes(&a.bytes));
+                    }
                     egui::Image::new(tex).paint_at(ui, egui::Rect::from_center_size(rect.center(), fit));
                     ui.label(RichText::new(format!("{} × {} · {} KB", a.width, a.height, a.bytes.len().div_ceil(1024))).small().color(rgb(t.secondary)));
                 }
@@ -1079,9 +1078,6 @@ fn editor(ctx: &egui::Context, panel: &mut Panel, t: &DesignTokens) {
         }
     } else if close || modal.should_close() {
         panel.editor = None;
-    }
-    if panel.editor.is_none() {
-        crate::animation::remove(ANIM_KEY);
     }
 }
 
@@ -1298,12 +1294,9 @@ pub fn windows(ctx: &egui::Context, panel: &mut Panel, textures: &Avatars, t: &D
     if let Some(path) = crate::pick::done(i18n::t("Add sticker")) {
         panel.add_file(&path);
     }
-    let picked = crate::pick::done_many(i18n::t("Add GIF"));
-    if let Some(path) = picked.first() {
-        panel.add_file(path);
+    if let Some(path) = crate::pick::done(i18n::t("Add GIF")) {
+        panel.add_file(&path);
     }
-    // One GIF at a time: the other chosen copies are not kept.
-    picked.iter().skip(1).for_each(|p| crate::pick::discard(p));
     manage(ctx, panel, textures, t);
     link_sheet(ctx, panel, textures, t);
     editor(ctx, panel, t);
@@ -1403,6 +1396,7 @@ pub fn edit_error_line(error: matrix_engine::operations::OperationError) -> &'st
     use matrix_engine::operations::OperationError as E;
     match error {
         E::TooLarge => "File too large for a sticker",
+        E::TooLong => "Video too long",
         E::Unsupported => "This file cannot be a sticker",
         E::Forbidden => "Not allowed by the server",
         E::Unavailable | E::NotFound => "Message or pack not found",
@@ -1420,7 +1414,7 @@ pub fn import_error_line(error: matrix_engine::operations::OperationError) -> &'
         E::Transport => "Server not reachable",
         E::Empty => "Pack empty",
         E::InvalidInput | E::WrongScope => "Pack address not valid",
-        E::TooLarge | E::Unsupported => "Stickers not saved",
+        E::TooLarge | E::TooLong | E::Unsupported => "Stickers not saved",
     }
 }
 
@@ -1452,9 +1446,73 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// Linux decodes in a helper process that tests do not have: two pictures instead, counted on the thread that asks.
+    fn fake_decoder() {
+        #[cfg(target_os = "linux")]
+        matrix_engine::clip::set_linux_decoder(|_| {
+            DECODED_HERE.with(|n| n.set(n.get() + 1));
+            [0, 255].map(|c| matrix_engine::video_play::Frame { width: 64, height: 48, rgba: vec![c; 64 * 48 * 4] }).into()
+        });
+    }
+
+    #[cfg(target_os = "linux")]
+    thread_local!(static DECODED_HERE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_video_preview_dropped_for_memory_is_not_decoded_on_the_ui_thread() {
+        fake_decoder();
+        let ctx = crate::icons::test_context();
+        let t = matrix_desktop::Theme::Classic.tokens();
+        let mut panel = Panel::default();
+        panel.add_picture(include_bytes!("../../../../matrix-engine/tests/fixtures/gif_sound.mp4"));
+        wait(&mut panel);
+        let draw = |panel: &mut Panel| ctx.run_ui(egui::RawInput::default(), |ui| windows(ui.ctx(), panel, &Avatars::default(), &t)).textures_delta.clear();
+        draw(&mut panel);
+        // Long enough unseen, then pictures over the hard cap: the preview's frames go.
+        crate::animation::advance(3000);
+        for key in ["$a", "$b", "$c"] {
+            crate::animation::insert(key.into(), matrix_engine::anim::Frames { width: 5000, height: 5000, rgba: vec![vec![0; 100_000_000]], delays_ms: vec![20], scaled: false });
+        }
+        for _ in 0..40 {
+            draw(&mut panel);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(DECODED_HERE.get(), 0);
+        assert!(panel.editor.is_some() && panel.error.is_none());
+        crate::animation::clear();
+    }
+
+    #[test]
+    fn cancel_on_the_preparation_spinner_drops_the_answer() {
+        let ctx = crate::icons::test_context();
+        ctx.enable_accesskit();
+        let t = matrix_desktop::Theme::Classic.tokens();
+        let mut panel = Panel::default();
+        let (tx, rx) = std::sync::mpsc::channel();
+        panel.loading = Some(rx);
+        let mut draw = |panel: &mut Panel, events| {
+            let mut out = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| windows(ui.ctx(), panel, &Avatars::default(), &t));
+            out.textures_delta.clear();
+            out.platform_output.accesskit_update
+        };
+        draw(&mut panel, Vec::new());
+        let update = draw(&mut panel, Vec::new()).expect("accesskit");
+        let at = update.nodes.iter().find(|(_, n)| n.label() == Some(i18n::t("Cancel"))).and_then(|(_, n)| n.bounds()).expect("the cancel button");
+        let pos = egui::pos2(((at.x0 + at.x1) / 2.) as f32, ((at.y0 + at.y1) / 2.) as f32);
+        let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        for events in [vec![egui::Event::PointerMoved(pos)], vec![button(true)], vec![button(false)]] {
+            draw(&mut panel, events);
+        }
+        assert!(panel.loading.is_none());
+        assert!(tx.send(Loaded::Unusable("x")).is_err(), "nobody listens any more");
+        assert!(panel.editor.is_none() && panel.error.is_none());
+    }
+
     /// A video picked for the GIF pack stays a video, silent; the picker's copy is removed, the user's own file is not.
     #[test]
     fn a_picked_video_becomes_a_gif_and_the_picker_copy_is_removed() {
+        fake_decoder();
         let fixture = include_bytes!("../../../../matrix-engine/tests/fixtures/gif_sound.mp4");
         let copy = std::env::temp_dir().join(format!("robius-file-picker-test-{}", std::process::id()));
         let own = tempfile::tempdir().unwrap();

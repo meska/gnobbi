@@ -819,10 +819,13 @@ pub(crate) async fn queue_text(
         Some(s) => crate::stickers::video_content_of(&s.sticker).transpose().map_err(|_| SendError::InvalidInput)?,
         None => None,
     };
-    if let Some(video) = video {
-        // ruma's `info` drops the GIF marks: the event goes on the queue as written.
-        let raw = matrix_sdk::ruma::serde::Raw::new(&video).map_err(|_| SendError::InvalidInput)?.cast_unchecked();
-        let handle = room.send_queue().send_raw(raw, "m.room.message".to_owned()).await.map_err(|_| SendError::Transport)?;
+    if let Some(mut video) = video {
+        use matrix_sdk::ruma::events::room::message::{MessageType, RoomMessageEventContent, VideoMessageEventContent};
+        let (Some(body), Some(url)) = (video["body"].as_str(), video["url"].as_str()) else { return Err(SendError::InvalidInput) };
+        let content = RoomMessageEventContent::new(MessageType::Video(VideoMessageEventContent::plain(body.to_owned(), url.into())));
+        // ruma's `info` drops the GIF marks, so it travels beside the typed content; the timeline adds the thread relation.
+        let extra = [("info".to_owned(), video["info"].take())].into_iter().collect();
+        let handle = timeline.send_with_extra_content(content.into(), Some(extra)).await.map_err(|_| SendError::Transport)?;
         return echo_of(&mut updates, room, request, handle).await;
     }
     let content = match (&request.sticker, &request.poll) {
@@ -1166,6 +1169,90 @@ pub(crate) async fn abort_echo(client: &matrix_sdk::Client, txn: &str) {
         && let LocalEchoContent::Event { send_handle, .. } = echo.content
     {
         let _ = send_handle.abort().await;
+    }
+}
+
+/// A video GIF queued from a thread stays in it. A scripted server answers the reads; nothing is sent.
+#[cfg(all(test, feature = "sdk"))]
+mod video_thread_tests {
+    use serde_json::{Value, json};
+
+    const ROOM: &str = "!gif:fixture.invalid";
+
+    fn server(sync: Value, root: Value) -> String {
+        use std::io::{BufRead, Read, Write};
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().map_while(Result::ok) {
+                let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+                let (mut first, mut line, mut length) = (String::new(), String::new(), 0);
+                if reader.read_line(&mut first).is_err() { continue; }
+                while reader.read_line(&mut line).is_ok_and(|n| n > 2) {
+                    if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") { length = v.trim().parse().unwrap(); }
+                    line.clear();
+                }
+                let _ = reader.read_exact(&mut vec![0; length]);
+                let (status, body) = if first.contains("/sync") {
+                    ("200 OK", sync.clone())
+                } else if first.contains("/relations/") {
+                    ("200 OK", json!({"chunk": []}))
+                } else if first.contains("/event/") {
+                    ("200 OK", root.clone())
+                } else {
+                    ("404 Not Found", json!({"errcode": "M_UNRECOGNIZED", "error": ""}))
+                };
+                let body = body.to_string();
+                let _ = write!(stream, "HTTP/1.1 {status}\r\ncontent-type: application/json\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{body}", body.len());
+            }
+        });
+        url
+    }
+
+    /// The content left on the send queue by a video GIF sent to `thread`.
+    async fn queued(thread: Option<&str>) -> Value {
+        use matrix_sdk_ui::timeline::{RoomExt, TimelineFocus};
+        let root = json!({"type": "m.room.message", "event_id": "$root", "room_id": ROOM, "sender": "@bob:fixture.invalid", "origin_server_ts": 1, "content": {"msgtype": "m.text", "body": "root"}});
+        let sync = json!({"pos": "1", "lists": {"all_rooms": {"count": 1}}, "extensions": {}, "rooms": {ROOM: {"initial": true, "joined_count": 1, "required_state": [{"type": "m.room.member", "state_key": "@alice:fixture.invalid", "sender": "@alice:fixture.invalid", "event_id": "$member", "origin_server_ts": 1, "content": {"membership": "join"}}], "timeline": []}}});
+        let client = matrix_sdk::Client::builder().homeserver_url(server(sync, root))
+            .sliding_sync_version_builder(matrix_sdk::sliding_sync::VersionBuilder::None)
+            .request_config(matrix_sdk::config::RequestConfig::new().retry_limit(0))
+            .server_versions([matrix_sdk::ruma::api::MatrixVersion::V1_4]).build().await.unwrap();
+        let session: matrix_sdk::authentication::matrix::MatrixSession = serde_json::from_value(json!({"user_id": "@alice:fixture.invalid", "device_id": "TEST", "access_token": "synthetic"})).unwrap();
+        client.restore_session(session).await.unwrap();
+        crate::room_sync::RoomSync::sliding_catch_up(&client).await.unwrap();
+        client.send_queue().set_enabled(false).await;
+        let room = client.get_room(&matrix_sdk::ruma::RoomId::parse(ROOM).unwrap()).unwrap();
+        let timeline = match thread {
+            Some(id) => room.timeline_builder().with_focus(TimelineFocus::Thread { thread_id: matrix_sdk::ruma::EventId::parse(id).unwrap() }).build().await.unwrap(),
+            None => room.timeline().await.unwrap(),
+        };
+        let sticker = crate::stickers::Sticker { shortcode: "cat".into(), body: "Cat".into(), url: "mxc://fixture.invalid/cat".into(), mimetype: Some("video/mp4".into()), width: Some(64), height: Some(48), size: Some(900) };
+        let request = super::SendRequest {
+            scope: matrix_domain::RoomScope { account_id: matrix_domain::AccountId::new(1), room_id: matrix_domain::RoomId::new(ROOM) },
+            transaction_id: super::fresh_transaction_id(), body: String::new(), attachment: None, poll: None, mentions: Vec::new(),
+            sticker: Some(super::StickerSend { sticker, thread: thread.map(matrix_domain::EventId::new) }),
+        };
+        super::queue_text(&client, &room, &timeline, &request).await.unwrap();
+        let echo = client.send_queue().local_echoes().await.unwrap().into_values().flatten().next().expect("queued");
+        let matrix_sdk::send_queue::LocalEchoContent::Event { serialized_event, .. } = echo.content else { panic!("an event") };
+        serde_json::from_str(serialized_event.into_raw().0.json().get()).unwrap()
+    }
+
+    #[test]
+    fn a_video_gif_of_a_thread_is_queued_in_it_with_its_marks() {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        runtime.block_on(async {
+            let threaded = queued(Some("$root")).await;
+            assert_eq!(threaded["m.relates_to"], json!({"rel_type": "m.thread", "event_id": "$root", "is_falling_back": true, "m.in_reply_to": {"event_id": "$root"}}), "{threaded}");
+            let plain = queued(None).await;
+            assert!(plain.get("m.relates_to").is_none(), "{plain}");
+            for content in [threaded, plain] {
+                assert_eq!((content["msgtype"].as_str(), content["url"].as_str(), content["body"].as_str()), (Some("m.video"), Some("mxc://fixture.invalid/cat"), Some("Cat.mp4")));
+                assert!(crate::clip::is_marked(&content), "{content}");
+                assert_eq!((content["info"]["w"].as_u64(), content["info"]["fi.mau.no_audio"].as_bool()), (Some(64), Some(true)));
+            }
+        });
     }
 }
 

@@ -48,6 +48,13 @@ public class PickedFilesTest {
         assertTrue(new File(next[0]).exists());
     }
 
+    @Test public void copiesLeftByAnEarlierRunGoAtStart() throws Exception {
+        String[] left = MainActivity.copyPicked(ctx.getContentResolver(), new File(ctx.getCacheDir(), "picked"), Arrays.asList(source("c.mp4", 10)), 100);
+        assertTrue(new File(left[0]).exists());
+        MainActivity.clearPicked(ctx.getCacheDir());
+        assertFalse(new File(ctx.getCacheDir(), "picked").exists());
+    }
+
     @Test public void aProviderNameNeverEscapesItsFolder() {
         assertEquals("file", MainActivity.displayName(ctx.getContentResolver(), Uri.parse("file:///..")));
         assertEquals("passwd", MainActivity.displayName(ctx.getContentResolver(), Uri.parse("file:///etc/passwd")));

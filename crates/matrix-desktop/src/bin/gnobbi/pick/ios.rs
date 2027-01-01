@@ -127,7 +127,7 @@ thread_local! {
 
 /// Opens the picker (`media`: PHPicker, else documents) and calls `done` once with the copies of the chosen files in
 /// the order they were chosen; empty when the dialog was closed, could not open or nothing could be read.
-pub fn pick_many(media: bool, done: impl FnOnce(Vec<PathBuf>) + Send + 'static) {
+pub fn pick_many(media: bool, limit: isize, done: impl FnOnce(Vec<PathBuf>) + Send + 'static) {
     let Some(mtm) = MainThreadMarker::new() else { return done(Vec::new()) };
     #[allow(deprecated)] // as in pick::share
     let Some(root) = UIApplication::sharedApplication(mtm).keyWindow().and_then(|w| w.rootViewController()) else { return done(Vec::new()) };
@@ -139,7 +139,7 @@ pub fn pick_many(media: bool, done: impl FnOnce(Vec<PathBuf>) + Send + 'static) 
         let config = unsafe { PHPickerConfiguration::init(PHPickerConfiguration::alloc()) };
         let filter = unsafe { PHPickerFilter::anyFilterMatchingSubfilters(&NSArray::from_retained_slice(&[PHPickerFilter::imagesFilter(), PHPickerFilter::videosFilter()])) };
         unsafe {
-            config.setSelectionLimit(0); // 0: no limit; the preview takes up to 10 and says so
+            config.setSelectionLimit(limit); // 0: no limit; the preview takes up to 10 and says so
             config.setFilter(Some(&filter));
             // A HEIC photo comes back as JPEG, which every receiving client can show.
             config.setPreferredAssetRepresentationMode(PHPickerConfigurationAssetRepresentationMode::Compatible);

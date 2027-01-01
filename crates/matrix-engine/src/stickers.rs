@@ -433,7 +433,11 @@ mod sdk {
     /// A video of a message as it goes into the GIF pack: silent. `None` keeps the sender's mxc (already so, unencrypted).
     fn silenced(bytes: &[u8], encrypted: bool) -> Result<Option<Reupload>, OperationError> {
         use crate::clip::Refused;
-        let clip = crate::clip::prepare(bytes).map_err(|e| if e == Refused::Unusable { OperationError::Unsupported } else { OperationError::TooLarge })?;
+        let clip = crate::clip::prepare(bytes).map_err(|e| match e {
+            Refused::TooLong => OperationError::TooLong,
+            Refused::TooLarge => OperationError::TooLarge,
+            Refused::Unusable => OperationError::Unsupported,
+        })?;
         Ok((encrypted || clip.bytes != bytes).then_some(Reupload { mime: clip.mimetype, size: Some((clip.width, clip.height)), bytes: clip.bytes }))
     }
 
@@ -1457,6 +1461,16 @@ mod sdk {
             let event = json!({"type": "m.room.message", "content": {"msgtype": "m.video", "body": "Cat Jump.mp4", "url": "mxc://x/v", "info": {"mimetype": "video/mp4", "size": 10, "w": 64, "h": 48}}});
             let (got, file) = original_of(&event).expect("a video");
             assert_eq!((got.url.as_str(), got.mimetype.as_deref(), got.shortcode.as_str(), file.is_none()), ("mxc://x/v", Some("video/mp4"), "cat_jump", true));
+        }
+
+        #[test]
+        fn a_video_too_long_to_save_is_not_called_too_large() {
+            let mut long = include_bytes!("../tests/fixtures/gif_sound.mp4").to_vec();
+            let at = long.windows(4).position(|w| w == b"mvhd").unwrap() + 4;
+            long[at + 12..at + 16].copy_from_slice(&1000u32.to_be_bytes());
+            long[at + 16..at + 20].copy_from_slice(&11_000u32.to_be_bytes());
+            let error = silenced(&long, false).err().expect("refused");
+            assert_ne!(error, OperationError::TooLarge);
         }
 
         #[test]

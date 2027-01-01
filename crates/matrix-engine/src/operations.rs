@@ -32,6 +32,8 @@ pub enum OperationError {
     Transport,
     /// A file over the size a feature accepts.
     TooLarge,
+    /// A video over the length a feature accepts.
+    TooLong,
     /// A file of a kind the feature cannot use.
     Unsupported,
     /// A sticker pack with no sticker.
@@ -271,7 +273,7 @@ pub fn space_error_line(error: OperationError) -> &'static str {
     match error {
         OperationError::Forbidden => "Not allowed by the server",
         OperationError::Unavailable | OperationError::NotFound | OperationError::WrongScope | OperationError::InvalidInput => "Space not found",
-        OperationError::Transport | OperationError::TooLarge | OperationError::Unsupported | OperationError::Empty => "Operation failed, try again",
+        OperationError::Transport | OperationError::TooLarge | OperationError::TooLong | OperationError::Unsupported | OperationError::Empty => "Operation failed, try again",
     }
 }
 

@@ -114,6 +114,7 @@ public class MainActivity extends NativeActivity {
     protected void onCreate(Bundle state) {
         shown = new java.lang.ref.WeakReference<>(this);
         super.onCreate(state);
+        clearPicked(getCacheDir()); // copies left by a run that ended before reading them
         keyboardClosedOnEntry(getWindow());
         if (Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
             Native.onPermission();
@@ -732,6 +733,10 @@ public class MainActivity extends NativeActivity {
         ContentResolver resolver = getContentResolver();
         File root = new File(getCacheDir(), "picked");
         new Thread(() -> Native.onPicked(copyPicked(resolver, root, uris, limit))).start(); // a file may be as big as the server's limit
+    }
+
+    static void clearPicked(File cache) {
+        deleteTree(new File(cache, "picked"));
     }
 
     /**

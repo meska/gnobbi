@@ -168,6 +168,7 @@ pub fn insert(key: String, frames: Frames) {
 }
 
 /// Whether the frames of `key` went for memory and are not back yet.
+#[cfg(test)]
 pub fn is_dropped(key: &str) -> bool {
     STATE.with_borrow(|s| s.dropped.contains_key(key))
 }

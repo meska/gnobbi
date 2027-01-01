@@ -41,6 +41,33 @@ pub fn done_many(title: &str) -> Vec<PathBuf> {
 /// Extensions the «Photo or video» entry offers.
 const MEDIA: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "avif", "heic", "mp4", "mov", "m4v", "webm", "mkv"];
 
+/// What «Add GIF» offers: one file, without the containers a video GIF cannot be (`clip::is_clip`).
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+const GIF_MEDIA: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "avif", "heic", "mp4", "mov", "m4v"];
+
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+pub fn start_gif(ctx: &eframe::egui::Context, title: &str) {
+    if cfg!(test) { return; }
+    let dialog = rfd::AsyncFileDialog::new().set_title(title).add_filter(i18n::t("Photo or video"), GIF_MEDIA);
+    let title = title.to_owned();
+    run(ctx, dialog.pick_file(), move |path| store(&title, path));
+}
+
+#[cfg(target_os = "ios")]
+pub fn start_gif(ctx: &eframe::egui::Context, title: &str) {
+    purge_temp(); // the previous pick has been read by now
+    let (ctx, t) = (ctx.clone(), title.to_owned());
+    ios::pick_many(true, 1, move |files| {
+        answer(&t, false, files);
+        ctx.request_repaint();
+    });
+}
+
+#[cfg(target_os = "android")]
+pub fn start_gif(ctx: &eframe::egui::Context, title: &str) {
+    ask_android(ctx, title, 1, false);
+}
+
 /// Pickers for the attach menu: any number of files, or only pictures and videos.
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub fn start_many(ctx: &eframe::egui::Context, title: &str, media_only: bool) {
@@ -63,7 +90,7 @@ pub fn start_many(ctx: &eframe::egui::Context, title: &str, media_only: bool) {
 pub fn start_many(ctx: &eframe::egui::Context, title: &str, media_only: bool) {
     purge_temp(); // the previous pick has been read by now
     let (ctx, t) = (ctx.clone(), title.to_owned());
-    ios::pick_many(media_only, move |files| {
+    ios::pick_many(media_only, 0, move |files| {
         answer(&t, true, files);
         ctx.request_repaint();
     });

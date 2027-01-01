@@ -114,7 +114,8 @@ fn duration_ms(data: &[u8]) -> Option<u64> {
 }
 
 /// Where the samples of a track are in the file: its chunk offsets, samples per chunk and sample sizes.
-fn sample_ranges(data: &[u8], trak: &Atom) -> Option<Vec<std::ops::Range<usize>>> {
+/// `left` is what samples may still claim: a file cannot hold more than itself.
+fn sample_ranges(data: &[u8], trak: &Atom, left: &mut usize) -> Option<Vec<std::ops::Range<usize>>> {
     let stbl = find(data, trak.body.clone(), &[b"mdia", b"minf", b"stbl"])?;
     let table = |kind: &[u8; 4]| find(data, stbl.body.clone(), &[kind]).and_then(|a| data.get(a.body));
     let (offsets, wide) = match table(b"stco") {
@@ -124,19 +125,28 @@ fn sample_ranges(data: &[u8], trak: &Atom) -> Option<Vec<std::ops::Range<usize>>
     let (stsc, stsz) = (table(b"stsc")?, table(b"stsz")?);
     let (fixed, samples) = (be32(stsz, 4)? as usize, be32(stsz, 8)? as usize);
     let runs: Vec<(u32, u32)> = (0..be32(stsc, 4)? as usize).map(|i| Some((be32(stsc, 8 + i * 12)?, be32(stsc, 12 + i * 12)?))).collect::<Option<_>>()?;
-    let (mut out, mut sample) = (Vec::new(), 0usize);
+    if !runs.windows(2).all(|w| w[0].0 < w[1].0) {
+        return None;
+    }
+    let (mut out, mut sample, mut next, mut per) = (Vec::new(), 0usize, 0usize, None);
     for chunk in 0..be32(offsets, 4)? as usize {
         let start = if wide {
             usize::try_from(u64::from_be_bytes(offsets.get(8 + chunk * 8..16 + chunk * 8)?.try_into().ok()?)).ok()?
         } else {
             be32(offsets, 8 + chunk * 4)? as usize
         };
-        let per = runs.iter().rev().find(|(first, _)| *first as usize <= chunk + 1)?.1 as usize;
-        let mut length = 0usize;
-        for _ in 0..per.min(samples - sample) {
-            length = length.checked_add(if fixed > 0 { fixed } else { be32(stsz, 12 + sample * 4)? as usize })?;
-            sample += 1;
+        while let Some((_, n)) = runs.get(next).filter(|(first, _)| *first as usize <= chunk + 1) {
+            per = Some(*n as usize);
+            next += 1;
         }
+        let count = per?.min(samples - sample);
+        let length = if fixed > 0 {
+            fixed.checked_mul(count)?
+        } else {
+            (sample..sample + count).try_fold(0usize, |sum, i| sum.checked_add(be32(stsz, 12 + i * 4)? as usize))?
+        };
+        sample += count;
+        *left = left.checked_sub(length)?;
         let end = start.checked_add(length).filter(|end| *end <= data.len())?;
         out.push(start..end);
     }
@@ -148,6 +158,15 @@ fn sample_ranges(data: &[u8], trak: &Atom) -> Option<Vec<std::ops::Range<usize>>
 fn blank(data: &mut [u8], atom: &Atom) {
     data[atom.start + 4..atom.start + 8].copy_from_slice(b"free");
     data[atom.body.clone()].fill(0);
+}
+
+/// Zeroes creation and modification time of `mvhd`, `tkhd` or `mdhd`: 64-bit in version 1, else 32-bit.
+fn undate(data: &mut [u8], atom: &Atom) {
+    let body = &mut data[atom.body.clone()];
+    let end = if body.first() == Some(&1) { 20 } else { 12 };
+    if let Some(dates) = body.get_mut(4..end) {
+        dates.fill(0);
+    }
 }
 
 /// The picked or received video as a GIF: checked against the limits, then sound, other tracks and metadata
@@ -188,13 +207,24 @@ pub fn prepare(data: &[u8]) -> Result<Clip, Refused> {
     if !others.is_empty() && top.iter().any(|a| &a.kind == b"moof") {
         return Err(Unusable);
     }
+    let mut left = data.len();
     for trak in others {
-        for range in sample_ranges(data, trak).ok_or(Unusable)? {
+        for range in sample_ranges(data, trak, &mut left).ok_or(Unusable)? {
             bytes[range].fill(0);
         }
         blank(&mut bytes, trak);
     }
     let metadata = |a: &Atom| matches!(&a.kind, b"udta" | b"meta" | b"uuid");
+    for trak in inside.iter().filter(|a| &a.kind == b"trak" && video(a)) {
+        for path in [&[b"tkhd"][..], &[b"mdia", b"mdhd"]] {
+            if let Some(head) = find(data, trak.body.clone(), path) {
+                undate(&mut bytes, &head);
+            }
+        }
+    }
+    if let Some(mvhd) = inside.iter().find(|a| &a.kind == b"mvhd") {
+        undate(&mut bytes, mvhd);
+    }
     let traks = inside.iter().filter(|a| &a.kind == b"trak" && video(a)).flat_map(|t| atoms(data, t.body.clone()));
     for atom in top.iter().chain(&inside).cloned().chain(traks).filter(|a| metadata(a)) {
         blank(&mut bytes, &atom);
@@ -317,9 +347,62 @@ mod tests {
         };
         let before = tracks(SOUND);
         assert_eq!((before.len(), tracks(&clip.bytes).len()), (2, 1));
-        let [picture, sound] = [&before[0], &before[1]].map(|t| sample_ranges(SOUND, t).unwrap());
+        let [picture, sound] = [&before[0], &before[1]].map(|t| sample_ranges(SOUND, t, &mut SOUND.len()).unwrap());
         assert!(picture.into_iter().all(|r| clip.bytes[r.clone()] == SOUND[r]));
         assert!(!sound.is_empty() && sound.into_iter().all(|r| clip.bytes[r].iter().all(|b| *b == 0)));
+    }
+
+    #[test]
+    fn the_creation_and_modification_dates_go_in_both_box_versions() {
+        let mut dated = SOUND.to_vec();
+        let moov = find(SOUND, 0..SOUND.len(), &[b"moov"]).unwrap();
+        let trak = atoms(SOUND, moov.body.clone()).into_iter().find(|a| &a.kind == b"trak").unwrap();
+        let heads = [
+            find(SOUND, moov.body.clone(), &[b"mvhd"]).unwrap().body.start,
+            find(SOUND, trak.body.clone(), &[b"tkhd"]).unwrap().body.start,
+            find(SOUND, trak.body.clone(), &[b"mdia", b"mdhd"]).unwrap().body.start,
+        ];
+        // `tkhd` as version 1: two 64-bit dates.
+        dated[heads[1]] = 1;
+        for (at, long) in [(heads[0], 8), (heads[1], 16), (heads[2], 8)] {
+            dated[at + 4..at + 4 + long].fill(0x5a);
+        }
+        let bytes = prepare(&dated).unwrap().bytes;
+        for (at, long) in [(heads[0], 8), (heads[1], 16), (heads[2], 8)] {
+            assert_eq!(&bytes[at + 4..at + 4 + long], &vec![0; long][..], "box at {at}");
+            assert_eq!(bytes[at + 4 + long..at + 8 + long], dated[at + 4 + long..at + 8 + long], "what follows stays");
+        }
+    }
+
+    /// A `trak` that is only its sample tables: `chunks` chunks at offset 0, `runs` of `stsc`, `samples` of `fixed` bytes.
+    fn tables(chunks: u32, runs: &[(u32, u32)], fixed: u32, samples: u32) -> (Vec<u8>, Atom) {
+        let boxed = |kind: &[u8; 4], body: &[u8]| [&(body.len() as u32 + 8).to_be_bytes()[..], kind, body].concat();
+        let words = |w: &[u32]| w.iter().flat_map(|w| w.to_be_bytes()).collect::<Vec<u8>>();
+        let stco = boxed(b"stco", &[words(&[0, chunks]), vec![0; chunks as usize * 4]].concat());
+        let flat: Vec<u32> = runs.iter().flat_map(|(first, per)| [*first, *per, 1]).collect();
+        let stsc = boxed(b"stsc", &words(&[&[0, runs.len() as u32][..], &flat].concat()));
+        let stsz = boxed(b"stsz", &words(&[0, fixed, samples]));
+        let data = boxed(b"trak", &boxed(b"mdia", &boxed(b"minf", &boxed(b"stbl", &[stco, stsc, stsz].concat()))));
+        let trak = atoms(&data, 0..data.len()).remove(0);
+        (data, trak)
+    }
+
+    #[test]
+    fn large_sample_tables_are_read_in_one_pass_and_cannot_claim_more_than_the_file() {
+        let started = std::time::Instant::now();
+        let runs: Vec<(u32, u32)> = (1..=100_000).map(|first| (first, 1)).collect();
+        let (data, trak) = tables(100_000, &runs, 1, 100_000);
+        assert_eq!(sample_ranges(&data, &trak, &mut data.len()).unwrap().len(), 100_000);
+        // Billions of samples in one chunk.
+        let (data, trak) = tables(1, &[(1, u32::MAX)], 1, u32::MAX);
+        assert!(sample_ranges(&data, &trak, &mut data.len()).is_none());
+        // Every chunk claims most of the file again.
+        let (data, trak) = tables(100_000, &[(1, 1)], 400_000, 100_000);
+        assert!(sample_ranges(&data, &trak, &mut data.len()).is_none());
+        // Runs out of order are not a table.
+        let (data, trak) = tables(2, &[(2, 1), (1, 1)], 1, 2);
+        assert!(sample_ranges(&data, &trak, &mut data.len()).is_none());
+        assert!(started.elapsed() < std::time::Duration::from_secs(5), "{:?}", started.elapsed());
     }
 
     #[test]
