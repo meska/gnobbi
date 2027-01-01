@@ -3,7 +3,7 @@
 use matrix_desktop::i18n;
 use crate::{join::JoinState, list::{one_line, rgb}, session::Session};
 use eframe::egui::{self, Sense, Vec2};
-use matrix_desktop::directory_servers::{self, BUILT_IN, Favorite, SavedServers};
+use matrix_desktop::directory_servers::{self, Favorite, SavedServers};
 use matrix_desktop::{DesignTokens, add_server::normalize_server, quick_search::{Category, DirectoryRequest, room_request}, search_list::{Hit, Status}};
 use matrix_engine::{operations::DirectoryRoom, search::{More, SearchState}};
 
@@ -19,8 +19,6 @@ enum Pick {
     /// The account's own server («Il tuo server»).
     #[default]
     Own,
-    /// The `i`-th of `directory_servers::BUILT_IN`.
-    BuiltIn(usize),
     /// The `i`-th of `Explore::extras()`: a server the user added.
     Saved(usize),
     Other,
@@ -106,18 +104,15 @@ impl Explore {
         Self { fresh: true, home: if home.is_empty() { String::new() } else { directory_servers::canon(home) }, account, ..Default::default() }
     }
 
-    /// Added servers that the fixed entries do not already show.
+    /// Added servers that the own-server entry do not already show.
     fn extras(&self) -> Vec<&String> {
-        self.saved.iter().filter(|s| !directory_servers::same_server(s, &self.home) && !directory_servers::built_in(s)).collect()
+        self.saved.iter().filter(|s| !directory_servers::same_server(s, &self.home)).collect()
     }
 
     /// The server menu's entries, «Other server…» excluded.
     fn menu(&self) -> Vec<(Pick, String)> {
         let own = if self.home.is_empty() { i18n::t("Your server").to_owned() } else { self.home.clone() };
         let mut out = vec![(Pick::Own, own)];
-        // a built-in that is the account's own server already is the first entry
-        let built_in = BUILT_IN.iter().enumerate().filter(|(_, s)| !directory_servers::same_server(s, &self.home));
-        out.extend(built_in.map(|(i, s)| (Pick::BuiltIn(i), (*s).to_owned())));
         out.extend(self.extras().into_iter().enumerate().map(|(i, s)| (Pick::Saved(i), s.clone())));
         out
     }
@@ -155,7 +150,6 @@ impl Explore {
         match self.pick {
             Pick::Own if !self.home.is_empty() => &self.home,
             Pick::Own => i18n::t("Your server"),
-            Pick::BuiltIn(i) => BUILT_IN[i],
             Pick::Saved(i) => self.extras().get(i).map_or("", |s| s.as_str()),
             Pick::Other => i18n::t("Other server…"),
         }
@@ -165,7 +159,6 @@ impl Explore {
     fn server(&self) -> Result<Option<String>, matrix_desktop::add_server::NameError> {
         match self.pick {
             Pick::Own => Ok(None),
-            Pick::BuiltIn(i) => Ok(Some(BUILT_IN[i].into())),
             Pick::Saved(i) => Ok(self.extras().get(i).map(|s| (*s).clone())),
             Pick::Other => normalize_server(&self.other).map(Some),
         }
@@ -184,7 +177,7 @@ fn controls(ui: &mut egui::Ui, e: &mut Explore, t: &DesignTokens) -> bool {
     if crate::mobile::phone(ui.ctx()) { controls_phone(ui, e, t) } else { controls_desktop(ui, e, t) }
 }
 
-/// The server menu shows the built-in entries whole (egui's 200 pt cut them) and scrolls only past most of the screen.
+/// The server menu shows its entries whole (egui's 200 pt cut them) and scrolls only past most of the screen.
 fn menu_height(ctx: &egui::Context) -> f32 {
     ctx.content_rect().height() * 0.6
 }
@@ -742,7 +735,7 @@ mod tests {
     fn the_controls_wrap_without_overlap_or_cut_labels() {
         for width in [1280., 600., 436., 320.] {
             for ppp in [1., 1.25, 1.5, 2.] {
-                for pick in [Pick::Own, Pick::BuiltIn(1), Pick::Other] {
+                for pick in [Pick::Own, Pick::Other] {
                     check_controls(width, ppp, pick, "gnobbi.chat");
                 }
             }
@@ -796,7 +789,7 @@ mod tests {
         assert_eq!(typed(Some(1), "").favorite(), Favorite::Off, "empty");
         assert_eq!(typed(Some(1), "http://x").favorite(), Favorite::Off, "invalid");
         assert_eq!(typed(Some(1), "A.ORG").favorite(), Favorite::Off, "the account's server");
-        assert_eq!(typed(Some(1), "matrix.org").favorite(), Favorite::Off);
+        assert_eq!(typed(Some(1), "matrix.org").favorite(), Favorite::Add);
         assert_eq!(typed(None, "x.org").favorite(), Favorite::Off, "no account: nowhere to save");
         let mut e = typed(Some(1), "x.org");
         e.pick = Pick::Own;
@@ -1193,35 +1186,24 @@ mod tests {
     }
 
     #[test]
-    fn the_built_in_servers_are_always_in_the_menu_and_ask_their_directory() {
-        let mut e = Explore::new("a.org", Some(1));
-        assert_eq!(menu_names(&e), ["a.org", "matrix.org", "matrixrooms.info", "tchncs.de", "mozilla.org"]);
-        for (pick, name) in e.menu().into_iter().skip(1) {
-            e.pick = pick;
-            assert_eq!((e.shown(), e.request().and_then(|r| r.1)), (name.as_str(), Some(name.clone())));
+    fn by_default_the_menu_holds_only_the_accounts_server() {
+        for home in ["a.org", "matrix.org"] {
+            assert_eq!(menu_names(&Explore::new(home, Some(1))), [home]);
         }
     }
 
     #[test]
-    fn a_built_in_server_that_is_home_or_saved_is_listed_once() {
-        for home in ["matrix.org", "MATRIXROOMS.info.", "https://tchncs.de/", "mozilla.org"] {
-            let menu = menu_names(&Explore::new(home, None));
-            assert_eq!(menu.len(), 4, "{home}: {menu:?}");
-            assert_eq!(menu.iter().filter(|s| directory_servers::same_server(s, home)).count(), 1, "{home}: {menu:?}");
-        }
+    fn servers_added_by_hand_are_listed_once_and_removable_whatever_their_name() {
         let mut e = Explore::new("a.org", Some(1));
-        e.saved = ["https://Matrix.org/", "matrixrooms.info.", "TCHNCS.de", "https://mozilla.org", "x.org"].map(String::from).to_vec();
-        assert_eq!(menu_names(&e), ["a.org", "matrix.org", "matrixrooms.info", "tchncs.de", "mozilla.org", "x.org"]);
-    }
-
-    #[test]
-    fn a_built_in_server_cannot_be_added_or_removed() {
-        for name in ["matrix.org", "matrixrooms.info", "tchncs.de", "https://Mozilla.org/"] {
+        e.saved = ["https://A.org/", "matrix.org", "tchncs.de", "x.org"].map(String::from).to_vec();
+        assert_eq!(menu_names(&e), ["a.org", "matrix.org", "tchncs.de", "x.org"]);
+        for name in ["matrix.org", "matrixrooms.info", "tchncs.de", "mozilla.org"] {
             let mut e = typed(Some(1), name);
-            e.saved = vec![directory_servers::canon(name)]; // saved by an earlier version
             let mut store = SavedServers::default();
-            assert_eq!(e.favorite(), Favorite::Off, "{name}");
-            assert!(!e.toggle_favorite(&mut store), "{name}");
+            assert_eq!(e.favorite(), Favorite::Add, "{name}");
+            assert!(e.toggle_favorite(&mut store), "{name}");
+            assert_eq!((e.shown(), e.favorite()), (name, Favorite::Remove));
+            assert_eq!(e.request().and_then(|r| r.1).as_deref(), Some(name));
         }
     }
 
@@ -1232,6 +1214,7 @@ mod tests {
             crate::mobile::FORCE_TOUCH.set(touch);
             let ctx = crate::icons::test_context();
             let mut e = Explore::new("a.org", Some(1));
+            e.saved = ["b.org", "c.org", "d.org", "e.org"].map(String::from).to_vec();
             let (mut combo, mut visible) = (egui::Rect::NOTHING, vec![]);
             let mut run = |events: Vec<egui::Event>, combo: &mut egui::Rect| {
                 let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h))), events, ..Default::default() };
@@ -1257,7 +1240,7 @@ mod tests {
             for _ in 0..8 {
                 visible = run(vec![], &mut combo);
             }
-            for name in ["matrix.org", "matrixrooms.info", "tchncs.de", "mozilla.org", i18n::t("Other server…")] {
+            for name in ["b.org", "c.org", "d.org", "e.org", i18n::t("Other server…")] {
                 assert!(visible.iter().any(|t| t == name), "{w}x{h}: «{name}» is not visible: {visible:?}");
             }
         }
@@ -1288,7 +1271,8 @@ mod tests {
         let mut e = Explore::new("", None);
         assert_eq!(e.request(), Some((String::new(), None, Some(matrix_engine::operations::DirectoryKind::Rooms))));
         e.term = " rust ".into();
-        e.pick = Pick::BuiltIn(0);
+        e.saved = vec!["matrix.org".into()];
+        e.pick = Pick::Saved(0);
         e.spaces = true;
         assert_eq!(e.request(), Some(("rust".into(), Some("matrix.org".into()), Some(matrix_engine::operations::DirectoryKind::Spaces))));
         e.pick = Pick::Other;

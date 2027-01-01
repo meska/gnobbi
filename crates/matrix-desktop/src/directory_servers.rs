@@ -9,9 +9,6 @@ use std::collections::BTreeMap;
 
 pub const ADD_LABEL: &str = "Aggiungi nuovo server…";
 const MINE: &str = "Il tuo server";
-/// Public directories every account is offered; they cannot be removed.
-pub const BUILT_IN: [&str; 4] = ["matrix.org", "matrixrooms.info", "tchncs.de", "mozilla.org"];
-const FALLBACK: &str = BUILT_IN[0];
 const KEY: &str = "directory_servers";
 
 /// One spelling per server: `matrix.org`, `MATRIX.org.`, `https://matrix.org./` and `https://matrix.org/` are the same.
@@ -22,14 +19,12 @@ pub fn canon(name: &str) -> String {
     crate::add_server::normalize_server(t).unwrap_or_else(|_| t.to_lowercase())
 }
 
-/// Active account's server, the other accounts' servers, the added ones, then `matrix.org`
-/// when absent. Names are compared in canonical form (`canon`), first occurrence wins.
+/// Active account's server, the other accounts' servers, then the added ones. Names are compared in canonical form (`canon`), first occurrence wins.
 pub fn choices(active: &str, other_accounts: &[String], saved: &[String]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for s in std::iter::once(active)
         .chain(other_accounts.iter().map(String::as_str))
         .chain(saved.iter().map(String::as_str))
-        .chain(std::iter::once(FALLBACK))
     {
         let s = canon(s);
         if !out.contains(&s) {
@@ -42,7 +37,7 @@ pub fn choices(active: &str, other_accounts: &[String], saved: &[String]) -> Vec
 /// What the star next to the «Altro server…» field does for the server in play (`typed`: a valid name).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Favorite {
-    /// Empty/invalid name, the account's server or a `BUILT_IN` one (always in the menu): the star is disabled.
+    /// Empty/invalid name, the account's server (always in the menu): the star is disabled.
     Off,
     Add,
     Remove,
@@ -52,13 +47,9 @@ pub fn same_server(a: &str, b: &str) -> bool {
     canon(a) == canon(b)
 }
 
-pub fn built_in(name: &str) -> bool {
-    BUILT_IN.iter().any(|s| same_server(name, s))
-}
-
 pub fn favorite(typed: Option<&str>, home: &str, saved: &[String]) -> Favorite {
     match typed {
-        Some(t) if same_server(t, home) || built_in(t) => Favorite::Off,
+        Some(t) if same_server(t, home) => Favorite::Off,
         Some(t) if saved.iter().any(|s| same_server(s, t)) => Favorite::Remove,
         Some(_) => Favorite::Add,
         None => Favorite::Off,
@@ -377,21 +368,21 @@ mod tests {
 
     #[test]
     fn order_with_one_two_and_three_accounts() {
-        assert_eq!(choices("a.org", &[], &[]), v(&["a.org", "matrix.org"]));
+        assert_eq!(choices("a.org", &[], &[]), v(&["a.org"]));
         assert_eq!(
             choices("a.org", &v(&["b.org"]), &v(&["z.org"])),
-            v(&["a.org", "b.org", "z.org", "matrix.org"])
+            v(&["a.org", "b.org", "z.org"])
         );
         // same server on all three accounts, then a third that differs
-        assert_eq!(choices("a.org", &v(&["a.org", "a.org"]), &[]), v(&["a.org", "matrix.org"]));
+        assert_eq!(choices("a.org", &v(&["a.org", "a.org"]), &[]), v(&["a.org"]));
         assert_eq!(
             choices("a.org", &v(&["b.org", "a.org"]), &[]),
-            v(&["a.org", "b.org", "matrix.org"])
+            v(&["a.org", "b.org"])
         );
     }
 
     #[test]
-    fn matrix_org_is_not_repeated_or_moved() {
+    fn no_server_is_added_by_default() {
         assert_eq!(choices("matrix.org", &[], &[]), v(&["matrix.org"]));
         assert_eq!(
             choices("a.org", &v(&["matrix.org"]), &v(&["z.org"])),
@@ -404,7 +395,7 @@ mod tests {
     fn dedup_is_case_insensitive_but_keeps_ports() {
         assert_eq!(
             choices("a.org", &[], &v(&["A.org", "a.org:8448", "z.org", "Z.ORG"])),
-            v(&["a.org", "a.org:8448", "z.org", "matrix.org"])
+            v(&["a.org", "a.org:8448", "z.org"])
         );
     }
 
@@ -415,14 +406,14 @@ mod tests {
             assert_eq!(choices(same, &[], &[]), v(&["matrix.org"]), "{same} as the account's server");
             assert!(same_server(same, "matrix.org"), "{same}");
         }
-        assert_eq!(choices("a.org", &[], &v(&["a.org:8448"])), v(&["a.org", "a.org:8448", "matrix.org"]), "other ports stay");
+        assert_eq!(choices("a.org", &[], &v(&["a.org:8448"])), v(&["a.org", "a.org:8448"]), "other ports stay");
     }
 
     #[test]
     fn port_443_is_a_different_name_and_is_kept_when_saved() {
         assert_eq!(canon("matrix.org:443"), "matrix.org:443");
         assert!(!same_server("matrix.org:443", "matrix.org"));
-        assert_eq!(choices("a.org", &[], &v(&["matrix.org:443"])), v(&["a.org", "matrix.org:443", "matrix.org"]));
+        assert_eq!(choices("a.org", &[], &v(&["matrix.org:443"])), v(&["a.org", "matrix.org:443"]));
         let d = dirs("keep443");
         std::fs::create_dir_all(&d.config).unwrap();
         std::fs::write(d.config.join("settings.json"), r#"{"directory_servers":{"1":["B.org:443"]}}"#).unwrap();
@@ -479,7 +470,7 @@ mod tests {
         assert_eq!(favorite(Some("x.org"), "a.org", &saved), Favorite::Add);
         assert_eq!(favorite(Some("Z.ORG"), "a.org", &saved), Favorite::Remove);
         assert_eq!(favorite(Some("A.org"), "a.org", &saved), Favorite::Off, "the account's server");
-        assert_eq!(favorite(Some("matrix.org"), "a.org", &saved), Favorite::Off);
+        assert_eq!(favorite(Some("matrix.org"), "a.org", &saved), Favorite::Add, "not built in");
         assert_eq!(favorite(None, "a.org", &saved), Favorite::Off, "empty or invalid");
     }
 
@@ -513,13 +504,12 @@ mod tests {
                 "a.org — Il tuo server",
                 "b.org",
                 "z.org",
-                "matrix.org",
                 ADD_LABEL,
                 "Rimuovi z.org"
             ]
         );
         assert!(p.is_selected(&p.rows()[0]));
-        assert_eq!(picker(&[]).rows().len(), 4, "nothing removable");
+        assert_eq!(picker(&[]).rows().len(), 3, "nothing removable");
     }
 
     #[test]
@@ -544,7 +534,7 @@ mod tests {
         assert!(p.is_open());
         assert_eq!(p.highlighted(), 0, "opens on the selected server");
         p.key("up");
-        assert_eq!(p.highlighted(), 3, "wraps to the last row");
+        assert_eq!(p.highlighted(), 2, "wraps to the last row");
         p.key("down");
         p.key("down");
         assert_eq!(p.highlighted(), 1);
@@ -565,7 +555,7 @@ mod tests {
     #[test]
     fn add_probe_ok_saves_and_selects_err_shows_one_line() {
         let mut p = picker(&[]);
-        assert_eq!(p.choose(3), Choice::AddStarted);
+        assert_eq!(p.choose(2), Choice::AddStarted);
         assert_eq!(p.confirm_add("  "), None);
         assert_eq!(p.confirm_add(" x.org "), Some("x.org".into()));
         assert_eq!(p.confirm_add("x.org"), None, "probe in flight");
@@ -585,7 +575,7 @@ mod tests {
     #[test]
     fn invalid_name_shows_its_error_and_editing_clears_it() {
         let mut p = picker(&[]);
-        p.choose(3);
+        p.choose(2);
         assert_eq!(p.confirm_add("http://x.org"), None);
         assert_eq!(p.add_error(), Some("Only https addresses are allowed"));
         p.add_edited();
@@ -596,10 +586,10 @@ mod tests {
     #[test]
     fn existing_name_in_any_case_selects_the_existing_one() {
         let mut p = picker(&["z.org"]);
-        p.choose(4);
+        p.choose(3);
         assert_eq!(p.confirm_add("https://B.ORG/"), None);
         assert_eq!(p.value(), Some("b.org".into()));
-        p.choose(4);
+        p.choose(3);
         assert_eq!(p.confirm_add("Z.org"), None);
         assert_eq!(p.value(), Some("z.org".into()));
         assert_eq!(p.add_error(), Some("Already present"));
@@ -631,7 +621,7 @@ mod tests {
     #[test]
     fn a_name_already_in_the_menu_is_selected_without_probe() {
         let mut p = picker(&[]);
-        p.choose(3);
+        p.choose(2);
         assert_eq!(p.confirm_add("b.org"), None);
         assert_eq!(p.value(), Some("b.org".into()));
         assert!(p.is_adding(), "field stays open with «Già presente»");
@@ -654,7 +644,7 @@ mod tests {
         let mut p = picker(&["z.org"]);
         p.choose(2);
         assert_eq!(p.value(), Some("z.org".into()));
-        assert_eq!(p.choose(5), Choice::Removed);
+        assert_eq!(p.choose(4), Choice::Removed);
         assert_eq!(p.value(), None);
         assert!(!p.rows().contains(&Row::Server("z.org".into())));
     }
