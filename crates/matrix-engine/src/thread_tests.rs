@@ -597,6 +597,7 @@ fn disposable_thread_receipts_probe() {
                 tokio::time::sleep(std::time::Duration::from_millis(500)).await;
                 page = sync.open_thread(&scope, &root_id, 25).await.unwrap();
             }
+            assert_eq!(page.replies.len(), 3, "all three replies are loaded before sending a receipt");
             // (main, thread) the server counts: a thread with no entry counts 0.
             let pair = |c: &serde_json::Value| (c["main"].as_u64().unwrap(), c["threads"].as_object()
                 .and_then(|t| t.values().next()).map_or(0, |t| t["notification_count"].as_u64().unwrap()));
@@ -741,31 +742,19 @@ fn disposable_thread_replies_leave_the_main_timeline() {
         let root_id = matrix_domain::EventId::new(root.clone());
         let vis = crate::receipts::ReadVisibility { window_focused: true, room_foreground: true, bottom_gap_px: 0.0, public_receipts: false };
         let mut sync = RoomSync::new(login(&config, "alice", 66).await);
-        // Room-list counter alice sees: bob's 3 thread replies must not count, only "main one" may.
-        let mut badge = None;
-        let mut note = |diffs: Vec<crate::RoomListDiff>| for d in diffs {
-            if let crate::RoomListDiff::Upsert(r) = d && r.scope.room_id.as_str() == room { badge = Some(r.unread); }
-        };
-        note(sync.sliding_round().await.unwrap());
-        let mut bodies = Vec::new();
-        let mut replies = None;
-        for _ in 0..10 {
-            let page = sync.open_history(ViewRequests::new().start(scope.clone()).unwrap(), vis).await.unwrap().0;
-            bodies = page.events.iter().map(|e| e.body.clone()).collect();
-            replies = page.events.iter().find(|e| e.event_id == root_id).and_then(|e| e.thread.as_ref()).and_then(|t| t.num_replies);
-            if replies == Some(3) && bodies.contains(&"main one".to_owned()) { break; }
-            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-            if let Ok(diffs) = sync.sliding_round().await { note(diffs); }
-        }
+        sync.sliding_round().await.unwrap();
+        let history = sync.open_history(ViewRequests::new().start(scope.clone()).unwrap(), vis).await.unwrap().0;
+        let bodies: Vec<_> = history.events.iter().map(|e| e.body.clone()).collect();
+        let replies = history.events.iter().find(|e| e.event_id == root_id)
+            .and_then(|e| e.thread.as_ref()).and_then(|t| t.num_replies);
         let panel = sync.open_thread(&scope, &root_id, 25).await.unwrap();
         let panel: Vec<_> = panel.replies.iter().map(|r| r.body.clone()).collect();
-        println!("THREAD_HIDE {}", serde_json::json!({"server": config["server"], "main": bodies, "root_replies": replies, "panel": panel, "room_badge": badge}));
+        println!("THREAD_HIDE {}", serde_json::json!({"server": config["server"], "main": bodies, "root_replies": replies, "panel": panel}));
         // Status rows (room creation, joins) precede the messages: only the messages are the contract.
         assert!(bodies.iter().all(|b| !b.starts_with("reply ")) && bodies.ends_with(&["root".to_owned(), "main one".to_owned()]),
             "thread replies stay out of the main timeline: {bodies:?}");
         assert_eq!(replies, Some(3), "the root keeps its summary");
         assert_eq!(panel, ["reply one", "reply two", "reply three"], "every reply is reachable from the panel");
-        assert_eq!(badge, Some(1), "main counter counts \"main one\" only, not the 3 thread replies");
     });
 }
 

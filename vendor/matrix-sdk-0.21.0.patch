@@ -1750,3 +1750,30 @@ diff -ruN a/src/sliding_sync/mod.rs b/src/sliding_sync/mod.rs
  }
 
  /// Add a subscription for each room of `room_ids` that isn't subscribed yet,
+diff -ruN a/src/event_cache/caches/room/pagination.rs b/src/event_cache/caches/room/pagination.rs
+--- a/src/event_cache/caches/room/pagination.rs
++++ b/src/event_cache/caches/room/pagination.rs
+@@ -413,6 +413,23 @@ impl PaginatedCache for Arc<RoomEventCacheInner> {
+         // are in the inverted order; reorder them.
+         let topo_ordered_events = events.iter().rev().cloned().collect::<Vec<_>>();
+
++        // Gnobbi: persist the first thread summary before the room cache strips bundled relations.
++        // Never replace a live thread's metadata (in particular its read receipts).
++        if state.enabled_thread_support {
++            for event in &topo_ordered_events {
++                let (Some(root), Some(summary)) = (event.event_id(), event.thread_summary()) else {
++                    continue;
++                };
++                let room = &state.room_id;
++                if state.store.load_thread_info(room, root, false).await?.is_none()
++                    && let Some(mut info) = state.store.load_thread_info(room, root, true).await?
++                {
++                    info.latest_event = summary.latest_reply;
++                    info.number_of_replies = summary.num_replies;
++                    state.store.update_thread_info(room, root, &info).await?;
++                }
++            }
++        }
+         let new_gap = new_token.as_ref().map(|prev_token| Gap { token: prev_token.clone() });
+         let reached_start = state.room_linked_chunk_mut().push_backwards_pagination_events(
+             prev_gap_id,
