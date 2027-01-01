@@ -243,7 +243,6 @@ banner	Reply	Ответить
 	No audio recorded	Аудио не записано
 	Not allowed	Не разрешено
 	Not allowed by the server	Не разрешено сервером
-	Operation failed	Не удалось выполнить операцию
 	Operation not confirmed · Retry uses the same ID (even if you change room)	Операция не подтверждена · Повтор использует тот же ID (даже при смене комнаты)
 	Operation pending · no server confirmation	Операция в ожидании · сервер не подтвердил
 	Operation refused or unavailable	Операция отклонена или недоступна
@@ -1284,3 +1283,13 @@ emoji	Pin	Булавка
 	Next unread thread	Следующее непрочитанное обсуждение
 @plural	{n} unread thread	{n} непрочитанное обсуждение|{n} непрочитанных обсуждения|{n} непрочитанных обсуждений
 @plural	{n} mention	{n} упоминание|{n} упоминания|{n} упоминаний
+	Could not mark as read	Не удалось отметить как прочитанное
+	Could not mark as unread	Не удалось отметить как непрочитанное
+	Could not change the pinned message	Не удалось изменить закреплённое сообщение
+	Could not change the label	Не удалось изменить метку
+	Could not change notifications	Не удалось изменить уведомления
+	Could not leave the room	Не удалось покинуть комнату
+	Could not leave the space	Не удалось покинуть пространство
+	Could not update the space	Не удалось обновить пространство
+	Could not open the message actions	Не удалось открыть действия с сообщением
+	Could not send feedback	Не удалось отправить отзыв

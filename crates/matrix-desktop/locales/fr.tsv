@@ -220,7 +220,6 @@ banner	Reply	Répondre
 	No audio recorded	Aucun audio enregistré
 	Not allowed	Non autorisé
 	Not allowed by the server	Non autorisé par le serveur
-	Operation failed	Échec de l’opération
 	Operation not confirmed · Retry uses the same ID (even if you change room)	Opération non confirmée · Réessayer utilise le même ID (même si vous changez de salon)
 	Operation pending · no server confirmation	Opération en attente · aucune confirmation du serveur
 	Operation refused or unavailable	Opération refusée ou indisponible
@@ -937,3 +936,13 @@ emoji	Pin	Punaise
 	No ignored users	Aucun utilisateur ignoré
 	Couldn't load ignored users	Impossible de charger les utilisateurs ignorés
 	Couldn't unignore	Impossible de ne plus ignorer
+	Could not mark as read	Impossible de marquer comme lu
+	Could not mark as unread	Impossible de marquer comme non lu
+	Could not change the pinned message	Impossible de modifier le message épinglé
+	Could not change the label	Impossible de modifier le libellé
+	Could not change notifications	Impossible de modifier les notifications
+	Could not leave the room	Impossible de quitter le salon
+	Could not leave the space	Impossible de quitter l’espace
+	Could not update the space	Impossible de mettre à jour l’espace
+	Could not open the message actions	Impossible d’ouvrir les actions du message
+	Could not send feedback	Impossible d’envoyer le commentaire

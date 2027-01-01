@@ -494,15 +494,15 @@ pub fn rooms(ui: &mut egui::Ui, session: &mut crate::session::Session, new_chat:
         });
         ui.add_space(4.);
     }
+    crate::error_bar::show(ui, session, t);
     let sidebar = &mut session.sidebar;
     let selected = sidebar.selected().map(|r| r.scope.clone());
     let visible: Vec<usize> = sidebar.visible_indices().to_vec();
     let mut pick = None;
     let mut action = None;
-    if let Some(error) = &session.room_error { ui.colored_label(rgb(t.error), error); }
     if session.location_pending { ui.colored_label(rgb(t.secondary), i18n::t("Sending location…")); }
     // Merged list: a failed leave of another account's chat reports here too (its error sits in that session).
-    if let Some(u) = &unified { for e in u.parked.iter().filter_map(|p| p.session.room_error.as_deref()) { ui.colored_label(rgb(t.error), e); } }
+    if let Some(u) = &mut unified { for (i, p) in u.parked.iter_mut().enumerate() { ui.push_id(i, |ui| crate::error_bar::show(ui, &mut p.session, t)); } }
     // Before the first sync answered an empty list is a list on its way: ghost rows instead of nothing.
     let waiting = crate::loading::list_waiting(sidebar.rooms().len(), !matches!(session.sync, None | Some(matrix_engine::RoomSyncStatus::Connecting)));
     if let Some(waited) = session.list_wait.elapsed(waiting, 0, std::time::Instant::now()) {

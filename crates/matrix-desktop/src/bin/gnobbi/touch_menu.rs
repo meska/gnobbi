@@ -919,7 +919,7 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
     if s.menu.is_some() && s.ops.selection() == Some(&lift.id) && (unanswered || s.ops.inspection_error().is_some()) {
         matrix_desktop::menu_trace!("popup closed: inspection error after {:.3}s", now.duration_since(lift.opened).as_secs_f64());
         s.close_menu(); // the engine offers nothing for this event: let the bubble down
-        s.room_error = Some(i18n::t("Operation failed, try again").into()); // said, not silent
+        s.room_error = Some(i18n::t("Could not open the message actions").into()); // said, not silent
     }
     let open = s.menu.is_some() && s.ops.selection() == Some(&lift.id);
     if !open && lift.closing.is_none() {

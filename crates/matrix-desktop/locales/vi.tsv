@@ -243,7 +243,6 @@ banner	Reply	Trả lời
 	No audio recorded	Chưa ghi âm thanh nào
 	Not allowed	Không được phép
 	Not allowed by the server	Máy chủ không cho phép
-	Operation failed	Thao tác thất bại
 	Operation not confirmed · Retry uses the same ID (even if you change room)	Thao tác chưa được xác nhận · Thử lại dùng cùng ID (kể cả khi đổi phòng)
 	Operation pending · no server confirmation	Thao tác đang chờ · máy chủ chưa xác nhận
 	Operation refused or unavailable	Thao tác bị từ chối hoặc không khả dụng
@@ -963,3 +962,13 @@ emoji	Pin	Ghim
 	No ignored users	Không có người dùng bị bỏ qua
 	Couldn't load ignored users	Không tải được người dùng bị bỏ qua
 	Couldn't unignore	Không ngừng bỏ qua được
+	Could not mark as read	Không thể đánh dấu là đã đọc
+	Could not mark as unread	Không thể đánh dấu là chưa đọc
+	Could not change the pinned message	Không thể thay đổi tin nhắn đã ghim
+	Could not change the label	Không thể thay đổi nhãn
+	Could not change notifications	Không thể thay đổi thông báo
+	Could not leave the room	Không thể rời phòng
+	Could not leave the space	Không thể rời không gian
+	Could not update the space	Không thể cập nhật không gian
+	Could not open the message actions	Không thể mở thao tác tin nhắn
+	Could not send feedback	Không thể gửi phản hồi

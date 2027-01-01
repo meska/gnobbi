@@ -243,7 +243,6 @@ banner	Reply	回复
 	No audio recorded	没有录制到音频
 	Not allowed	不允许
 	Not allowed by the server	服务器不允许
-	Operation failed	操作失败
 	Operation not confirmed · Retry uses the same ID (even if you change room)	操作未确认 · 重试将使用相同的 ID（即使更换房间）
 	Operation pending · no server confirmation	操作待处理 · 服务器未确认
 	Operation refused or unavailable	操作被拒绝或不可用
@@ -962,3 +961,13 @@ emoji	Pin	图钉
 	No ignored users	没有已忽略的用户
 	Couldn't load ignored users	无法加载已忽略的用户
 	Couldn't unignore	无法取消忽略
+	Could not mark as read	无法标记为已读
+	Could not mark as unread	无法标记为未读
+	Could not change the pinned message	无法更改置顶消息
+	Could not change the label	无法更改标签
+	Could not change notifications	无法更改通知设置
+	Could not leave the room	无法退出房间
+	Could not leave the space	无法退出空间
+	Could not update the space	无法更新空间
+	Could not open the message actions	无法打开消息操作
+	Could not send feedback	无法发送反馈

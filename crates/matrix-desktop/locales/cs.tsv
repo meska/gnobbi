@@ -219,7 +219,6 @@ banner	Reply	Odpovědět
 	No audio recorded	Nenahrán žádný zvuk
 	Not allowed	Nepovoleno
 	Not allowed by the server	Server to nepovoluje
-	Operation failed	Operace se nezdařila
 	Operation not confirmed · Retry uses the same ID (even if you change room)	Operace nepotvrzena · Opakování použije stejné ID (i když změníte místnost)
 	Operation pending · no server confirmation	Operace čeká · bez potvrzení serveru
 	Operation refused or unavailable	Operace odmítnuta nebo nedostupná
@@ -876,3 +875,13 @@ emoji	Pin	Špendlík
 	No ignored users	Žádní ignorovaní uživatelé
 	Couldn't load ignored users	Ignorované uživatele se nepodařilo načíst
 	Couldn't unignore	Ignorování se nepodařilo zrušit
+	Could not mark as read	Nelze označit jako přečtené
+	Could not mark as unread	Nelze označit jako nepřečtené
+	Could not change the pinned message	Nelze změnit připnutou zprávu
+	Could not change the label	Nelze změnit štítek
+	Could not change notifications	Nelze změnit oznámení
+	Could not leave the room	Nelze opustit místnost
+	Could not leave the space	Nelze opustit prostor
+	Could not update the space	Nelze aktualizovat prostor
+	Could not open the message actions	Nelze otevřít akce zprávy
+	Could not send feedback	Nelze odeslat zpětnou vazbu

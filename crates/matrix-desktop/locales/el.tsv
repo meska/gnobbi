@@ -243,7 +243,6 @@ banner	Reply	Απάντηση
 	No audio recorded	Δεν ηχογραφήθηκε ήχος
 	Not allowed	Δεν επιτρέπεται
 	Not allowed by the server	Δεν επιτρέπεται από τον διακομιστή
-	Operation failed	Η λειτουργία απέτυχε
 	Operation not confirmed · Retry uses the same ID (even if you change room)	Η λειτουργία δεν επιβεβαιώθηκε · Η επανάληψη χρησιμοποιεί το ίδιο ID (ακόμη και αν αλλάξετε δωμάτιο)
 	Operation pending · no server confirmation	Η λειτουργία εκκρεμεί · χωρίς επιβεβαίωση από τον διακομιστή
 	Operation refused or unavailable	Η λειτουργία απορρίφθηκε ή δεν είναι διαθέσιμη
@@ -962,3 +961,13 @@ emoji	Pin	Πινέζα
 	No ignored users	Δεν αγνοείται κανένας χρήστης
 	Couldn't load ignored users	Δεν ήταν δυνατή η φόρτωση των χρηστών που αγνοούνται
 	Couldn't unignore	Δεν ήταν δυνατή η αναίρεση της αγνόησης
+	Could not mark as read	Δεν ήταν δυνατή η σήμανση ως αναγνωσμένου
+	Could not mark as unread	Δεν ήταν δυνατή η σήμανση ως μη αναγνωσμένου
+	Could not change the pinned message	Δεν ήταν δυνατή η αλλαγή του καρφιτσωμένου μηνύματος
+	Could not change the label	Δεν ήταν δυνατή η αλλαγή της ετικέτας
+	Could not change notifications	Δεν ήταν δυνατή η αλλαγή των ειδοποιήσεων
+	Could not leave the room	Δεν ήταν δυνατή η αποχώρηση από το δωμάτιο
+	Could not leave the space	Δεν ήταν δυνατή η αποχώρηση από τον χώρο
+	Could not update the space	Δεν ήταν δυνατή η ενημέρωση του χώρου
+	Could not open the message actions	Δεν ήταν δυνατό το άνοιγμα των ενεργειών μηνύματος
+	Could not send feedback	Δεν ήταν δυνατή η αποστολή σχολίων

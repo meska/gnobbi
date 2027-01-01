@@ -174,7 +174,6 @@ banner	Reply	Responde
 	Image is too large	Imago nimis magna
 	Invalid name	Nomen invalidum
 	Not allowed	Non licet
-	Operation failed	Operatio defecit
 	Room not found	Cubiculum non inventum
 	Saved	Servatum
 	Saving failed	Servatio defecit
@@ -1129,3 +1128,13 @@ tab	Join	Intra
 	Next unread thread	Filum non lectum proximum
 @plural	{n} unread thread	{n} filum non lectum|{n} fila non lecta
 @plural	{n} mention	{n} mentio|{n} mentiones
+	Could not mark as read	Ut lectum notari non potuit
+	Could not mark as unread	Ut non lectum notari non potuit
+	Could not change the pinned message	Nuntius fixus mutari non potuit
+	Could not change the label	Titulus mutari non potuit
+	Could not change notifications	Notificationes mutari non potuerunt
+	Could not leave the room	E conclavi exiri non potuit
+	Could not leave the space	E spatio exiri non potuit
+	Could not update the space	Spatium renovari non potuit
+	Could not open the message actions	Actiones nuntii aperiri non potuerunt
+	Could not send feedback	Sententia mitti non potuit

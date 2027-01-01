@@ -243,7 +243,6 @@ banner	Reply	Svara
 	No audio recorded	Inget ljud spelades in
 	Not allowed	Inte tillåtet
 	Not allowed by the server	Inte tillåtet av servern
-	Operation failed	Åtgärden misslyckades
 	Operation not confirmed · Retry uses the same ID (even if you change room)	Åtgärden är inte bekräftad · Försök igen använder samma ID (även om du byter rum)
 	Operation pending · no server confirmation	Åtgärden väntar · ingen bekräftelse från servern
 	Operation refused or unavailable	Åtgärden nekades eller är inte tillgänglig
@@ -962,3 +961,13 @@ emoji	Pin	Häftstift
 	No ignored users	Inga ignorerade användare
 	Couldn't load ignored users	Det gick inte att läsa in ignorerade användare
 	Couldn't unignore	Det gick inte att sluta ignorera
+	Could not mark as read	Kunde inte markera som läst
+	Could not mark as unread	Kunde inte markera som oläst
+	Could not change the pinned message	Kunde inte ändra det fästa meddelandet
+	Could not change the label	Kunde inte ändra etiketten
+	Could not change notifications	Kunde inte ändra aviseringarna
+	Could not leave the room	Kunde inte lämna rummet
+	Could not leave the space	Kunde inte lämna utrymmet
+	Could not update the space	Kunde inte uppdatera utrymmet
+	Could not open the message actions	Kunde inte öppna meddelandeåtgärderna
+	Could not send feedback	Kunde inte skicka återkopplingen

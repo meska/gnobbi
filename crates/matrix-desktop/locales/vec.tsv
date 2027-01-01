@@ -383,7 +383,6 @@ call	Missed	Persa
 	Open in Maps	Verxi in Mape
 	Open in new window	Verxi in na nova fenestra
 	Open link	Verxi el link
-	Operation failed	Operasion falìa
 	Operation failed, try again	Operasion falìa, prova ancora
 	Operation not confirmed · Retry uses the same ID (even if you change room)	Operasion no confermà · Prova ancora la dopara el stesso ID (anca se te cambi stansa)
 	Operation pending · no server confirmation	Operasion in atesa · nissuna conferma del server
@@ -1129,3 +1128,13 @@ tab	Join	Vien drento
 	Next unread thread	Pròssimo thread no leto
 @plural	{n} unread thread	{n} thread no leto|{n} thread no leti
 @plural	{n} mention	{n} mension|{n} mensioni
+	Could not mark as read	No se ga podesto segnar come leto
+	Could not mark as unread	No se ga podesto segnar come non leto
+	Could not change the pinned message	No se ga podesto canbiar el mesajo fisà
+	Could not change the label	No se ga podesto canbiar l’eticheta
+	Could not change notifications	No se ga podesto canbiar le notifiche
+	Could not leave the room	No se ga podesto ndar fora da la stansa
+	Could not leave the space	No se ga podesto ndar fora dal spasio
+	Could not update the space	No se ga podesto agiornar el spasio
+	Could not open the message actions	No se ga podesto verzer le asion del mesajo
+	Could not send feedback	No se ga podesto mandar el comento

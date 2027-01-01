@@ -14,6 +14,7 @@ use std::time::Duration;
 
 mod about;
 mod cache_rows;
+mod error_bar;
 mod frame_times;
 mod layout_boxes;
 mod sync_state;
@@ -2550,8 +2551,8 @@ impl App {
                 if let Some(s) = self.session.as_mut().filter(|_| (info, search) != was) { (s.info_open, s.search_open) = (info, search); }
             });
         }));
-        if single && let Some(error) = self.session.as_ref().and_then(|s| s.room_error.as_deref()) {
-            egui::Panel::top("room-error").show_separator_line(false).frame(bar(t)).show(ui, |ui| dir::scope(ui, |ui| { ui.colored_label(rgb(t.error), error); }));
+        if single && let Some(s) = self.session.as_mut().filter(|s| s.room_error.is_some()) {
+            egui::Panel::top("room-error").show_separator_line(false).frame(bar(t)).show(ui, |ui| dir::scope(ui, |ui| error_bar::show(ui, s, t)));
         }
         if single && self.session.as_ref().is_some_and(|s| s.location_pending) {
             egui::Panel::top("location-pending").show_separator_line(false).frame(bar(t)).show(ui, |ui| dir::scope(ui, |ui| { ui.colored_label(rgb(t.secondary), i18n::t("Sending location…")); }));

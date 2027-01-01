@@ -243,7 +243,6 @@ banner	Reply	Antworten
 	No audio recorded	Kein Audio aufgenommen
 	Not allowed	Nicht erlaubt
 	Not allowed by the server	Vom Server nicht erlaubt
-	Operation failed	Vorgang fehlgeschlagen
 	Operation not confirmed · Retry uses the same ID (even if you change room)	Vorgang nicht bestätigt · Erneut versuchen verwendet dieselbe ID (auch wenn du den Raum wechselst)
 	Operation pending · no server confirmation	Vorgang ausstehend · keine Bestätigung vom Server
 	Operation refused or unavailable	Vorgang abgelehnt oder nicht verfügbar
@@ -1284,3 +1283,13 @@ emoji	Pin	Stecknadel
 	Next unread thread	Nächster ungelesener Thread
 @plural	{n} unread thread	{n} ungelesener Thread|{n} ungelesene Threads
 @plural	{n} mention	{n} Erwähnung|{n} Erwähnungen
+	Could not mark as read	Konnte nicht als gelesen markieren
+	Could not mark as unread	Konnte nicht als ungelesen markieren
+	Could not change the pinned message	Angeheftete Nachricht konnte nicht geändert werden
+	Could not change the label	Label konnte nicht geändert werden
+	Could not change notifications	Benachrichtigungen konnten nicht geändert werden
+	Could not leave the room	Raum konnte nicht verlassen werden
+	Could not leave the space	Space konnte nicht verlassen werden
+	Could not update the space	Space konnte nicht aktualisiert werden
+	Could not open the message actions	Nachrichtenaktionen konnten nicht geöffnet werden
+	Could not send feedback	Feedback konnte nicht gesendet werden

@@ -187,7 +187,6 @@ banner	Reply	תגובה
 	No audio recorded	לא הוקלט שמע
 	Not allowed	לא מורשה
 	Not allowed by the server	השרת אינו מאפשר זאת
-	Operation failed	הפעולה נכשלה
 	Operation not confirmed · Retry uses the same ID (even if you change room)	הפעולה לא אושרה · ניסיון חוזר משתמש באותו מזהה גם במעבר חדר
 	Operation pending · no server confirmation	הפעולה ממתינה · אין אישור מהשרת
 	Operation refused or unavailable	הפעולה נדחתה או אינה זמינה
@@ -811,3 +810,13 @@ tab	Join	הצטרפות
 	No ignored users	אין משתמשים שהתעלמת מהם
 	Couldn't load ignored users	לא ניתן לטעון את המשתמשים שהתעלמת מהם
 	Couldn't unignore	לא ניתן להפסיק את ההתעלמות
+	Could not mark as read	לא ניתן לסמן כנקרא
+	Could not mark as unread	לא ניתן לסמן כלא נקרא
+	Could not change the pinned message	לא ניתן לשנות את ההודעה הנעוצה
+	Could not change the label	לא ניתן לשנות את התווית
+	Could not change notifications	לא ניתן לשנות את ההתראות
+	Could not leave the room	לא ניתן לעזוב את החדר
+	Could not leave the space	לא ניתן לעזוב את המרחב
+	Could not update the space	לא ניתן לעדכן את המרחב
+	Could not open the message actions	לא ניתן לפתוח את פעולות ההודעה
+	Could not send feedback	לא ניתן לשלוח משוב

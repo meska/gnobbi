@@ -991,7 +991,7 @@ impl RoomListWorker {
                                     let (client, timelines) = (operation_client.clone(), operation_timelines.clone());
                                     joins.spawn(read_marks.push(async move {
                                         let result = crate::operations::mark_room(&client, &timelines, account, &scope, read, public, main_only).await;
-                                        OperationResult::RoomMarked { scope, result }
+                                        OperationResult::RoomMarked { scope, read, by_user: !main_only, result }
                                     }));
                                     continue;
                                 }

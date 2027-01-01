@@ -220,7 +220,6 @@ banner	Reply	Válasz
 	No audio recorded	Nincs rögzített hang
 	Not allowed	Nem engedélyezett
 	Not allowed by the server	A szerver nem engedi
-	Operation failed	A művelet sikertelen
 	Operation not confirmed · Retry uses the same ID (even if you change room)	A művelet nincs megerősítve · Az újrapróbálás ugyanazt az azonosítót használja (szobaváltás esetén is)
 	Operation pending · no server confirmation	A művelet függőben · nincs szerveri megerősítés
 	Operation refused or unavailable	A művelet elutasítva vagy nem érhető el
@@ -877,3 +876,13 @@ emoji	Pin	Rajszeg
 	No ignored users	Nincsenek mellőzött felhasználók
 	Couldn't load ignored users	A mellőzött felhasználókat nem sikerült betölteni
 	Couldn't unignore	A mellőzést nem sikerült feloldani
+	Could not mark as read	Nem sikerült olvasottnak jelölni
+	Could not mark as unread	Nem sikerült olvasatlannak jelölni
+	Could not change the pinned message	Nem sikerült módosítani a kitűzött üzenetet
+	Could not change the label	Nem sikerült módosítani a címkét
+	Could not change notifications	Nem sikerült módosítani az értesítéseket
+	Could not leave the room	Nem sikerült elhagyni a szobát
+	Could not leave the space	Nem sikerült elhagyni a teret
+	Could not update the space	Nem sikerült frissíteni a teret
+	Could not open the message actions	Nem sikerült megnyitni az üzenet műveleteit
+	Could not send feedback	Nem sikerült elküldeni a visszajelzést

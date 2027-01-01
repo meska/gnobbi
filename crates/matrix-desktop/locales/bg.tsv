@@ -243,7 +243,6 @@ banner	Reply	Отговор
 	No audio recorded	Няма записан звук
 	Not allowed	Не е разрешено
 	Not allowed by the server	Не е разрешено от сървъра
-	Operation failed	Операцията не успя
 	Operation not confirmed · Retry uses the same ID (even if you change room)	Операцията не е потвърдена · Повторният опит ползва същия ID (дори при смяна на стаята)
 	Operation pending · no server confirmation	Операцията чака · няма потвърждение от сървъра
 	Operation refused or unavailable	Операцията е отказана или не е налична
@@ -962,3 +961,13 @@ emoji	Pin	Кабърче
 	No ignored users	Няма игнорирани потребители
 	Couldn't load ignored users	Игнорираните потребители не можаха да се заредят
 	Couldn't unignore	Игнорирането не можа да се спре
+	Could not mark as read	Неуспешно отбелязване като прочетено
+	Could not mark as unread	Неуспешно отбелязване като непрочетено
+	Could not change the pinned message	Неуспешна промяна на закаченото съобщение
+	Could not change the label	Неуспешна промяна на етикета
+	Could not change notifications	Неуспешна промяна на известията
+	Could not leave the room	Неуспешно напускане на стаята
+	Could not leave the space	Неуспешно напускане на пространството
+	Could not update the space	Неуспешно обновяване на пространството
+	Could not open the message actions	Неуспешно отваряне на действията за съобщението
+	Could not send feedback	Неуспешно изпращане на обратната връзка

@@ -243,7 +243,6 @@ banner	Reply	Відповісти
 	No audio recorded	Аудіо не записано
 	Not allowed	Не дозволено
 	Not allowed by the server	Не дозволено сервером
-	Operation failed	Не вдалося виконати операцію
 	Operation not confirmed · Retry uses the same ID (even if you change room)	Операцію не підтверджено · Повтор використовує той самий ID (навіть якщо змінити кімнату)
 	Operation pending · no server confirmation	Операція очікує · сервер не підтвердив
 	Operation refused or unavailable	Операцію відхилено або недоступна
@@ -962,3 +961,13 @@ emoji	Pin	Кнопка
 	No ignored users	Немає ігнорованих користувачів
 	Couldn't load ignored users	Не вдалося завантажити ігнорованих користувачів
 	Couldn't unignore	Не вдалося скасувати ігнорування
+	Could not mark as read	Не вдалося позначити як прочитане
+	Could not mark as unread	Не вдалося позначити як непрочитане
+	Could not change the pinned message	Не вдалося змінити закріплене повідомлення
+	Could not change the label	Не вдалося змінити мітку
+	Could not change notifications	Не вдалося змінити сповіщення
+	Could not leave the room	Не вдалося вийти з кімнати
+	Could not leave the space	Не вдалося вийти з простору
+	Could not update the space	Не вдалося оновити простір
+	Could not open the message actions	Не вдалося відкрити дії з повідомленням
+	Could not send feedback	Не вдалося надіслати відгук

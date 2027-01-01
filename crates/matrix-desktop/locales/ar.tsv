@@ -187,7 +187,6 @@ banner	Reply	رد
 	No audio recorded	لم يُسجَّل صوت
 	Not allowed	غير مسموح
 	Not allowed by the server	غير مسموح من الخادم
-	Operation failed	فشلت العملية
 	Operation not confirmed · Retry uses the same ID (even if you change room)	لم تُؤكَّد العملية · تستخدم إعادة المحاولة المعرّف نفسه حتى عند تغيير الغرفة
 	Operation pending · no server confirmation	العملية معلقة · لم يؤكد الخادم
 	Operation refused or unavailable	العملية مرفوضة أو غير متاحة
@@ -877,3 +876,13 @@ emoji	Pin	دَبُّوس
 	No ignored users	لا يوجد مستخدمون متجاهَلون
 	Couldn't load ignored users	تعذّر تحميل المستخدمين المتجاهَلين
 	Couldn't unignore	تعذّر إلغاء التجاهل
+	Could not mark as read	تعذر وضع علامة «مقروء»
+	Could not mark as unread	تعذر وضع علامة «غير مقروء»
+	Could not change the pinned message	تعذر تغيير الرسالة المثبتة
+	Could not change the label	تعذر تغيير الوسم
+	Could not change notifications	تعذر تغيير الإشعارات
+	Could not leave the room	تعذرت مغادرة الغرفة
+	Could not leave the space	تعذرت مغادرة المساحة
+	Could not update the space	تعذر تحديث المساحة
+	Could not open the message actions	تعذر فتح إجراءات الرسالة
+	Could not send feedback	تعذر إرسال الملاحظات

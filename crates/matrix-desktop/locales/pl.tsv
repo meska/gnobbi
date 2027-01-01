@@ -219,7 +219,6 @@ banner	Reply	Odpowiedz
 	No audio recorded	Nie nagrano dźwięku
 	Not allowed	Niedozwolone
 	Not allowed by the server	Niedozwolone przez serwer
-	Operation failed	Operacja nie powiodła się
 	Operation not confirmed · Retry uses the same ID (even if you change room)	Operacja niepotwierdzona · Ponowienie użyje tego samego ID (nawet jeśli zmienisz pokój)
 	Operation pending · no server confirmation	Operacja oczekuje · brak potwierdzenia serwera
 	Operation refused or unavailable	Operacja odrzucona lub niedostępna
@@ -876,3 +875,13 @@ emoji	Pin	Pinezka
 	No ignored users	Brak ignorowanych użytkowników
 	Couldn't load ignored users	Nie udało się wczytać ignorowanych użytkowników
 	Couldn't unignore	Nie udało się przestać ignorować
+	Could not mark as read	Nie udało się oznaczyć jako przeczytane
+	Could not mark as unread	Nie udało się oznaczyć jako nieprzeczytane
+	Could not change the pinned message	Nie udało się zmienić przypiętej wiadomości
+	Could not change the label	Nie udało się zmienić etykiety
+	Could not change notifications	Nie udało się zmienić powiadomień
+	Could not leave the room	Nie udało się opuścić pokoju
+	Could not leave the space	Nie udało się opuścić przestrzeni
+	Could not update the space	Nie udało się zaktualizować przestrzeni
+	Could not open the message actions	Nie udało się otworzyć działań wiadomości
+	Could not send feedback	Nie udało się wysłać opinii

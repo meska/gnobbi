@@ -219,7 +219,6 @@ banner	Reply	返信
 	No audio recorded	音声が録音されていません
 	Not allowed	許可されていません
 	Not allowed by the server	サーバーによって許可されていません
-	Operation failed	操作に失敗しました
 	Operation not confirmed · Retry uses the same ID (even if you change room)	操作が確認されていません · 再試行すると同じIDが使われます（ルームを変更しても同様）
 	Operation pending · no server confirmation	操作は保留中 · サーバーからの確認なし
 	Operation refused or unavailable	操作が拒否されたか、利用できません
@@ -876,3 +875,13 @@ emoji	Pin	ピン
 	No ignored users	無視しているユーザーはいません
 	Couldn't load ignored users	無視しているユーザーを読み込めませんでした
 	Couldn't unignore	無視を解除できませんでした
+	Could not mark as read	既読にできませんでした
+	Could not mark as unread	未読にできませんでした
+	Could not change the pinned message	ピン留めメッセージを変更できませんでした
+	Could not change the label	ラベルを変更できませんでした
+	Could not change notifications	通知設定を変更できませんでした
+	Could not leave the room	ルームから退出できませんでした
+	Could not leave the space	スペースから退出できませんでした
+	Could not update the space	スペースを更新できませんでした
+	Could not open the message actions	メッセージの操作を開けませんでした
+	Could not send feedback	フィードバックを送信できませんでした

@@ -220,7 +220,6 @@ banner	Reply	Responder
 	No audio recorded	No se grabó audio
 	Not allowed	No permitido
 	Not allowed by the server	No permitido por el servidor
-	Operation failed	Operación fallida
 	Operation not confirmed · Retry uses the same ID (even if you change room)	Operación no confirmada · Reintentar usa el mismo ID (aunque cambies de sala)
 	Operation pending · no server confirmation	Operación pendiente · sin confirmación del servidor
 	Operation refused or unavailable	Operación rechazada o no disponible
@@ -937,3 +936,13 @@ emoji	Pin	Alfiler
 	No ignored users	No hay usuarios ignorados
 	Couldn't load ignored users	No se pudieron cargar los usuarios ignorados
 	Couldn't unignore	No se pudo dejar de ignorar
+	Could not mark as read	No se pudo marcar como leído
+	Could not mark as unread	No se pudo marcar como no leído
+	Could not change the pinned message	No se pudo cambiar el mensaje fijado
+	Could not change the label	No se pudo cambiar la etiqueta
+	Could not change notifications	No se pudieron cambiar las notificaciones
+	Could not leave the room	No se pudo salir de la sala
+	Could not leave the space	No se pudo salir del espacio
+	Could not update the space	No se pudo actualizar el espacio
+	Could not open the message actions	No se pudieron abrir las acciones del mensaje
+	Could not send feedback	No se pudieron enviar los comentarios

@@ -120,7 +120,6 @@ banner	Reply	yIjang
 	Connection failed	rar Qapbe'
 	Message not available	QIn tu'lu'be'
 	Not allowed	chaw'lu'be'
-	Operation failed	vang Qapbe'
 	Room not found	pa' tu'lu'be'
 	Saved	pollu'pu'
 	Saving failed	pol Qapbe'
@@ -1127,3 +1126,13 @@ tab	Join	yI'el
 	Next unread thread	QIn tlhegh laDlu'pu'be'bogh veb
 @plural	{n} unread thread	{n} QIn tlhegh laDlu'pu'be'bogh|{n} QIn tlheghmey laDlu'pu'be'bogh
 @plural	{n} mention	{n} qawmoHwI'|{n} qawmoHwI'mey
+	Could not mark as read	laDpu’ net maqlaHbe’
+	Could not mark as unread	laDbe’lu’ net maqlaHbe’
+	Could not change the pinned message	QIn ta’bogh vay’ choHlaHbe’lu’
+	Could not change the label	per choHlaHbe’lu’
+	Could not change notifications	maqmey choHlaHbe’lu’
+	Could not leave the room	pa’ mejlaHbe’lu’
+	Could not leave the space	logh mejlaHbe’lu’
+	Could not update the space	logh chu’qa’laHbe’lu’
+	Could not open the message actions	QIn vangmey poSmoHlaHbe’lu’
+	Could not send feedback	vuDlIj ngeHlaHbe’lu’

@@ -220,7 +220,6 @@ banner	Reply	Odgovor
 	No audio recorded	Nema snimljenog zvuka
 	Not allowed	Nije dozvoljeno
 	Not allowed by the server	Server ne dozvoljava
-	Operation failed	Operacija nije uspjela
 	Operation not confirmed · Retry uses the same ID (even if you change room)	Operacija nije potvrđena · Ponovni pokušaj koristi isti ID (čak i ako promijeniš sobu)
 	Operation pending · no server confirmation	Operacija na čekanju · bez potvrde servera
 	Operation refused or unavailable	Operacija odbijena ili nedostupna
@@ -811,3 +810,13 @@ tab	Join	Pridruži
 	No ignored users	Nema ignorisanih korisnika
 	Couldn't load ignored users	Nije moguće učitati ignorisane korisnike
 	Couldn't unignore	Nije moguće prestati ignorisati
+	Could not mark as read	Nije moguće označiti kao pročitano
+	Could not mark as unread	Nije moguće označiti kao nepročitano
+	Could not change the pinned message	Nije moguće promijeniti zakačenu poruku
+	Could not change the label	Nije moguće promijeniti oznaku
+	Could not change notifications	Nije moguće promijeniti obavještenja
+	Could not leave the room	Nije moguće napustiti sobu
+	Could not leave the space	Nije moguće napustiti prostor
+	Could not update the space	Nije moguće ažurirati prostor
+	Could not open the message actions	Nije moguće otvoriti radnje poruke
+	Could not send feedback	Nije moguće poslati povratne informacije

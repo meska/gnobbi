@@ -393,7 +393,7 @@ mod tests {
         s.queue_read_marker();
         assert!(sent(&mut s).is_some());
         assert!(!s.read_dirty);
-        let failed = OperationResult::RoomMarked { scope, result: Err(matrix_engine::operations::OperationError::Transport) };
+        let failed = OperationResult::RoomMarked { scope, read: true, by_user: false, result: Err(matrix_engine::operations::OperationError::Transport) };
         assert_eq!(s.result_room_and_space(&failed), Some(true));
         assert!(s.read_dirty);
         assert!(s.read_after.is_some_and(|at| at > Instant::now() + RETRY - Duration::from_millis(500)));
@@ -407,25 +407,61 @@ mod tests {
         s.queue_read_marker();
         assert!(sent(&mut s).is_some());
         for e in [matrix_engine::operations::OperationError::WrongScope, matrix_engine::operations::OperationError::Unavailable] {
-            let failed = OperationResult::RoomMarked { scope: scope.clone(), result: Err(e) };
+            let failed = OperationResult::RoomMarked { scope: scope.clone(), read: true, by_user: false, result: Err(e) };
             assert_eq!(s.result_room_and_space(&failed), Some(true));
             assert!(!s.read_dirty && s.read_after.is_none());
         }
     }
 
     #[test]
-    fn receipt_retry_that_succeeds_clears_the_error_line_but_not_other_errors() {
+    fn a_failed_mark_as_read_from_the_menu_says_so_offers_retry_and_goes_once_it_works() {
         let (mut s, scope) = open_room("heal", 0, 2);
-        let failed = OperationResult::RoomMarked { scope: scope.clone(), result: Err(matrix_engine::operations::OperationError::Transport) };
-        let ok = OperationResult::RoomMarked { scope, result: Ok(()) };
-        s.result_room_and_space(&failed);
-        assert!(s.room_error.is_some());
-        assert_eq!(s.result_room_and_space(&ok), Some(true));
-        assert!(s.room_error.is_none());
-        // An error of another operation that replaced the line stays.
-        s.result_room_and_space(&failed);
+        let answer = |result| OperationResult::RoomMarked { scope: scope.clone(), read: true, by_user: true, result };
+        let failed = || answer(Err(matrix_engine::operations::OperationError::Transport));
+        s.result_room_and_space(&failed());
+        assert_eq!(s.room_error.as_deref(), Some(i18n::t("Could not mark as read")));
+        assert!(s.can_retry());
+        s.retry_failed();
+        assert_eq!(s.room_error, None);
+        assert!(matches!(s.take_queued().as_slice(), [OperationCommand::MarkRoom { read: true, main_only: false, .. }]));
+        s.result_room_and_space(&failed());
+        assert_eq!(s.result_room_and_space(&answer(Ok(()))), Some(true));
+        assert_eq!(s.room_error, None);
+        // An error of another operation that replaced the line stays, without this one's button.
+        s.result_room_and_space(&failed());
         s.room_error = Some("Sticker not sent".into());
-        s.result_room_and_space(&ok);
+        s.result_room_and_space(&answer(Ok(())));
         assert_eq!(s.room_error.as_deref(), Some("Sticker not sent"));
+        assert!(!s.can_retry());
+    }
+
+    #[test]
+    fn automatic_mark_read_failure_shows_no_line() {
+        let (mut s, scope) = open_room("silent", 0, 2);
+        s.result_room_and_space(&OperationResult::RoomMarked { scope, read: true, by_user: false, result: Err(matrix_engine::operations::OperationError::Transport) });
+        assert_eq!(s.room_error, None);
+    }
+
+    #[test]
+    fn the_error_line_goes_away_with_the_room() {
+        let (mut s, scope) = open_room("switch", 0, 2);
+        let other = matrix_domain::RoomScope { room_id: matrix_domain::RoomId::new("!o:t.invalid"), ..scope.clone() };
+        s.sidebar.apply_diff(RoomListDiff::Upsert(Box::new(RoomSummary { scope: other.clone(), name: "o".into(), unread: 0, info: RoomInfo::default() })));
+        s.drive_history();
+        s.room_error = Some("Sticker not sent".into());
+        s.drive_history();
+        assert!(s.room_error.is_some(), "it stays while the room does");
+        assert!(s.sidebar.select(&other));
+        s.drive_history();
+        assert_eq!(s.room_error, None);
+    }
+
+    #[test]
+    fn a_location_that_gets_through_removes_the_line_of_the_one_that_did_not() {
+        let (mut s, scope) = open_room("place", 0, 0);
+        s.answer(OperationResult::LocationSent { scope: scope.clone(), result: Err(matrix_engine::operations::OperationError::Transport) });
+        assert!(s.room_error.is_some());
+        s.answer(OperationResult::LocationSent { scope, result: Ok(()) });
+        assert_eq!(s.room_error, None);
     }
 }

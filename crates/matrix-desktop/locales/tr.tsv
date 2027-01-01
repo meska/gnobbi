@@ -220,7 +220,6 @@ banner	Reply	Yanıtla
 	No audio recorded	Ses kaydedilmedi
 	Not allowed	İzin verilmiyor
 	Not allowed by the server	Sunucu izin vermiyor
-	Operation failed	İşlem başarısız
 	Operation not confirmed · Retry uses the same ID (even if you change room)	İşlem onaylanmadı · Yeniden deneme aynı kimliği kullanır (oda değiştirseniz bile)
 	Operation pending · no server confirmation	İşlem beklemede · sunucudan onay yok
 	Operation refused or unavailable	İşlem reddedildi veya kullanılamıyor
@@ -811,3 +810,13 @@ tab	Join	Katıl
 	No ignored users	Yoksayılan kullanıcı yok
 	Couldn't load ignored users	Yoksayılan kullanıcılar yüklenemedi
 	Couldn't unignore	Yoksayma kaldırılamadı
+	Could not mark as read	Okundu olarak işaretlenemedi
+	Could not mark as unread	Okunmadı olarak işaretlenemedi
+	Could not change the pinned message	Sabitlenmiş mesaj değiştirilemedi
+	Could not change the label	Etiket değiştirilemedi
+	Could not change notifications	Bildirimler değiştirilemedi
+	Could not leave the room	Odadan ayrılınamadı
+	Could not leave the space	Alandan ayrılınamadı
+	Could not update the space	Alan güncellenemedi
+	Could not open the message actions	Mesaj işlemleri açılamadı
+	Could not send feedback	Geri bildirim gönderilemedi

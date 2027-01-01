@@ -955,6 +955,9 @@ pub enum OperationResult {
     },
     RoomMarked {
         scope: RoomScope,
+        read: bool,
+        /// Asked from the room's menu; false = the receipt the app sends on its own while the room is on screen.
+        by_user: bool,
         result: Result<(), OperationError>,
     },
     /// Candidate read markers (`m.fully_read`, own receipts); the UI keeps the newest in its loaded rows.
@@ -1292,6 +1295,22 @@ pub(crate) async fn details(
     .map_err(|_| OperationError::Transport)?
 }
 
+/// Names the request that failed in the technical log (status and error kind only, no content). A refusal of the
+/// server (4xx) is not a network fault: `Transport` is retried for as long as the room is on screen.
+#[cfg(feature = "sdk")]
+fn mark_failed(step: &str, room: &matrix_sdk::ruma::RoomId, error: &matrix_sdk::Error) -> OperationError {
+    let status = error.as_client_api_error().map(|e| e.status_code.as_u16());
+    match status {
+        Some(status) => tracing::warn!("mark as read failed: step={step} room={room} http={status} kind={:?}", error.client_api_error_kind()),
+        None => tracing::warn!("mark as read failed: step={step} room={room} cause={error}"),
+    }
+    match status {
+        Some(429) | None => OperationError::Transport,
+        Some(400..=499) => OperationError::Unavailable,
+        Some(_) => OperationError::Transport,
+    }
+}
+
 /// Read: receipts for the newest stored event, then the SDK unread flag off. Unread: the SDK unread flag on.
 #[cfg(feature = "sdk")]
 pub(crate) async fn mark_room(
@@ -1315,36 +1334,37 @@ pub(crate) async fn mark_room(
     let mut threads_failed = None;
     if read {
         use matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType;
-        let timeline = timelines
-            .get(&room)
-            .await
-            .map_err(|_| OperationError::Unavailable)?;
+        let timeline = timelines.get(&room).await.map_err(|e| {
+            tracing::warn!("mark as read failed: step=timeline room={id} cause={e:?}");
+            OperationError::Unavailable
+        })?;
         let kind = if public { ReceiptType::Read } else { ReceiptType::ReadPrivate };
         if main_only {
-            crate::threads::mark_main(&room, &timeline, public).await.map_err(|_| OperationError::Transport)?;
+            crate::threads::mark_main(&room, &timeline, public).await.map_err(|e| mark_failed("receipt", &id, &e))?;
         } else {
-            timeline.mark_as_read(kind.clone()).await.map_err(|_| OperationError::Transport)?;
+            timeline.mark_as_read(kind.clone()).await.map_err(|e| mark_failed("receipt", &id, &e))?;
             // «Mark as read» on the room reads its threads too.
             // A thread that fails does not keep the others, or the fully-read marker, unread.
             for root in crate::thread_badge::unread_roots(&room).await {
                 match timelines.thread(&room, &root).await {
                     Ok(thread) => {
-                        if thread.mark_as_read(kind.clone()).await.is_err() {
-                            threads_failed = Some(OperationError::Transport);
+                        if let Err(e) = thread.mark_as_read(kind.clone()).await {
+                            threads_failed = Some(mark_failed("thread-receipt", &id, &e));
                         }
                     }
-                    Err(_) => threads_failed = Some(OperationError::Unavailable),
+                    Err(e) => {
+                        tracing::warn!("mark as read failed: step=thread-timeline room={id} cause={e:?}");
+                        threads_failed = Some(OperationError::Unavailable);
+                    }
                 }
             }
         }
         timeline
             .mark_as_read(ReceiptType::FullyRead)
             .await
-            .map_err(|_| OperationError::Transport)?;
+            .map_err(|e| mark_failed("fully-read", &id, &e))?;
     }
-    room.set_unread_flag(!read)
-        .await
-        .map_err(|_| OperationError::Transport)?;
+    room.set_unread_flag(!read).await.map_err(|e| mark_failed("unread-flag", &id, &e))?;
     threads_failed.map_or(Ok(()), Err)
 }
 

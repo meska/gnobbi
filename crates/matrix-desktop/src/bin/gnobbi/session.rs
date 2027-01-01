@@ -202,6 +202,23 @@ impl RoomEdit {
     }
 }
 
+/// What «Retry» beside a failed action runs again.
+enum Retry {
+    Mark(matrix_domain::RoomScope, bool),
+    Leave(matrix_domain::RoomScope),
+    Feedback,
+}
+
+/// «Could not …», with the cause after it when there is one worth saying.
+fn failed(what: &str, cause: Option<&str>) -> String {
+    let what = i18n::t(what);
+    cause.map_or_else(|| what.to_owned(), |cause| format!("{what}: {cause}"))
+}
+
+fn refusal(error: matrix_engine::operations::OperationError) -> Option<&'static str> {
+    matches!(error, matrix_engine::operations::OperationError::Forbidden).then(|| i18n::t("Not allowed by the server"))
+}
+
 pub enum RoomAction {
     Mark(bool),
     Tag(&'static str),
@@ -334,8 +351,8 @@ pub struct Session {
     pub last_place: Option<crate::location::Place>,
     /// Live location: the shares of the room on screen and the user's own running one.
     pub live: crate::live_location::Shares,
-    /// `room_error` shows a failed read receipt: a later receipt that gets through clears it, errors of other operations stay.
-    receipt_error: bool,
+    /// What «Retry» beside `room_error` runs, with the line it was offered for (another line has no button).
+    room_retry: Option<(String, Retry)>,
     pub stickers: crate::stickers::Panel,
     /// The message whose picture is being fetched for the sticker editor.
     pub sticker_from: Option<EventId>,
@@ -1106,10 +1123,10 @@ impl Session {
             leave_ask: None,
             left_open: false,
             room_error: None,
+            room_retry: None,
             location_pending: false,
             last_place: None,
             live: crate::live_location::Shares::new(),
-            receipt_error: false,
             stickers: crate::stickers::Panel::load(sticker_file),
             sticker_from: None,
             still: Default::default(),
@@ -2353,6 +2370,8 @@ impl Session {
             self.parked.clear();
             self.menu = None;
             let old = self.draft_scope.take();
+            // A failure line belongs to the room it happened in.
+            if old.is_some() { self.room_error = None; }
             self.shelf.switch(&mut self.attachment, old.clone(), scope.as_ref());
             if let Some(old) = old {
                 self.drafts.insert(old, std::mem::take(&mut self.draft));
@@ -2380,7 +2399,9 @@ impl Session {
                 history_activity(&mut self.history, &mut self.windows, match &event { SendEvent::Result(r) => &r.scope, SendEvent::Notice { scope, .. } => scope });
                 // A failure before the echo (nothing queued, no row to retry from) is said above the composer.
                 match &event {
-                    SendEvent::Result(r) => if self.stickers.answered(&r.transaction_id) && r.result.is_err() { self.room_error = Some(i18n::t("Sticker not sent").into()); },
+                    SendEvent::Result(r) => if self.stickers.answered(&r.transaction_id) {
+                        if r.result.is_err() { self.room_error = Some(i18n::t("Sticker not sent").into()); } else if self.room_error.as_deref() == Some(i18n::t("Sticker not sent")) { self.room_error = None; }
+                    },
                     SendEvent::Notice { transaction_id, notice: SendNotice::Queued, .. } => self.stickers.echoed(transaction_id),
                     SendEvent::Notice { transaction_id, notice: SendNotice::Cancelled, .. } => { self.stickers.answered(transaction_id); }
                     SendEvent::Notice { .. } => {}
@@ -3148,6 +3169,32 @@ impl Session {
         self.with_phrase(peer, Some(matrix_desktop::time_fmt::presence_short(*presence)?))
     }
 
+    /// The action worked: its own failure line goes, the line of another action stays.
+    fn succeeded(&mut self, what: &str) {
+        let what = i18n::t(what).split("{cause}").next().unwrap_or_default();
+        if !what.is_empty() && self.room_error.as_deref().is_some_and(|line| line.starts_with(what)) { self.room_error = None; }
+    }
+
+    fn fail_with_retry(&mut self, line: String, retry: Retry) {
+        self.room_retry = Some((line.clone(), retry));
+        self.room_error = Some(line);
+    }
+
+    pub fn can_retry(&self) -> bool {
+        self.room_retry.as_ref().is_some_and(|(line, _)| self.room_error.as_ref() == Some(line))
+    }
+
+    pub fn retry_failed(&mut self) {
+        if !self.can_retry() { return; }
+        self.room_error = None;
+        match self.room_retry.take().map(|(_, retry)| retry) {
+            Some(Retry::Mark(scope, read)) => self.room_action(scope, RoomAction::Mark(read)),
+            Some(Retry::Leave(scope)) => self.leave_room(scope),
+            Some(Retry::Feedback) => self.send_feedback(),
+            None => {}
+        }
+    }
+
     /// The popup's Inspect goes before any command holding the slot (read marker, lookups): the menu block waits for it. The bumped command goes first in the queue.
     pub(crate) fn inspect_first(&mut self) {
         if let Some(inspect) = self.ops.take_inspection() && let Some(bumped) = self.op_pending.replace(inspect) {
@@ -3203,10 +3250,34 @@ impl Session {
     /// Tag, mode, leave and space results; `Some` (changed) when settled here.
     fn result_room_and_space(&mut self, result: &OperationResult) -> Option<bool> {
         match result {
-            OperationResult::TagsEdited { result } => { self.sidebar.tag_done(result.clone()); self.room_error = self.sidebar.tag_error().map(str::to_owned); return Some(true); }
-            OperationResult::NotificationModeSet { result, .. } => { self.sidebar.mode_done(result.clone()); self.room_error = self.sidebar.mode_error().map(str::to_owned); return Some(true); }
-            OperationResult::RoomLeft { scope, result } => { self.left_any |= result.is_ok(); if result.is_ok() { self.shared_cache.retain(|(sc, _), _| sc != scope); } self.left_open |= self.sidebar.room_left(scope, result.clone()); self.room_error = self.sidebar.leave_error(scope).map(str::to_owned); return Some(true); }
-            OperationResult::SpaceLeft { scope, result, .. } => { self.sidebar.space_left(scope, result.clone().map(drop)); self.room_error = self.sidebar.leave_error(scope).map(str::to_owned); return Some(true); }
+            OperationResult::TagsEdited { result } => {
+                self.sidebar.tag_done(result.clone());
+                match result { Ok(()) => self.succeeded("Could not change the label"), Err(_) => self.room_error = Some(failed("Could not change the label", self.sidebar.tag_error())) }
+                return Some(true);
+            }
+            OperationResult::NotificationModeSet { result, .. } => {
+                self.sidebar.mode_done(result.clone());
+                match result { Ok(()) => self.succeeded("Could not change notifications"), Err(_) => self.room_error = Some(failed("Could not change notifications", self.sidebar.mode_error())) }
+                return Some(true);
+            }
+            OperationResult::RoomLeft { scope, result } => {
+                self.left_any |= result.is_ok();
+                if result.is_ok() { self.shared_cache.retain(|(sc, _), _| sc != scope); }
+                self.left_open |= self.sidebar.room_left(scope, result.clone());
+                match self.sidebar.leave_error(scope) {
+                    Some(cause) => self.fail_with_retry(failed("Could not leave the room", Some(cause)), Retry::Leave(scope.clone())),
+                    None => self.succeeded("Could not leave the room"),
+                }
+                return Some(true);
+            }
+            OperationResult::SpaceLeft { scope, result, .. } => {
+                self.sidebar.space_left(scope, result.clone().map(drop));
+                match self.sidebar.leave_error(scope) {
+                    Some(cause) => self.room_error = Some(failed("Could not leave the space", Some(cause))),
+                    None => self.succeeded("Could not leave the space"),
+                }
+                return Some(true);
+            }
             OperationResult::SpaceDeleted { scope, result } => {
                 let name = self.sidebar.spaces().find(|r| &r.scope == scope).map_or_else(String::new, |r| r.name.clone());
                 self.space_deleting = false;
@@ -3242,27 +3313,32 @@ impl Session {
                 // The open space window reads its rooms again.
                 if let Some(v) = &self.space_view { self.op_queue.push(OperationCommand::SpaceChildren { scope: v.scope.clone() }); }
                 // From the space window's «Aggiungi (N)»: counted, the other rooms stay added.
-                if let Err(e) = result && !self.space_view.as_mut().is_some_and(|v| v.count_failed_add(space, *added)) {
-                    self.room_error = Some(i18n::t(matrix_engine::operations::space_error_line(*e)).into());
+                match result {
+                    Ok(()) => self.succeeded("Could not update the space"),
+                    Err(e) if !self.space_view.as_mut().is_some_and(|v| v.count_failed_add(space, *added)) => {
+                        use matrix_engine::operations::OperationError as E;
+                        let cause = refusal(*e).or_else(|| matches!(e, E::Unavailable | E::NotFound | E::WrongScope | E::InvalidInput).then(|| i18n::t("Space not found")));
+                        self.room_error = Some(failed("Could not update the space", cause));
+                    }
+                    Err(_) => {}
                 }
                 return Some(true);
             }
-            OperationResult::RoomMarked { scope, result: Err(e) } => {
-                // Only a network error can heal: the other errors (room not joined, wrong scope) would be retried every 2 s for ever.
-                // shortcut: fixed delay, no backoff; upgrade if a flaky network makes the 2 s retries noisy.
-                if matches!(e, matrix_engine::operations::OperationError::Transport) && self.sidebar.selected().is_some_and(|r| &r.scope == scope) {
-                    self.read_dirty = true;
-                    self.read_after = Some(std::time::Instant::now() + unread::RETRY);
+            OperationResult::RoomMarked { scope, read, by_user, result } => {
+                let what = if *read { "Could not mark as read" } else { "Could not mark as unread" };
+                match result {
+                    Ok(()) => self.succeeded(what),
+                    Err(e) => {
+                        // Only a network error can heal: the other errors (refused, room not joined) would be retried every 2 s for ever.
+                        // shortcut: fixed delay, no backoff; upgrade if a flaky network makes the 2 s retries noisy.
+                        if matches!(e, matrix_engine::operations::OperationError::Transport) && self.sidebar.selected().is_some_and(|r| &r.scope == scope) {
+                            self.read_dirty = true;
+                            self.read_after = Some(std::time::Instant::now() + unread::RETRY);
+                        }
+                        // The app's own receipt is background work: the engine logs it, the screen says nothing.
+                        if *by_user { self.fail_with_retry(failed(what, refusal(*e)), Retry::Mark(scope.clone(), *read)); }
+                    }
                 }
-                self.receipt_error = true;
-                self.room_error = Some(i18n::t("Operation failed").into());
-                return Some(true);
-            }
-            OperationResult::RoomMarked { result: Ok(_), .. } if self.receipt_error => {
-                self.receipt_error = false;
-                // Another operation may have replaced the line since: clear only the receipt's own.
-                if self.room_error.as_deref() != Some(&*i18n::t("Operation failed")) { return None; }
-                self.room_error = None;
                 return Some(true);
             }
             _ => {}
@@ -3471,8 +3547,9 @@ impl Session {
             }
             OperationResult::PinSet { result, .. } => {
                 // The list itself follows the SDK cache; only a failure needs a word.
-                if let Err(e) = result {
-                    self.room_error = Some(i18n::t(if matches!(e, matrix_engine::operations::OperationError::Forbidden) { "Not allowed by the server" } else { "Operation failed, try again" }).into());
+                match result {
+                    Ok(()) => self.succeeded("Could not change the pinned message"),
+                    Err(e) => self.room_error = Some(failed("Could not change the pinned message", refusal(*e))),
                 }
                 return Some(true);
             }
@@ -3486,7 +3563,7 @@ impl Session {
             }
             OperationResult::LocationSent { result, .. } => {
                 self.location_pending = false;
-                if result.is_err() { self.room_error = Some(i18n::t("Location not sent").into()); }
+                if result.is_err() { self.room_error = Some(i18n::t("Location not sent").into()); } else { self.succeeded("Location not sent"); }
                 return Some(true);
             }
             OperationResult::LiveShares { scope, can_share, own, shares } => {
@@ -3499,6 +3576,8 @@ impl Session {
                 if result.is_err() {
                     self.live.mine = None;
                     self.room_error = Some(i18n::t("Live location not started").into());
+                } else {
+                    self.succeeded("Live location not started");
                 }
                 return Some(true);
             }
@@ -3507,7 +3586,7 @@ impl Session {
                 // The user asked to stop: the readings end either way; the bar (from `rows`) keeps «Stop» for a failed one.
                 self.live.mine = None;
                 match result {
-                    Ok(()) => {}
+                    Ok(()) => self.succeeded("Live location not stopped: {cause}"),
                     // The engine has stopped sending; «Stop» stays on the bar to end the share in the room again.
                     Err(e) => {
                         let cause = i18n::t(if *e == matrix_engine::operations::OperationError::Forbidden { "Not allowed by the server" } else { "Operation failed, try again" });
@@ -3556,6 +3635,7 @@ impl Session {
                 match result {
                     Ok(scope) => {
                         if std::mem::take(&mut self.feedback_pending) {
+                            self.succeeded("Could not send feedback");
                             self.attach_log(scope);
                             // A line the user already typed there is theirs: keep it.
                             let slot = if self.draft_scope.as_ref() == Some(scope) { &mut self.draft } else { self.drafts.entry(scope.clone()).or_default() };
@@ -3570,7 +3650,8 @@ impl Session {
                     }
                     Err(e) if std::mem::take(&mut self.feedback_pending) => {
                         use matrix_engine::operations::OperationError as E;
-                        self.room_error = Some(i18n::t(match e { E::Unavailable | E::WrongScope | E::InvalidInput => "Feedback address not found", e => matrix_engine::operations::space_error_line(*e) }).into());
+                        let cause = refusal(*e).or_else(|| matches!(e, E::Unavailable | E::WrongScope | E::InvalidInput).then(|| i18n::t("Feedback address not found")));
+                        self.fail_with_retry(failed("Could not send feedback", cause), Retry::Feedback);
                     }
                     Err(e) => {
                         use matrix_engine::operations::OperationError as E;
@@ -9881,7 +9962,7 @@ mod leave_tests {
         s.handle_result(OperationResult::RoomLeft { scope: bots(), result: Err(OperationError::Forbidden) });
         assert!(has(&s, &bots()), "the room stays");
         assert!(!s.sidebar.is_leaving(&bots()), "and can be left again");
-        assert_eq!(s.room_error.as_deref(), Some(&*i18n::t("Not allowed by the server")));
+        assert_eq!(s.room_error, Some(failed("Could not leave the room", Some(i18n::t("Not allowed by the server")))));
         assert!(!s.left_open);
     }
 
@@ -9910,7 +9991,7 @@ mod leave_tests {
         let answer = |result| OperationResult::SpaceLeft { scope: space.clone(), is_last_owner: None, result };
         s.handle_result(answer(Err(OperationError::Forbidden)));
         assert!(!s.sidebar.is_leaving(&space), "the answer ends the wait");
-        assert_eq!(s.room_error.as_deref(), Some(&*i18n::t("Not allowed by the server")));
+        assert_eq!(s.room_error, Some(failed("Could not leave the space", Some(i18n::t("Not allowed by the server")))));
         s.leave_space(space.clone(), false);
         s.handle_result(answer(Ok(false)));
         assert!(!s.sidebar.is_leaving(&space) && s.room_error.is_none());

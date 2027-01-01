@@ -243,7 +243,6 @@ banner	Reply	პასუხი
 	No audio recorded	ხმა არ ჩაწერილა
 	Not allowed	დაუშვებელია
 	Not allowed by the server	სერვერი არ იძლევა ნებას
-	Operation failed	ოპერაცია ვერ შესრულდა
 	Operation not confirmed · Retry uses the same ID (even if you change room)	ოპერაცია არ დადასტურდა · ხელახლა ცდისას იგივე ID გამოიყენება (ოთახის შეცვლის შემთხვევაშიც)
 	Operation pending · no server confirmation	ოპერაცია მოლოდინშია · სერვერის დადასტურება არ არის
 	Operation refused or unavailable	ოპერაცია უარყოფილია ან მიუწვდომელია
@@ -896,3 +895,13 @@ tab	Join	შესვლა
 	No ignored users	იგნორირებული მომხმარებლები არ არის
 	Couldn't load ignored users	იგნორირებული მომხმარებლების ჩატვირთვა ვერ მოხერხდა
 	Couldn't unignore	იგნორირების მოხსნა ვერ მოხერხდა
+	Could not mark as read	წაკითხულად მონიშვნა ვერ მოხერხდა
+	Could not mark as unread	წაუკითხავად მონიშვნა ვერ მოხერხდა
+	Could not change the pinned message	ჩამაგრებული შეტყობინების შეცვლა ვერ მოხერხდა
+	Could not change the label	ჭდის შეცვლა ვერ მოხერხდა
+	Could not change notifications	შეტყობინებების შეცვლა ვერ მოხერხდა
+	Could not leave the room	ოთახის დატოვება ვერ მოხერხდა
+	Could not leave the space	სივრცის დატოვება ვერ მოხერხდა
+	Could not update the space	სივრცის განახლება ვერ მოხერხდა
+	Could not open the message actions	შეტყობინების მოქმედებების გახსნა ვერ მოხერხდა
+	Could not send feedback	გამოხმაურების გაგზავნა ვერ მოხერხდა

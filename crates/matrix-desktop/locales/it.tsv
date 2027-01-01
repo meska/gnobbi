@@ -316,12 +316,11 @@ banner	Reply	Risposta
 	Image replacement is not supported	Sostituzione con immagine non supportata
 	Invalid name	Nome non valido
 	Joining…	Ingresso…
-	Message not available	Messaggio non disponibile
+	Message not available	Impossibile aprire il messaggio
 	No audio recorded	Nessun audio registrato
 	Not allowed	Non consentito
 	Not allowed by the server	Non consentito dal server
 	Not found on this server	Non trovato sul server
-	Operation failed	Operazione non riuscita
 	Operation not confirmed · Retry uses the same ID (even if you change room)	Operazione non confermata · Riprova usa lo stesso ID (anche cambiando stanza)
 	Operation pending · no server confirmation	Operazione in attesa · nessuna conferma server
 	Operation refused or unavailable	Operazione rifiutata o non disponibile
@@ -331,8 +330,8 @@ banner	Reply	Risposta
 	Saving failed	Salvataggio non riuscito
 	Server unreachable	Server non raggiungibile
 	Sign-in failed	Accesso non riuscito
-	Sticker not sent	Sticker non inviato
-	Location not sent	Posizione non inviata
+	Sticker not sent	Impossibile inviare lo sticker
+	Location not sent	Impossibile inviare la posizione
 	Sending location…	Invio posizione…
 	Location not available	Posizione non disponibile
 	Location access is off: allow it in Settings	Accesso alla posizione disattivato: consentilo da Impostazioni
@@ -986,8 +985,8 @@ call	Missed	Persa
 	Stop	Interrompi
 	Stop sharing live location	Interrompi la condivisione della posizione
 	Document	Documento
-	Live location not started	Posizione in tempo reale non avviata
-	Live location not stopped: {cause}	Posizione in tempo reale non interrotta: {cause}
+	Live location not started	Impossibile avviare la posizione in tempo reale
+	Live location not stopped: {cause}	Impossibile interrompere la posizione in tempo reale: {cause}
 
 # map pick
 	Send this location	Invia questa posizione
@@ -1293,3 +1292,13 @@ emoji	Pin	Puntina
 	Next unread thread	Prossimo thread non letto
 @plural	{n} unread thread	{n} thread non letto|{n} thread non letti
 @plural	{n} mention	{n} menzione|{n} menzioni
+	Could not mark as read	Impossibile segnare come letto
+	Could not mark as unread	Impossibile segnare come non letto
+	Could not change the pinned message	Impossibile cambiare il messaggio fissato
+	Could not change the label	Impossibile cambiare l’etichetta
+	Could not change notifications	Impossibile cambiare le notifiche
+	Could not leave the room	Impossibile uscire dalla stanza
+	Could not leave the space	Impossibile uscire dallo spazio
+	Could not update the space	Impossibile aggiornare lo spazio
+	Could not open the message actions	Impossibile aprire le azioni del messaggio
+	Could not send feedback	Impossibile inviare il feedback

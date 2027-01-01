@@ -1178,3 +1178,24 @@ fn measure_first_live_round_800() {
         let _ = std::fs::remove_dir_all(&dir);
     });
 }
+
+/// A server that answers the receipt with a refusal (here 404) is not a network fault: `Transport` would be retried
+/// every 2 s for as long as the room stays open.
+#[test]
+fn a_refused_read_receipt_is_not_a_network_error() {
+    use serde_json::json;
+    let batch = json!({"next_batch": "s1", "rooms": {"join": {"!r:test": {"timeline": {"events": [
+        {"type": "m.room.message", "event_id": "$m", "sender": "@bob:test", "origin_server_ts": 5000, "content": {"msgtype": "m.text", "body": "x"}}]}}}}});
+    let url = scripted_server(vec![batch], json!({}));
+    runtime().block_on(async {
+        use matrix_sdk::{authentication::matrix::MatrixSession, store::RoomLoadSettings};
+        let client = matrix_sdk::Client::builder().homeserver_url(url).server_versions([matrix_sdk::ruma::api::MatrixVersion::V1_11]).build().await.unwrap();
+        let session: MatrixSession = serde_json::from_value(json!({"user_id": "@alice:test", "device_id": "D", "access_token": "t"})).unwrap();
+        client.matrix_auth().restore_session(session, RoomLoadSettings::default()).await.unwrap();
+        client.sync_once(Default::default()).await.unwrap();
+        let sync = RoomSync::from_client(matrix_domain::AccountId::new(1), client.clone());
+        let scope = matrix_domain::RoomScope { account_id: matrix_domain::AccountId::new(1), room_id: matrix_domain::RoomId::new("!r:test") };
+        let result = crate::operations::mark_room(&client, &sync.timelines, scope.account_id, &scope, true, true, true).await;
+        assert_eq!(result, Err(crate::operations::OperationError::Unavailable));
+    });
+}
