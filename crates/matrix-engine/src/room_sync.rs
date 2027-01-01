@@ -2606,7 +2606,7 @@ async fn cached_image(
     if !original {
         let bytes = crate::media::auto_get(tag.scope(), event)
             .or_else(|| cache.get(&key(Original)).map(|b| b.to_vec()));
-        if let Some(bytes) = bytes && let Some(mime) = crate::media_sdk::mime_of(&bytes) {
+        if let Some(bytes) = bytes && let Some(mime) = crate::media_sdk::mime_or_svg(&bytes).filter(|m| *m != crate::media_sdk::SVG_MIME) {
             match crate::media_sdk::decode_preview(bytes.clone(), mime, tag).await {
                 Ok(preview) if preview.anim.is_some() => return Ok(Some(crate::media::DownloadedPng { variant: Original, bytes, preview })),
                 Err(MediaError::Cancelled) => return Err(MediaError::Cancelled),
@@ -3255,11 +3255,15 @@ pub(crate) async fn loaded(room: &matrix_sdk::Room, timeline: &std::sync::Arc<ma
                     _ => None,
                 };
                 let at_room = message.mentions().is_some_and(|m| m.room);
-                media = media_of(msgtype).map(|mut m| {
+                media = media_of(msgtype).map(|m| as_gif(m, marked)).map(|mut m| {
                     m.album = own.as_ref().and_then(crate::sending::Album::from_content)
                         .or_else(|| event.transaction_id().and_then(|t| crate::sending::sent_album(t.as_str())));
                     m
                 });
+                // A GIF has no player, length or play badge.
+                if media.as_ref().is_some_and(|m| m.kind == crate::history::MediaKind::Image) {
+                    video = None;
+                }
                 let (body, spans, pills) = if media.is_some() {
                     caption_rich(room, msgtype, at_room).await
                 } else {
@@ -4196,6 +4200,29 @@ pub(crate) fn place(geo_uri: &str, body: &str) -> Option<(matrix_domain::Fix, St
     let body = body.trim();
     let bare = body.is_empty() || body == fix.body() || body.contains(geo_uri.trim()) || body.to_ascii_lowercase().starts_with("geo:");
     Some((fix, if bare { String::new() } else { body.to_owned() }))
+}
+
+/// A video marked as a GIF is a moving picture: drawn, fetched and saved like one, on every platform.
+fn as_gif(mut media: crate::history::Media, content: Option<&serde_json::Value>) -> crate::history::Media {
+    if media.kind == crate::history::MediaKind::Video && content.is_some_and(crate::clip::is_marked) {
+        (media.kind, media.animated) = (crate::history::MediaKind::Image, true);
+    }
+    media
+}
+
+#[cfg(test)]
+mod gif_tests {
+    #[test]
+    fn a_video_marked_as_a_gif_is_a_moving_picture() {
+        let media = || crate::history::Media { kind: crate::history::MediaKind::Video, label: "Video".into(), animated: false, encrypted: false, dims: None, album: None, thumb: None, sticker: None };
+        let content = serde_json::json!({"msgtype": "m.video", "info": {"fi.mau.gif": true, "size": 10}});
+        let got = super::as_gif(media(), Some(&content));
+        assert_eq!((got.kind, got.animated), (crate::history::MediaKind::Image, true));
+        let long = serde_json::json!({"msgtype": "m.video", "info": {"fi.mau.gif": true, "duration": 60000}});
+        for other in [Some(&long), Some(&serde_json::json!({"msgtype": "m.video"})), None] {
+            assert_eq!(super::as_gif(media(), other).kind, crate::history::MediaKind::Video);
+        }
+    }
 }
 
 /// Kind and label of an attachment message; None for every other msgtype.

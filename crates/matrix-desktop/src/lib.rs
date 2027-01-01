@@ -174,7 +174,7 @@ mod live_history;
 pub use live_history::{HistorySession, HistoryStatus, SETTLE};
 mod history;
 pub use history::{reply_label,
-    DemoEvent, DemoHistory, DemoSendState, StampMark, bubble_stamp, stamp_mark, debug_room_line, opens_message_menu,
+    DemoEvent, DemoHistory, DemoSendState, VideoFacts, StampMark, bubble_stamp, stamp_mark, debug_room_line, opens_message_menu,
 };
 pub mod big_emoji;
 pub mod emoji_catalog;

@@ -58,6 +58,9 @@ pub enum NoAnim {
 /// Sources wider than [`MAX_SIDE`] (up to [`MAX_SOURCE_SIDE`]) are shrunk while decoding, further if the frames do not fit [`MAX_BYTES`].
 #[cfg(feature = "sdk")]
 pub fn decode(data: &[u8]) -> Option<Frames> {
+    if crate::clip::is_clip(data) {
+        return crate::clip::frames(data);
+    }
     let (w, h) = image::ImageReader::new(std::io::Cursor::new(data)).with_guessed_format().ok()?.into_dimensions().ok()?;
     let fit = if w.max(h) > MAX_SIDE { SHRUNK_SIDE } else { MAX_SIDE };
     probe(data, MAX_SOURCE_SIDE, Some(fit), false).ok()

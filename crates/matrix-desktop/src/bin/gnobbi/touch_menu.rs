@@ -230,6 +230,22 @@ fn picture(s: &Session) -> Option<matrix_domain::EventId> {
     }
 }
 
+/// The selected short video, which «Add to my GIFs» takes as it is.
+fn short_video(s: &Session) -> Option<matrix_domain::EventId> {
+    match (gif_video(selected(s)?), &s.ops.selection()?.id) {
+        (true, matrix_domain::TimelineId::Server(event)) => Some(event.clone()),
+        _ => None,
+    }
+}
+
+/// A video message small and short enough to be saved as a GIF.
+fn gif_video(e: &matrix_desktop::DemoEvent) -> bool {
+    let video = e.media.as_ref().is_some_and(|m| m.kind == matrix_engine::history::MediaKind::Video);
+    // The bubble's «m:ss».
+    let seconds = e.video.as_ref().and_then(|v| v.duration.as_deref()).and_then(|d| d.split_once(':')).and_then(|(m, s)| Some(m.parse::<u64>().ok()? * 60 + s.parse::<u64>().ok()?));
+    video && matrix_engine::clip::fits(e.attachment_size, seconds.map(|s| s * 1000))
+}
+
 pub fn file(e: Option<&matrix_desktop::DemoEvent>) -> Option<(&matrix_domain::EventId, &str)> {
     let e = e?;
     if e.redacted || !e.media.as_ref().is_some_and(|m| m.kind == matrix_engine::history::MediaKind::File) { return None; }
@@ -294,6 +310,9 @@ pub fn entries(s: &Session) -> Option<(MessagePermissions, Vec<(Action, bool)>)>
     }
     if let (Some(e), true) = (e, list.contains(&Action::Sticker)) && e.media.as_ref().zip(picture(s)).is_some_and(|(m, id)| s.moving(m, &id)) {
         list.iter_mut().for_each(|a| if *a == Action::Sticker { *a = Action::Gif });
+    }
+    if short_video(s).is_some() {
+        list.insert(list.iter().position(|a| *a == Action::Delete).unwrap_or(list.len()), Action::Gif);
     }
     if reportable(s).is_some() {
         list.insert(list.iter().position(|a| *a == Action::Delete).unwrap_or(list.len()), Action::Report); // Delete stays last
@@ -548,7 +567,7 @@ pub fn apply(ctx: &egui::Context, s: &mut Session, action: Action) {
             }
         }
         Action::Sticker | Action::Gif => {
-            let id = picture(s);
+            let id = picture(s).or_else(|| short_video(s));
             let media = selected(s).and_then(|e| e.media.as_ref());
             let (animated, encrypted) = media.map_or((false, false), |m| (action == Action::Gif, m.encrypted));
             s.close_menu();
@@ -1481,6 +1500,17 @@ mod tests {
             } else {
                 s.close_menu();
             }
+        }
+    }
+
+    /// A short video offers «Add to my GIFs», a long one or a big one does not.
+    #[test]
+    fn a_short_video_offers_gifs() {
+        use matrix_engine::history::MediaKind;
+        for (duration, size, offered) in [(Some("0:04"), 1000u64, true), (None, 1000, true), (Some("0:42"), 1000, false), (Some("0:04"), 50 << 20, false)] {
+            let mut e = crate::timeline::test_media("$v", MediaKind::Video, "Video", Some(size));
+            e.video = Some(matrix_desktop::VideoFacts { duration: duration.map(Into::into), size: None });
+            assert_eq!(gif_video(&e), offered, "{duration:?} {size}");
         }
     }
 

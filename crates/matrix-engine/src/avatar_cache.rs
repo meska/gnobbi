@@ -139,7 +139,10 @@ impl AvatarCache {
             .await;
         self.active.fetch_sub(1, Ordering::SeqCst);
         let bytes = bytes.map_err(|e| is_transient(&e))?;
-        crate::media_sdk::mime_of(&bytes).ok_or(false)?;
+        // A picture, or a GIF that is a video (`clip`).
+        if !crate::clip::is_clip(&bytes) {
+            crate::media_sdk::mime_of(&bytes).ok_or(false)?;
+        }
         Ok(bytes)
     }
 }
@@ -268,9 +271,8 @@ impl crate::avatar::AvatarSource for AvatarFetcher {
     }
 }
 
-/// A sticker animated on hover is a small file; the cap is enforced while it is received. Twice the pack limit
-/// (`stickers::MAX_BYTES`, which `sticker_anim::prepare` never exceeds) leaves room for other clients' stickers.
-const ANIMATED_MAX_BYTES: usize = 2 * crate::stickers::MAX_BYTES;
+/// What is fetched to animate a sticker or a GIF, enforced while it is received: a GIF that is a video is the biggest.
+const ANIMATED_MAX_BYTES: usize = crate::clip::MAX_BYTES;
 
 /// Square thumbnails are 96 px; anything much larger is not an avatar we asked for.
 fn decode(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {

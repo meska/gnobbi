@@ -4215,6 +4215,8 @@ fn main() -> eframe::Result {
     // Linux: the optional helper decodes the first picture of a video; nothing starts until a clip needs it.
     #[cfg(target_os = "linux")]
     matrix_engine::set_linux_decoder(matrix_desktop::linux_video_helper::poster);
+    #[cfg(target_os = "linux")]
+    matrix_engine::clip::set_linux_decoder(matrix_desktop::linux_video_playback::clip_pictures);
     // iOS: stderr goes nowhere, so `log` goes to os_log (Console / `log stream`) and stderr is piped into it line by line.
     // Android is the same: stderr (panics included) goes to logcat through the `log` logger set up in android_main.
     #[cfg(any(target_os = "ios", target_os = "android"))]

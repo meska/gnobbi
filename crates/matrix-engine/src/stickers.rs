@@ -324,6 +324,25 @@ mod sdk {
         last
     }
 
+    /// The `m.video` of a GIF that is a video; `None` for a picture.
+    pub fn video_content_of(sticker: &Sticker) -> Option<Result<Value, OperationError>> {
+        let mime = sticker.mimetype.as_deref().filter(|m| crate::clip::is_video_mime(Some(m)))?;
+        Some(content_of(sticker).map(|_| {
+            let mut info = Map::new();
+            info.insert("mimetype".into(), mime.into());
+            for (key, value) in [("w", sticker.width), ("h", sticker.height), ("size", sticker.size)] {
+                if let Some(v) = value {
+                    info.insert(key.into(), v.into());
+                }
+            }
+            for mark in crate::clip::MARKS {
+                info.insert(mark.into(), true.into());
+            }
+            let ext = if mime == "video/quicktime" { "mov" } else { "mp4" };
+            json!({"msgtype": "m.video", "body": format!("{}.{ext}", sticker.body), "url": sticker.url, "info": info})
+        }))
+    }
+
     /// `m.sticker` content with the plain `url` only.
     pub fn content_of(sticker: &Sticker) -> Result<StickerEventContent, OperationError> {
         let url = OwnedMxcUri::from(sticker.url.as_str());
@@ -409,6 +428,13 @@ mod sdk {
             }
             _ => Ok(None),
         }
+    }
+
+    /// A video of a message as it goes into the GIF pack: silent. `None` keeps the sender's mxc (already so, unencrypted).
+    fn silenced(bytes: &[u8], encrypted: bool) -> Result<Option<Reupload>, OperationError> {
+        use crate::clip::Refused;
+        let clip = crate::clip::prepare(bytes).map_err(|e| if e == Refused::Unusable { OperationError::Unsupported } else { OperationError::TooLarge })?;
+        Ok((encrypted || clip.bytes != bytes).then_some(Reupload { mime: clip.mimetype, size: Some((clip.width, clip.height)), bytes: clip.bytes }))
     }
 
     fn split(pack: &str) -> Result<(OwnedRoomId, &str), OperationError> {
@@ -720,7 +746,8 @@ mod sdk {
     pub fn original_of(event: &Value) -> Option<(Sticker, Option<matrix_sdk::ruma::events::room::EncryptedFile>)> {
         let content = event.get("content")?;
         let kind = event.get("type")?.as_str()?;
-        if kind != "m.sticker" && !(kind == "m.room.message" && content.get("msgtype")?.as_str()? == "m.image") {
+        let video = kind == "m.room.message" && content.get("msgtype")?.as_str()? == "m.video";
+        if kind != "m.sticker" && !video && !(kind == "m.room.message" && content.get("msgtype")?.as_str()? == "m.image") {
             return None;
         }
         let file = content.get("file").and_then(|f| serde_json::from_value::<matrix_sdk::ruma::events::room::EncryptedFile>(f.clone()).ok());
@@ -733,7 +760,7 @@ mod sdk {
         }
         let info = content.get("info");
         let number = |key| info.and_then(|i| i.get(key)).and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok());
-        let mimetype = info.and_then(|i| i.get("mimetype")).and_then(Value::as_str).filter(|m| m.starts_with("image/"))?.to_owned();
+        let mimetype = info.and_then(|i| i.get("mimetype")).and_then(Value::as_str).filter(|m| if video { crate::clip::is_video_mime(Some(m)) } else { m.starts_with("image/") })?.to_owned();
         let body = content.get("body").and_then(Value::as_str).unwrap_or_default();
         let name = std::path::Path::new(body).file_stem().and_then(|n| n.to_str()).unwrap_or(body);
         let shortcode = shortcode_from(name);
@@ -766,7 +793,9 @@ mod sdk {
     #[allow(clippy::too_many_arguments)]
     async fn upload(client: &matrix_sdk::Client, pack: Option<String>, default_name: &str, shortcode: String, bytes: Vec<u8>, mimetype: String, width: u32, height: u32) -> Result<(), OperationError> {
         let mime: mime_guess::mime::Mime = mimetype.parse().map_err(|_| OperationError::InvalidInput)?;
-        if bytes.len() > MAX_BYTES || mime.type_() != mime_guess::mime::IMAGE || !valid_shortcode(&shortcode) {
+        let video = crate::clip::is_video_mime(Some(&mimetype));
+        let (cap, kind) = if video { (crate::clip::MAX_BYTES, mime_guess::mime::VIDEO) } else { (MAX_BYTES, mime_guess::mime::IMAGE) };
+        if bytes.len() > cap || mime.type_() != kind || !valid_shortcode(&shortcode) {
             return Err(OperationError::InvalidInput);
         }
         let pack = own_pack(client, pack, default_name).await?;
@@ -812,7 +841,12 @@ mod sdk {
                 let (mut sticker, encrypted) = original_of(&serde_json::from_str(raw.raw().json().get()).map_err(|_| OperationError::InvalidInput)?).ok_or(OperationError::Unsupported)?;
                 let declared = sticker.size.map(|n| n as usize);
                 // A small plain file keeps its mxc untouched; an encrypted or big (or of unknown size) one is read to apply the animated-sticker rule.
-                if needs_download(declared, encrypted.is_some())? {
+                // A video is always read: its sound goes and the limits are checked on the file itself.
+                let video = crate::clip::is_video_mime(sticker.mimetype.as_deref());
+                if video && declared.is_some_and(|n| n > crate::clip::MAX_BYTES) {
+                    return Err(OperationError::TooLarge);
+                }
+                if needs_download(declared, encrypted.is_some())? || video {
                     let source = match &encrypted {
                         Some(file) => matrix_sdk::ruma::events::room::MediaSource::Encrypted(Box::new(file.clone())),
                         None => matrix_sdk::ruma::events::room::MediaSource::Plain(sticker.url.as_str().into()),
@@ -826,6 +860,9 @@ mod sdk {
                     // The bytes go in and come back: no copy of a file that can weigh 25 MiB.
                     let encrypted = encrypted.is_some();
                     let plan = tokio::task::spawn_blocking(move || {
+                        if video {
+                            return silenced(&bytes, encrypted);
+                        }
                         let prep = crate::sticker_anim::prepare(&bytes);
                         reupload(bytes, prep, encrypted)
                     })
@@ -841,7 +878,7 @@ mod sdk {
                         sticker.url = timed(async { client.media().upload(&mime, up.bytes, None).await }).await?.content_uri.to_string();
                     }
                 }
-                let pack = if gif { Some(gif_pack(client).await?) } else { pack };
+                let pack = if gif || crate::clip::is_video_mime(sticker.mimetype.as_deref()) { Some(gif_pack(client).await?) } else { pack };
                 let pack = own_pack(client, pack, &default_name).await?;
                 change_pack(client, &pack, |content| {
                     sticker.shortcode = free_shortcode(&content, &sticker.shortcode);
@@ -1402,6 +1439,26 @@ mod sdk {
             assert_eq!(prepare(2, 2, &[0; 3], false).err(), Some(OperationError::InvalidInput));
         }
 
+        /// A GIF of the pack that is a video goes out as a silent looping `m.video`, with the marks other clients read.
+        #[test]
+        fn a_video_of_the_gif_pack_is_sent_as_a_marked_m_video() {
+            let s = Sticker { mimetype: Some("video/mp4".into()), ..sticker("a") };
+            let json = video_content_of(&s).expect("a video").unwrap();
+            assert_eq!((&json["msgtype"], &json["url"], &json["info"]["mimetype"], &json["info"]["size"]), (&json!("m.video"), &json!("mxc://x/a"), &json!("video/mp4"), &json!(900)));
+            for mark in ["fi.mau.gif", "fi.mau.loop", "fi.mau.autoplay", "fi.mau.hide_controls", "fi.mau.no_audio"] {
+                assert_eq!(json["info"][mark], true, "{mark}");
+            }
+            assert!(crate::clip::is_marked(&json));
+            assert!(video_content_of(&sticker("a")).is_none(), "a picture stays an m.sticker");
+        }
+
+        #[test]
+        fn a_video_message_can_be_saved_as_a_gif() {
+            let event = json!({"type": "m.room.message", "content": {"msgtype": "m.video", "body": "Cat Jump.mp4", "url": "mxc://x/v", "info": {"mimetype": "video/mp4", "size": 10, "w": 64, "h": 48}}});
+            let (got, file) = original_of(&event).expect("a video");
+            assert_eq!((got.url.as_str(), got.mimetype.as_deref(), got.shortcode.as_str(), file.is_none()), ("mxc://x/v", Some("video/mp4"), "cat_jump", true));
+        }
+
         #[test]
         fn sticker_event_has_plain_url_and_no_file() {
             let s = sticker("a");
@@ -1419,7 +1476,7 @@ mod sdk {
 #[cfg(feature = "sdk")]
 pub use sdk::{Prepared, decode, prepare};
 #[cfg(feature = "sdk")]
-pub(crate) use sdk::{EditQueue, content_of, edit, hidden_rooms, packs, preview, room_packs};
+pub(crate) use sdk::{EditQueue, content_of, edit, hidden_rooms, packs, preview, room_packs, video_content_of};
 #[cfg(all(test, feature = "sdk"))]
 pub(crate) use sdk::forget_made;
 

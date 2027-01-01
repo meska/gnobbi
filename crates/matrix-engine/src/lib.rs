@@ -357,6 +357,8 @@ pub mod anim;
 #[cfg(feature = "sdk")]
 pub mod sticker_anim;
 #[cfg(feature = "sdk")]
+pub mod clip;
+#[cfg(feature = "sdk")]
 pub mod forward;
 #[cfg(feature = "sdk")]
 pub mod room_state;
@@ -394,7 +396,7 @@ pub use video_frame::{set_linux_decoder, PosterDecoder};
 #[cfg(windows)]
 mod mf;
 pub mod video_child;
-#[cfg(any(windows, target_os = "ios", target_os = "macos", test))]
+#[allow(dead_code)] // the turn of the pictures is for Apple and Windows; `clip` reads it everywhere
 mod video_orientation;
 #[cfg(any(windows, target_os = "ios", target_os = "macos", test))]
 #[cfg_attr(any(target_os = "ios", target_os = "macos"), allow(dead_code))] // Apple only turns, the rest is Media Foundation's

@@ -335,6 +335,10 @@ fn image_source<T>(
             MessageType::Image(image) => (svg_by_name(image.filename(), image.info.as_ref().and_then(|i| i.mimetype.clone())), image.source),
             // A file sent as a picture (another client): same pipeline, its MIME must be one we decode.
             MessageType::File(file) => (svg_by_name(file.filename(), file.info.as_ref().and_then(|i| i.mimetype.clone())), file.source),
+            // A video marked as a GIF is shown as a moving picture.
+            MessageType::Video(video) if raw.get_field::<serde_json::Value>("content").ok().flatten().is_some_and(|c| crate::clip::is_marked(&c)) => {
+                (video.info.and_then(|i| i.mimetype).or_else(|| Some("video/mp4".to_owned())), video.source)
+            }
             _ => return Err(MediaError::UnsupportedType),
         }
     };
@@ -375,7 +379,8 @@ pub(crate) async fn download_png(
             return Err(MediaError::NotFound);
         }
         let (mime, source) = image_source(event.raw())?;
-        if mime != SVG_MIME {
+        let video = crate::clip::is_video_mime(Some(&mime));
+        if mime != SVG_MIME && !video {
             format_for_mime(&mime).ok_or(MediaError::UnsupportedType)?;
         }
         let (uri, encrypted_file) = match source {
@@ -392,6 +397,7 @@ pub(crate) async fn download_png(
             crate::history::can_animate(Some(&mime))
         };
         // A server cannot thumbnail an SVG either: it is fetched whole (same automatic-download rule) and rasterised here.
+        let may_move = may_move || video;
         let animated = mime == SVG_MIME || (may_move && original_allowed);
         if may_move && !original && !original_allowed {
             tracing::warn!(target: "matrix_engine::room_sync", %event_id, "original not downloaded (limit or settings): shown still");
@@ -606,6 +612,9 @@ pub(crate) fn svg_by_name(name: &str, mime: Option<String>) -> Option<String> {
 
 /// `mime_of` that also knows an SVG (cached bytes keep no metadata): text starting with `<` and holding `<svg` early on.
 pub(crate) fn mime_or_svg(bytes: &[u8]) -> Option<&'static str> {
+    if crate::clip::is_clip(bytes) && sniff(bytes).is_none() {
+        return Some("video/mp4"); // a GIF that is a video
+    }
     mime_of(bytes).or_else(|| {
         let head = &bytes[..bytes.len().min(64 * 1024)];
         let head = head.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(head).trim_ascii_start();
@@ -728,6 +737,26 @@ async fn decode_inner(
     }
     if mime == SVG_MIME {
         return decode_svg(data, tag, limit, None).await;
+    }
+    // Only when asked for as a video: a poster decoder that hands back its MP4 is no picture.
+    if crate::clip::is_video_mime(Some(mime)) && crate::clip::is_clip(&data) {
+        let tag = tag.clone();
+        return tokio::task::spawn_blocking(move || {
+            if tag.is_cancelled() {
+                return Err(MediaError::Cancelled);
+            }
+            let anim = crate::clip::frames(&data).ok_or(MediaError::InvalidImage)?;
+            Ok(Preview {
+                width: anim.width,
+                height: anim.height,
+                rgba: anim.rgba[0].clone(),
+                anim: Some(anim),
+                #[cfg(test)]
+                decoded_on: std::thread::current().id(),
+            })
+        })
+        .await
+        .map_err(|_| MediaError::Failed)?;
     }
     let tag = tag.clone();
     let format = format_for_mime(mime).ok_or(MediaError::UnsupportedType)?;

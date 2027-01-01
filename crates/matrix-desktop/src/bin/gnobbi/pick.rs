@@ -281,6 +281,15 @@ pub fn purge_in(tmp: &Path) {
     }
 }
 
+/// Deletes `file` if it is a picker's copy (iOS temp folder, Android cache), never a file of the user's: for a caller that
+/// has read it into memory.
+pub fn discard(file: &Path) {
+    let ours = file.starts_with(std::env::temp_dir()) && file.components().any(|c| c.as_os_str().to_string_lossy().starts_with("robius-file-picker-"));
+    if ours || (cfg!(target_os = "android") && file.components().any(|c| c.as_os_str() == "picked")) {
+        let _ = std::fs::remove_file(file);
+    }
+}
+
 const SHARE_DIR: &str = "gnobbi-share";
 
 /// Where files wait for the share sheet: nothing in it outlives the sheet (decrypted attachments land here).

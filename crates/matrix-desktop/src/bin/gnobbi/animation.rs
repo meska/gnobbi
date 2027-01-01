@@ -217,9 +217,11 @@ pub fn hover(key: &str) {
 /// GIF tab: `key` is painted and moves; asks for its frames if it has none yet. One ask per call (a free slot only), the
 /// next cell asks on a later frame, so none is lost; true when it asked (the caller repaints once).
 pub fn want(key: &str) -> bool {
-    if crate::mobile::reduce_motion() {
-        return false;
-    }
+    !crate::mobile::reduce_motion() && fetch(key)
+}
+
+/// As [`want`] also with «reduce motion»: for a picture that has no still but the first of its frames (a video).
+pub fn fetch(key: &str) -> bool {
     STATE.with_borrow_mut(|s| {
         // Same room rule as `step`: over the hard cap the cell stays still, asks again once there is room and the slot is free.
         let ask = s.wanted.is_none() && !s.players.contains_key(key) && fits(s, key) && s.asked.insert(key.to_owned());

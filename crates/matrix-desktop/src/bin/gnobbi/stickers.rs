@@ -156,6 +156,8 @@ pub struct Editor {
     texture: Option<egui::TextureHandle>,
     /// An animated file: uploaded as it is, played by `animation` under `ANIM_KEY`; crop and fill do not apply.
     animated: Option<AnimatedSticker>,
+    /// The pictures of a video, decoded while it was prepared (seconds of work: never on the UI thread).
+    frames: Option<matrix_engine::anim::Frames>,
     /// Why an animation was not kept (shown in the dialog).
     warning: Option<&'static str>,
     code: String,
@@ -167,17 +169,27 @@ pub struct Editor {
 }
 
 enum Loaded {
-    Animated(AnimatedSticker),
+    Animated(AnimatedSticker, Option<matrix_engine::anim::Frames>),
     Still(u32, u32, Vec<u8>, Option<&'static str>),
-    Unusable,
+    /// With the line that says why.
+    Unusable(&'static str),
 }
 
 fn load_picture(data: &[u8]) -> Loaded {
+    use matrix_engine::clip;
+    if clip::is_clip(data) {
+        let clip = match clip::prepare(data) {
+            Ok(clip) => clip,
+            Err(refused) => return Loaded::Unusable(refused.line()),
+        };
+        let Some(frames) = clip::frames(&clip.bytes) else { return Loaded::Unusable(clip::Refused::Unusable.line()) };
+        return Loaded::Animated(AnimatedSticker { bytes: clip.bytes, mimetype: clip.mimetype, width: clip.width, height: clip.height, reencoded: false }, Some(frames));
+    }
     let warning = match matrix_engine::sticker_anim::prepare(data) {
-        StickerPrep::Animated(a) => return Loaded::Animated(a),
+        StickerPrep::Animated(a) => return Loaded::Animated(a, None),
         StickerPrep::Static { warning } => warning,
     };
-    matrix_engine::stickers::decode(data).map_or(Loaded::Unusable, |(w, h, rgba)| Loaded::Still(w, h, rgba, warning))
+    matrix_engine::stickers::decode(data).map_or(Loaded::Unusable("Image cannot be used"), |(w, h, rgba)| Loaded::Still(w, h, rgba, warning))
 }
 
 const ANIM_KEY: &str = "sticker-editor";
@@ -433,13 +445,18 @@ impl Panel {
         self.edit(PackEdit::Enable { pack: id.to_owned(), on: true });
     }
 
-    /// [`Self::add_picture`] on a file (picked or pasted); too big or unreadable shows «Image cannot be used».
+    /// [`Self::add_picture`] on a file (picked or pasted); too big or unreadable shows one line. A picker's copy is deleted.
     pub fn add_file(&mut self, path: &std::path::Path) {
         let small = std::fs::metadata(path).is_ok_and(|m| m.len() <= matrix_engine::media::MAX_MEDIA_BYTES as u64);
         match small.then(|| std::fs::read(path).ok()).flatten() {
             Some(data) => self.add_picture(&data),
-            None => self.error = Some(i18n::t("Image cannot be used")),
+            None => {
+                let mut head = [0u8; 12];
+                let video = std::fs::File::open(path).and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head)).is_ok() && matrix_engine::clip::is_clip(&head);
+                self.error = Some(i18n::t(if video { "Video too large" } else { "Image cannot be used" }));
+            }
         }
+        crate::pick::discard(path);
     }
 
     /// Opens the editor on an encoded picture (a file, a pasted or inserted image). The decoding, shrinking and
@@ -468,9 +485,15 @@ impl Panel {
         let Some(done) = done else { return };
         self.loading = None;
         match done {
-            Some(Loaded::Animated(a)) => self.open_editor((a.width, a.height), Vec::new(), Some(a), None),
+            Some(Loaded::Animated(a, frames)) => {
+                self.open_editor((a.width, a.height), Vec::new(), Some(a), None);
+                if let Some(editor) = &mut self.editor {
+                    editor.frames = frames;
+                }
+            }
             Some(Loaded::Still(w, h, rgba, warning)) => self.open_editor((w, h), rgba, None, warning),
-            None | Some(Loaded::Unusable) => self.error = Some(i18n::t("Image cannot be used")),
+            Some(Loaded::Unusable(line)) => self.error = Some(i18n::t(line)),
+            None => self.error = Some(i18n::t("Image cannot be used")),
         }
     }
 
@@ -480,7 +503,7 @@ impl Panel {
 
     fn open_editor(&mut self, size: (u32, u32), rgba: Vec<u8>, animated: Option<AnimatedSticker>, warning: Option<&'static str>) {
         self.error = None;
-        self.editor = Some(Editor { size, rgba, fill: self.local.fill.unwrap_or(true), ready: None, texture: None, animated, warning, code: String::new(), edited: false, focused: false, pack: None });
+        self.editor = Some(Editor { size, rgba, fill: self.local.fill.unwrap_or(true), ready: None, texture: None, animated, frames: None, warning, code: String::new(), edited: false, focused: false, pack: None });
     }
 }
 
@@ -567,6 +590,10 @@ fn cell(ui: &mut egui::Ui, side: f32, s: &Sticker, textures: &Avatars, play: boo
             egui::Image::new(tex).paint_at(ui, egui::Rect::from_center_size(rect.center(), fit));
         }
         Some(Avatar::Missing) => {
+            // A server makes no thumbnail of a video: its pictures are asked for, still or moving.
+            if matrix_engine::clip::is_video_mime(s.mimetype.as_deref()) && crate::animation::fetch(&s.url) {
+                ui.ctx().request_repaint();
+            }
             crate::icons::paint(ui.painter(), rect.center(), Icon::Sticker, false, side * 0.4, ui.visuals().weak_text_color());
         }
         _ => drop(ui.painter().rect_filled(rect.shrink(side * 0.2), 8., ui.visuals().widgets.inactive.weak_bg_fill)),
@@ -719,6 +746,15 @@ fn section_after_save(target: Option<&str>) -> Option<Section> {
     target.map(|id| Section::Pack(id.to_owned()))
 }
 
+/// «+» of the tab: a picture for a sticker; for the GIF tab the gallery with pictures and videos.
+fn pick_new(ctx: &egui::Context, gif: bool) {
+    if gif {
+        crate::pick::start_many(ctx, i18n::t("Add GIF"), true);
+    } else {
+        crate::pick::start(ctx, i18n::t("Add sticker"), true);
+    }
+}
+
 /// The tab: `head` (the Emoji | Sticker tabs), search and the two actions on top, the grid of the chosen section, the bar of the packs fixed at the bottom.
 /// `w` is the width of the tab: `width(window)` in the popup, the whole bar in the docked drawer.
 pub fn show(ui: &mut egui::Ui, panel: &mut Panel, textures: &Avatars, t: &DesignTokens, w: f32, rows: f32, head: crate::emoji_picker::Head) {
@@ -736,8 +772,8 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, textures: &Avatars, t: &Design
     use crate::emoji_picker::{Head, Search, head as search_row};
     let spare = 2. * (slot + ui.spacing().item_spacing.x);
     let top_actions = |ui: &mut egui::Ui, manage: &mut Option<Manage>| {
-        if crate::icons::button(ui, Icon::Plus, false, i18n::t("Add sticker")).clicked() {
-            crate::pick::start(ui.ctx(), i18n::t("Add sticker"), true);
+        if crate::icons::button(ui, Icon::Plus, false, i18n::t(if gif { "Add GIF" } else { "Add sticker" })).clicked() {
+            pick_new(ui.ctx(), gif);
         }
         if crate::icons::button(ui, Icon::GearSix, false, i18n::t("Manage stickers")).clicked() {
             *manage = Some(Manage::default());
@@ -817,8 +853,8 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, textures: &Avatars, t: &Design
                 ui.add_space(side * 0.6);
                 ui.label(crate::icons::rich(Icon::Sticker, false, 40.).color(rgb(t.secondary)));
                 ui.label(RichText::new(if packs.is_empty() { i18n::t("No sticker packs") } else { i18n::t("No stickers") }).color(rgb(t.secondary)));
-                if query.is_empty() && packs.iter().all(|p| p.stickers.is_empty()) && ui.button(crate::icons::with_label(Icon::Plus, i18n::t("Add sticker"))).clicked() {
-                    crate::pick::start(ui.ctx(), i18n::t("Add sticker"), true);
+                if query.is_empty() && packs.iter().all(|p| p.stickers.is_empty()) && ui.button(crate::icons::with_label(Icon::Plus, i18n::t(if gif { "Add GIF" } else { "Add sticker" }))).clicked() {
+                    pick_new(ui.ctx(), gif);
                 }
             });
         }
@@ -956,7 +992,7 @@ fn editor(ctx: &egui::Context, panel: &mut Panel, t: &DesignTokens) {
             e.texture = None;
         }
         if e.texture.is_none() {
-            let Some(frames) = matrix_engine::anim::decode(&a.bytes) else {
+            let Some(frames) = e.frames.take().or_else(|| matrix_engine::anim::decode(&a.bytes)) else {
                 // Not retried every frame, and «Save» is not left on a broken preview.
                 panel.editor = None;
                 panel.error = Some(i18n::t("Image cannot be used"));
@@ -1262,12 +1298,24 @@ pub fn windows(ctx: &egui::Context, panel: &mut Panel, textures: &Avatars, t: &D
     if let Some(path) = crate::pick::done(i18n::t("Add sticker")) {
         panel.add_file(&path);
     }
+    let picked = crate::pick::done_many(i18n::t("Add GIF"));
+    if let Some(path) = picked.first() {
+        panel.add_file(path);
+    }
+    // One GIF at a time: the other chosen copies are not kept.
+    picked.iter().skip(1).for_each(|p| crate::pick::discard(p));
     manage(ctx, panel, textures, t);
     link_sheet(ctx, panel, textures, t);
     editor(ctx, panel, t);
     if panel.loading.is_some() {
         egui::Area::new(egui::Id::new(LOADING_ID)).order(egui::Order::Foreground).anchor(egui::Align2::CENTER_CENTER, [0., 0.]).show(ctx, |ui| {
-            egui::Frame::popup(ui.style()).show(ui, |ui| ui.spinner());
+            egui::Frame::popup(ui.style()).show(ui, |ui| ui.horizontal(|ui| {
+                ui.spinner();
+                // The thread finishes on its own and its answer goes nowhere: nothing was written.
+                if crate::info::close_icon(ui, i18n::t("Cancel")).clicked() {
+                    panel.loading = None;
+                }
+            }));
         });
     }
     // An error with no surface of its own (a failed pick or save after the windows closed) still has to be seen.
@@ -1402,6 +1450,32 @@ mod tests {
         assert_eq!(run("hello".into()), (false, 1));
         assert_eq!(run(dir.join("nope.png").to_string_lossy().into_owned()), (false, 1));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A video picked for the GIF pack stays a video, silent; the picker's copy is removed, the user's own file is not.
+    #[test]
+    fn a_picked_video_becomes_a_gif_and_the_picker_copy_is_removed() {
+        let fixture = include_bytes!("../../../../matrix-engine/tests/fixtures/gif_sound.mp4");
+        let copy = std::env::temp_dir().join(format!("robius-file-picker-test-{}", std::process::id()));
+        let own = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(&copy).unwrap();
+        for file in [copy.join("clip.mp4"), own.path().join("clip.mp4")] {
+            std::fs::write(&file, fixture).unwrap();
+            let ctx = crate::icons::test_context();
+            let mut panel = Panel::default();
+            panel.add_file(&file);
+            while panel.loading.is_some() {
+                panel.poll_loading(&ctx);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert_eq!(panel.error, None);
+            let kept = panel.editor.as_ref().and_then(|e| e.animated.as_ref()).expect("the editor of a moving picture");
+            assert_eq!((kept.mimetype, kept.width, kept.height), ("video/mp4", 64, 48));
+            assert!(!kept.bytes.windows(4).any(|w| w == b"soun"), "no sound is uploaded");
+        }
+        assert!(!copy.join("clip.mp4").exists(), "no plaintext copy stays");
+        assert!(own.path().join("clip.mp4").exists());
+        let _ = std::fs::remove_dir_all(copy);
     }
 
     fn room(id: &str, account: u64) -> matrix_domain::RoomScope {
@@ -2031,8 +2105,8 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         panel.loading = Some(rx);
         panel.add_picture(b"second");
-        tx.send(Loaded::Unusable).unwrap();
-        assert!(matches!(panel.loading.as_ref().unwrap().try_recv(), Ok(Loaded::Unusable)), "the receiver is still the first one");
+        tx.send(Loaded::Unusable("x")).unwrap();
+        assert!(matches!(panel.loading.as_ref().unwrap().try_recv(), Ok(Loaded::Unusable(_))), "the receiver is still the first one");
         let tex = Avatars::default();
         ctx.run_ui(egui::RawInput::default(), |ui| windows(ui.ctx(), &mut panel, &tex, &t)).textures_delta.clear();
         assert!(ctx.memory(|m| m.area_rect(egui::Id::new(LOADING_ID))).is_some());

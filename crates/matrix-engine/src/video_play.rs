@@ -21,6 +21,13 @@ pub fn byte_range(len: usize, offset: i64, want: i64) -> Range<usize> {
     start..start.saturating_add(usize::try_from(want).unwrap_or(0)).min(len)
 }
 
+/// The pictures of a clip held in memory at `times` (seconds), no longer than `side` pixels, upright. Blocking: call off the
+/// main thread.
+#[cfg(any(target_os = "ios", target_os = "macos"))]
+pub(crate) fn memory_pictures(bytes: Arc<[u8]>, times: &[f64], side: usize) -> Vec<Frame> {
+    av::pictures(bytes, times, side)
+}
+
 pub struct VideoPlayer {
     #[cfg(any(target_os = "ios", target_os = "macos"))]
     av: av::Av,
@@ -181,6 +188,30 @@ mod av {
     impl Loader {
         fn new(media: Media) -> Retained<Self> {
             unsafe { msg_send![super(Self::alloc().set_ivars(media)), init] }
+        }
+    }
+
+    pub(super) fn pictures(bytes: Arc<[u8]>, times: &[f64], side: usize) -> Vec<Frame> {
+        use objc2_av_foundation::AVAssetImageGenerator;
+        use objc2_core_foundation::CGSize;
+        let ext = container(&bytes).0;
+        unsafe {
+            let Some(url) = NSURL::URLWithString(&NSString::from_str(&format!("gnobbi-memory://video/clip.{ext}"))) else { return Vec::new() };
+            let asset = AVURLAsset::URLAssetWithURL_options(&url, None);
+            let loader = Loader::new(LazyLock::new(Box::new(move || Some(bytes))));
+            // Its own queue: this thread blocks on the generator while the loader answers it.
+            let queue = DispatchQueue::new("gnobbi.clip", None);
+            asset.resourceLoader().setDelegate_queue(Some(ProtocolObject::from_ref(&*loader)), Some(&queue));
+            let generator = AVAssetImageGenerator::assetImageGeneratorWithAsset(&asset);
+            generator.setAppliesPreferredTrackTransform(true);
+            generator.setMaximumSize(CGSize::new(side as f64, side as f64));
+            generator.setRequestedTimeToleranceBefore(CMTime::new(1, 20));
+            generator.setRequestedTimeToleranceAfter(CMTime::new(1, 20));
+            times.iter().filter_map(|t| {
+                #[allow(deprecated)] // the async API needs a block and a runtime hop for each picture
+                let image = generator.copyCGImageAtTime_actualTime_error(CMTime::new((t * 1000.) as i64, 1000), std::ptr::null_mut()).ok()?;
+                crate::video_frame::picture_of(&image, side)
+            }).collect()
         }
     }
 

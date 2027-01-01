@@ -6,6 +6,25 @@ use std::{cell::Cell, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}, mpsc::{
 struct State { ready: bool, duration: f64, position: f64, playing: bool, ended: bool, sound: Option<bool>, error: Option<VideoError> }
 enum Command { Play, Pause, Seek(f64), Loop(bool), Mute(bool) }
 
+/// The pictures of a short clip, ten a second, for a GIF that is a video (`matrix_engine::clip`): the helper plays it
+/// once through. Blocking.
+// shortcut: takes as long as the clip (at most 10 s); a «pictures at these times» request in the helper if that is felt.
+pub fn clip_pictures(bytes: &[u8]) -> Vec<Frame> {
+    let player = LinuxPlayback::open_pictures(Backend::shared(), bytes.into());
+    player.set_looping(false);
+    player.play();
+    let (started, mut taken, mut out) = (std::time::Instant::now(), None::<std::time::Instant>, Vec::new());
+    while !player.failed() && !player.ended() && out.len() < 100 && started.elapsed() < Duration::from_secs(15) {
+        if !player.playing() { player.play(); }
+        if let Some(frame) = player.frame() && taken.is_none_or(|t| t.elapsed() >= Duration::from_millis(95)) {
+            taken = Some(std::time::Instant::now());
+            out.push(frame);
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    out
+}
+
 pub struct LinuxPlayback {
     commands: SyncSender<Command>,
     frames: Arc<Mutex<Receiver<Frame>>>,

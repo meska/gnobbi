@@ -799,7 +799,9 @@ pub(crate) fn poll_start(draft: &matrix_domain::PollDraft) -> matrix_sdk::ruma::
 #[cfg(feature = "sdk")]
 pub(crate) fn is_sticker(content: &matrix_sdk::store::SerializableEventContent, url: Option<&str>) -> bool {
     let (raw, kind) = content.clone().into_raw();
-    kind == "m.sticker" && url.is_none_or(|u| raw.get_field::<String>("url").ok().flatten().as_deref() == Some(u))
+    // A video GIF of the pack goes out as a marked `m.video` (`stickers::video_content_of`).
+    let video = || kind == "m.room.message" && serde_json::from_str(raw.json().get()).is_ok_and(|v| crate::clip::is_marked(&v));
+    (kind == "m.sticker" || video()) && url.is_none_or(|u| raw.get_field::<String>("url").ok().flatten().as_deref() == Some(u))
 }
 
 /// Put a text (or poll, or sticker) on the room's SDK send queue. The queue picks the transaction ID, keeps the message
@@ -812,14 +814,35 @@ pub(crate) async fn queue_text(
     timeline: &matrix_sdk_ui::timeline::Timeline,
     request: &SendRequest,
 ) -> Result<(matrix_sdk::ruma::OwnedTransactionId, matrix_sdk::send_queue::SendHandle), SendError> {
-    use matrix_sdk::send_queue::{LocalEchoContent, RoomSendQueueUpdate::NewLocalEvent};
     let mut updates = client.send_queue().subscribe();
+    let video = match &request.sticker {
+        Some(s) => crate::stickers::video_content_of(&s.sticker).transpose().map_err(|_| SendError::InvalidInput)?,
+        None => None,
+    };
+    if let Some(video) = video {
+        // ruma's `info` drops the GIF marks: the event goes on the queue as written.
+        let raw = matrix_sdk::ruma::serde::Raw::new(&video).map_err(|_| SendError::InvalidInput)?.cast_unchecked();
+        let handle = room.send_queue().send_raw(raw, "m.room.message".to_owned()).await.map_err(|_| SendError::Transport)?;
+        return echo_of(&mut updates, room, request, handle).await;
+    }
     let content = match (&request.sticker, &request.poll) {
         (Some(s), _) => crate::stickers::content_of(&s.sticker).map_err(|_| SendError::InvalidInput)?.into(),
         (None, Some(draft)) => poll_start(draft).into(),
         (None, None) => markdown_content(&request.body, &request.mentions).into(),
     };
     let handle = timeline.send(content).await.map_err(|_| SendError::Transport)?;
+    echo_of(&mut updates, room, request, handle).await
+}
+
+/// The transaction ID of what was just queued, read from the local echo the queue announced.
+#[cfg(feature = "sdk")]
+async fn echo_of(
+    updates: &mut tokio::sync::broadcast::Receiver<matrix_sdk::send_queue::SendQueueUpdate>,
+    room: &matrix_sdk::Room,
+    request: &SendRequest,
+    handle: matrix_sdk::send_queue::SendHandle,
+) -> Result<(matrix_sdk::ruma::OwnedTransactionId, matrix_sdk::send_queue::SendHandle), SendError> {
+    use matrix_sdk::send_queue::{LocalEchoContent, RoomSendQueueUpdate::NewLocalEvent};
     while let Ok(update) = updates.try_recv() {
         if update.room_id == room.room_id()
             && let NewLocalEvent(echo) = update.update

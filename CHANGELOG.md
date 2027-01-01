@@ -1,6 +1,7 @@
 # Changelog
 
 ## Non ancora rilasciato
+- GIF: i video brevi (MP4/MOV, fino a 10 secondi e 10 MB) si aggiungono alle GIF dalla galleria («Aggiungi GIF») o dal menu di un messaggio e restano video, senza audio né dati di posizione; nel pannello GIF e in chat girano in loop, muti, e si inviano come video marcati come GIF.
 - Video nella chat: la bolla è larga quanto l'anteprima, come per le foto, anche durante la riproduzione e prima dello scaricamento; prima con un video verticale restava un grande spazio vuoto.
 - Pannello Media: i nomi delle schede si leggono interi anche sul telefono con testo grande (se non ci stanno, le schede passano su una riga propria). Pillole, badge, orari e dimensioni dei file non sono più più piccoli del testo secondario.
 - Aggiornamento integrato (Linux AppImage, Windows portable, macOS Developer ID e APK Android distribuito direttamente): «Aggiorna» mostra una barra di download con i MB scaricati e, se è nota la dimensione totale, la percentuale. Al termine compare «Riavvia per aggiornare» (su Android «Installa aggiornamento»); in caso di errore c’è «Riprova». Nessun riavvio automatico.

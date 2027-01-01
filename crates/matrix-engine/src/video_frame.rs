@@ -41,11 +41,16 @@ fn poster(frames: impl Iterator<Item = Frame>) -> Option<Vec<u8>> {
 /// The picture scaled down to `SIDE` on its longest side (never up).
 #[cfg(any(windows, target_os = "android", target_os = "linux", all(feature = "vp8", any(target_os = "ios", target_os = "macos"))))]
 fn fit(frame: Frame) -> Frame {
+    fit_to(frame, SIDE)
+}
+
+#[cfg(any(windows, target_os = "android", target_os = "linux", all(feature = "vp8", any(target_os = "ios", target_os = "macos"))))]
+pub(crate) fn fit_to(frame: Frame, side: usize) -> Frame {
     let longest = frame.width.max(frame.height);
-    if longest <= SIDE {
+    if longest <= side {
         return frame;
     }
-    let scale = |n: usize| ((n * SIDE).div_ceil(longest)).max(1);
+    let scale = |n: usize| ((n * side).div_ceil(longest)).max(1);
     let (width, height) = (scale(frame.width), scale(frame.height));
     let Some(image) = image::RgbaImage::from_raw(frame.width as u32, frame.height as u32, frame.rgba) else { return Frame { width: 0, height: 0, rgba: Vec::new() } };
     let small = image::imageops::thumbnail(&image, width as u32, height as u32);
@@ -87,12 +92,25 @@ pub(crate) fn first_frame(file: &[u8]) -> Option<Vec<u8>> {
 // shortcut: the clip is copied into a byte[]; use NewDirectByteBuffer over the Rust bytes if a big clip runs out of memory.
 #[cfg(target_os = "android")]
 pub(crate) fn first_frame(file: &[u8]) -> Option<Vec<u8>> {
+    let mut seen = Vec::new();
+    android_pictures(file, &[100_000, 1_000_000, 2_000_000, 4_000_000], &mut |frame| {
+        let frame = fit(frame);
+        let lit = mean_light(&frame.rgba).is_some_and(|l| l >= MIN_LIGHT);
+        seen.push(frame);
+        !lit
+    });
+    poster(seen.into_iter())
+}
+
+/// The pictures at `times_us`, one by one, until `take` answers `false`.
+#[cfg(target_os = "android")]
+pub(crate) fn android_pictures(file: &[u8], times_us: &[i64], take: &mut dyn FnMut(Frame) -> bool) {
     use jni::{errors::Error, jni_sig, jni_str, objects::{JObject, JValue}, JavaVM};
 
-    let ctx = std::panic::catch_unwind(ndk_context::android_context).ok()?;
+    let Ok(ctx) = std::panic::catch_unwind(ndk_context::android_context) else { return };
     // SAFETY: the VM pointer comes from android-activity; from_raw is idempotent.
     let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) };
-    vm.attach_current_thread(|env| -> Result<Option<Vec<u8>>, Error> {
+    let _ = vm.attach_current_thread(|env| -> Result<(), Error> {
         // SAFETY: the context is a global ref owned by android-activity; JObject has no Drop and is not kept.
         let context = unsafe { JObject::from_raw(env, ctx.context().cast()) };
         // The app's classes are not visible to FindClass on a native thread: the context's class loader finds them.
@@ -103,9 +121,11 @@ pub(crate) fn first_frame(file: &[u8]) -> Option<Vec<u8>> {
         let bytes = env.byte_array_from_slice(file)?;
         let frames = env.call_static_method(&class, jni_str!("open"), jni_sig!("([B)Lnet/meskatech/gnobbi/VideoFrames;"), &[JValue::from(&bytes)])?.l()?;
         if frames.is_null() {
-            return Ok(None);
+            return Ok(());
         }
-        let png = poster([100_000i64, 1_000_000, 2_000_000, 4_000_000].into_iter().filter_map(|us| {
+        for &us in times_us {
+            // A local frame per picture: a hundred of them would fill the local reference table.
+            let picture = env.with_local_frame(8, |env| -> Result<Option<Frame>, Error> { Ok((|| {
             let rgba = env.call_method(&frames, jni_str!("at"), jni_sig!("(J)[B"), &[JValue::from(us)]).ok()?.l().ok()?;
             if rgba.is_null() {
                 return None;
@@ -114,13 +134,34 @@ pub(crate) fn first_frame(file: &[u8]) -> Option<Vec<u8>> {
             let rgba: Vec<u8> = env.convert_byte_array(&rgba).ok()?;
             let width = env.call_method(&frames, jni_str!("width"), jni_sig!("()I"), &[]).ok()?.i().ok()? as usize;
             let height = env.call_method(&frames, jni_str!("height"), jni_sig!("()I"), &[]).ok()?.i().ok()? as usize;
-            Some(fit(Frame { width, height, rgba }))
-        }));
+            Some(Frame { width, height, rgba })
+            })()) })?;
+            if picture.is_some_and(|frame| !take(frame)) {
+                break;
+            }
+        }
         let _ = env.call_method(&frames, jni_str!("close"), jni_sig!("()V"), &[]);
-        Ok(png)
-    })
-    .ok()
-    .flatten()
+        Ok(())
+    });
+}
+
+/// A decoded `CGImage` of at most `side` pixels as RGBA.
+#[cfg(any(target_os = "ios", target_os = "macos"))]
+pub(crate) fn picture_of(image: &objc2_core_graphics::CGImage, side: usize) -> Option<Frame> {
+    use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+    use objc2_core_graphics::{CGBitmapContextCreate, CGColorSpace, CGContext, CGImage};
+    let (w, h) = (CGImage::width(Some(image)), CGImage::height(Some(image)));
+    if w == 0 || h == 0 || w > side || h > side {
+        return None;
+    }
+    let mut rgba = vec![0u8; w * h * 4];
+    let space = CGColorSpace::new_device_rgb()?;
+    // premultiplied last = RGBA bytes; the frame is opaque, so premultiplying changes nothing.
+    // SAFETY: the buffer is w*h*4 bytes and outlives the context.
+    let context = unsafe { CGBitmapContextCreate(rgba.as_mut_ptr().cast(), w, h, 8, w * 4, Some(&space), 1) }?;
+    CGContext::draw_image(Some(&context), CGRect::new(CGPoint::new(0., 0.), CGSize::new(w as f64, h as f64)), Some(image));
+    drop(context);
+    Some(Frame { width: w, height: h, rgba })
 }
 
 /// AVAssetImageGenerator reads a file URL, not memory: the bytes go to a private temp file that is removed before this returns.
@@ -128,8 +169,7 @@ pub(crate) fn first_frame(file: &[u8]) -> Option<Vec<u8>> {
 #[cfg(any(target_os = "ios", target_os = "macos"))]
 pub(crate) fn first_frame(file: &[u8], dir: &std::path::Path) -> Option<Vec<u8>> {
     use objc2_av_foundation::{AVAssetImageGenerator, AVURLAsset};
-    use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-    use objc2_core_graphics::{CGBitmapContextCreate, CGColorSpace, CGContext, CGImage};
+    use objc2_core_foundation::CGSize;
     use objc2_core_media::CMTime;
     use objc2_foundation::{NSString, NSURL};
     use std::{io::Write, sync::atomic::{AtomicU64, Ordering}};
@@ -168,17 +208,7 @@ pub(crate) fn first_frame(file: &[u8], dir: &std::path::Path) -> Option<Vec<u8>>
         poster([1, 10, 20, 40].into_iter().filter_map(|tenths| {
             #[allow(deprecated)] // the async API needs a block and a runtime hop for one still
             let image = generator.copyCGImageAtTime_actualTime_error(CMTime::new(tenths, 10), std::ptr::null_mut()).ok()?;
-            let (w, h) = (CGImage::width(Some(&image)), CGImage::height(Some(&image)));
-            if w == 0 || h == 0 || w > SIDE || h > SIDE {
-                return None;
-            }
-            let mut rgba = vec![0u8; w * h * 4];
-            let space = CGColorSpace::new_device_rgb()?;
-            // premultiplied last = RGBA bytes; the frame is opaque, so premultiplying changes nothing.
-            let context = CGBitmapContextCreate(rgba.as_mut_ptr().cast(), w, h, 8, w * 4, Some(&space), 1)?;
-            CGContext::draw_image(Some(&context), CGRect::new(CGPoint::new(0., 0.), CGSize::new(w as f64, h as f64)), Some(&image));
-            drop(context);
-            Some(Frame { width: w, height: h, rgba })
+            picture_of(&image, SIDE)
         }))
     }
 }
