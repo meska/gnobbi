@@ -123,7 +123,10 @@ fn thread_list_edge_cases() {
         let _ = until(&mut sync, &mut lists, &mut list, |_| false).await;
         let rows = list.threads.iter().filter(|t| t.unread).count() as u32;
         eprintln!("AFTER-REDACT badge={} unread_rows={rows} gone_listed={}", list.unread, list.threads.iter().any(|t| t.root == gone));
-        let phantom = list.unread != rows;
+        let room_threads = sync.thread_index.unread(&client.get_room(&matrix_sdk::ruma::RoomId::parse(room_id).unwrap()).unwrap(), false).await.0;
+        eprintln!("ROOM-BADGE threads={room_threads}");
+        // One reply each in the two threads left with something unread, three in the old one.
+        let phantom = list.unread != rows || room_threads != 4;
 
         // Same in a thread already read: no counter moves with this deletion.
         room_request(&config, "alice", reqwest::Method::POST, &format!("rooms/{room_id}/receipt/m.read/{}", third.as_str()),

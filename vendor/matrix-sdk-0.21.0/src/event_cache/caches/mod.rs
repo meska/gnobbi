@@ -25,9 +25,13 @@ use matrix_sdk_base::{
     ThreadingSupport,
     event_cache::Event,
     linked_chunk::Position,
-    sync::{JoinedRoomUpdate, LeftRoomUpdate},
+    serde_helpers::{extract_redaction_target, extract_thread_root},
+    sync::{JoinedRoomUpdate, LeftRoomUpdate, Timeline},
 };
-use ruma::{OwnedEventId, RoomId, room_version_rules::RoomVersionRules};
+use ruma::{
+    OwnedEventId, RoomId,
+    room_version_rules::{RedactionRules, RoomVersionRules},
+};
 use tokio::sync::{
     OnceCell, OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock, broadcast::Sender, mpsc,
 };
@@ -338,6 +342,11 @@ impl Caches {
             own_thread_read_receipts,
         } = EphemeralEvents::from_sync(room.own_user_id(), original_ephemeral);
 
+        // Gnobbi: read before the room cache applies the redactions.
+        let redacted_thread_roots =
+            redacted_thread_roots(room, &original_timeline, &internals.room_version_rules.redaction)
+                .await?;
+
         // Room.
         {
             room.handle_joined_room_update(
@@ -376,6 +385,7 @@ impl Caches {
                     all_states.threads(),
                     all_states.room(),
                     &internals.room_version_rules.redaction,
+                    &redacted_thread_roots,
                 )
                 .await?
             };
@@ -459,6 +469,10 @@ impl Caches {
             ambiguity_changes,
         } = updates;
 
+        let redacted_thread_roots =
+            redacted_thread_roots(room, &original_timeline, &internals.room_version_rules.redaction)
+                .await?;
+
         // Room.
         {
             room.handle_left_room_update(original_timeline.clone(), ambiguity_changes).await?;
@@ -483,6 +497,7 @@ impl Caches {
                     all_caches_states.threads(),
                     all_caches_states.room(),
                     &internals.room_version_rules.redaction,
+                    &redacted_thread_roots,
                 )
                 .await?
             };
@@ -586,6 +601,24 @@ impl Caches {
 
         Ok(events.into_iter())
     }
+}
+
+/// Gnobbi: the thread of each stored event the redactions of `timeline` point at.
+async fn redacted_thread_roots(
+    room: &room::RoomEventCache,
+    timeline: &Timeline,
+    rules: &RedactionRules,
+) -> Result<HashMap<OwnedEventId, OwnedEventId>> {
+    let mut roots = HashMap::new();
+    for event in &timeline.events {
+        if let Some(target) = extract_redaction_target(event.raw(), rules)
+            && let Some(stored) = room.find_event(&target).await?
+            && let Some(root) = extract_thread_root(stored.raw())
+        {
+            roots.insert(target, root);
+        }
+    }
+    Ok(roots)
 }
 
 /// A diff update for an event cache timeline represented as a vector.

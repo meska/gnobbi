@@ -198,6 +198,160 @@ diff -ruN a/src/error.rs b/src/error.rs
      /// Error at the HTTP layer.
      #[error(transparent)]
      Reqwest(#[from] ReqwestError),
+diff -ruN a/src/event_cache/caches/aggregator.rs b/src/event_cache/caches/aggregator.rs
+--- a/src/event_cache/caches/aggregator.rs	2027-01-01 01:00:00
++++ b/src/event_cache/caches/aggregator.rs	2027-01-01 01:00:00
+@@ -45,6 +45,7 @@ pub async fn aggregate_timeline_and_read_receipts_for_threads<'sync, 'state>(
+     existing_threads: StateLockReadGuard<'state, HashMap<OwnedEventId, ThreadEventCacheState>>,
+     maybe_room: Option<StateLockReadGuard<'state, RoomEventCacheState>>,
+     redaction_rules: &'sync RedactionRules,
++    redacted_thread_roots: &HashMap<OwnedEventId, OwnedEventId>,
+ ) -> Result<HashMap<OwnedEventId, (Timeline, MaybeReceiptEventContent)>> {
+     let mut new_events_by_thread = HashMap::new();
+
+@@ -142,41 +143,25 @@ pub async fn aggregate_timeline_and_read_receipts_for_threads<'sync, 'state>(
+                         .push(event.clone());
+                 }
+                 // Otherwise, this event might be a redaction that applies to a thread.
+-                else if let Some(redaction_target) =
+-                    extract_redaction_target(event.raw(), redaction_rules)
+-                    && match &maybe_room {
+-                        Some(room) => room.find_event(&redaction_target).await?.is_some(),
+-                        None => false,
+-                    }
++                else if let Some(target) = extract_redaction_target(event.raw(), redaction_rules)
++                    // Gnobbi: the room cache has already redacted the target, which lost its
++                    // relation: its thread comes from before that, or from this same batch.
++                    && let Some(thread_root) = redacted_thread_roots
++                        .get(&target)
++                        .cloned()
++                        .or_else(|| {
++                            let earlier = &timeline.events[..nth];
++                            let target = earlier.iter().find(|e| e.event_id() == Some(&target))?;
++                            extract_thread_root(target.raw())
++                        })
++                        .or_else(|| existing_threads.contains_key(&target).then_some(target))
+                 {
+-                    // The redacted event exists (in the room, because it
+-                    // contains _all_ the events) **but** the event has been
+-                    // redacted (in the room). It's no more possible to extract
+-                    // its thread root (because this information has been
+-                    // removed).
+-                    //
+-                    // But we need to know if the event is part of a thread to
+-                    // apply the redaction in the thread too. No other choice
+-                    // than doing a full search…
+-
+-                    let mut associated_thread_root = None;
+-
+-                    for thread in existing_threads.values() {
+-                        if thread.find_event(&redaction_target).await?.is_some() {
+-                            associated_thread_root = Some(thread.thread_id.clone());
+-                            break;
+-                        }
+-                    }
+-
+-                    // We've found the thread owning the event being redacted!
+-                    if let Some(thread_root) = associated_thread_root {
+-                        new_events_by_thread
+-                            .entry(thread_root)
+-                            .or_insert_with(default_entry)
+-                            .0
+-                            .events
+-                            .push(event.clone());
+-                    }
++                    new_events_by_thread
++                        .entry(thread_root)
++                        .or_insert_with(default_entry)
++                        .0
++                        .events
++                        .push(event.clone());
+                 }
+             }
+         }
+diff -ruN a/src/event_cache/caches/mod.rs b/src/event_cache/caches/mod.rs
+--- a/src/event_cache/caches/mod.rs	2027-01-01 01:00:00
++++ b/src/event_cache/caches/mod.rs	2027-01-01 01:00:00
+@@ -25,9 +25,13 @@ use matrix_sdk_base::{
+     ThreadingSupport,
+     event_cache::Event,
+     linked_chunk::Position,
+-    sync::{JoinedRoomUpdate, LeftRoomUpdate},
++    serde_helpers::{extract_redaction_target, extract_thread_root},
++    sync::{JoinedRoomUpdate, LeftRoomUpdate, Timeline},
++};
++use ruma::{
++    OwnedEventId, RoomId,
++    room_version_rules::{RedactionRules, RoomVersionRules},
+ };
+-use ruma::{OwnedEventId, RoomId, room_version_rules::RoomVersionRules};
+ use tokio::sync::{
+     OnceCell, OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock, broadcast::Sender, mpsc,
+ };
+@@ -338,6 +342,11 @@ impl Caches {
+             own_thread_read_receipts,
+         } = EphemeralEvents::from_sync(room.own_user_id(), original_ephemeral);
+
++        // Gnobbi: read before the room cache applies the redactions.
++        let redacted_thread_roots =
++            redacted_thread_roots(room, &original_timeline, &internals.room_version_rules.redaction)
++                .await?;
++
+         // Room.
+         {
+             room.handle_joined_room_update(
+@@ -376,6 +385,7 @@ impl Caches {
+                     all_states.threads(),
+                     all_states.room(),
+                     &internals.room_version_rules.redaction,
++                    &redacted_thread_roots,
+                 )
+                 .await?
+             };
+@@ -459,6 +469,10 @@ impl Caches {
+             ambiguity_changes,
+         } = updates;
+
++        let redacted_thread_roots =
++            redacted_thread_roots(room, &original_timeline, &internals.room_version_rules.redaction)
++                .await?;
++
+         // Room.
+         {
+             room.handle_left_room_update(original_timeline.clone(), ambiguity_changes).await?;
+@@ -483,6 +497,7 @@ impl Caches {
+                     all_caches_states.threads(),
+                     all_caches_states.room(),
+                     &internals.room_version_rules.redaction,
++                    &redacted_thread_roots,
+                 )
+                 .await?
+             };
+@@ -588,6 +603,24 @@ impl Caches {
+     }
+ }
+
++/// Gnobbi: the thread of each stored event the redactions of `timeline` point at.
++async fn redacted_thread_roots(
++    room: &room::RoomEventCache,
++    timeline: &Timeline,
++    rules: &RedactionRules,
++) -> Result<HashMap<OwnedEventId, OwnedEventId>> {
++    let mut roots = HashMap::new();
++    for event in &timeline.events {
++        if let Some(target) = extract_redaction_target(event.raw(), rules)
++            && let Some(stored) = room.find_event(&target).await?
++            && let Some(root) = extract_thread_root(stored.raw())
++        {
++            roots.insert(target, root);
++        }
++    }
++    Ok(roots)
++}
++
+ /// A diff update for an event cache timeline represented as a vector.
+ #[derive(Clone, Debug)]
+ pub struct TimelineVectorDiffs {
 diff -ruN a/src/event_cache/caches/read_receipts.rs b/src/event_cache/caches/read_receipts.rs
 --- a/src/event_cache/caches/read_receipts.rs	2026-12-31 19:56:06.757935562 +0100
 +++ b/src/event_cache/caches/read_receipts.rs	2026-12-31 19:56:06.758196646 +0100
@@ -783,6 +937,30 @@ diff -ruN a/src/event_cache/caches/thread/updates.rs b/src/event_cache/caches/th
      /// Create a new [`Receiver`] of [`ThreadEventCacheUpdate`].
      pub(super) fn new_thread_receiver(&self) -> Receiver<ThreadEventCacheUpdate> {
          self.thread_sender.subscribe()
+diff -ruN a/src/event_cache/states/mod.rs b/src/event_cache/states/mod.rs
+--- a/src/event_cache/states/mod.rs	2027-01-01 01:00:00
++++ b/src/event_cache/states/mod.rs	2027-01-01 01:00:00
+@@ -420,20 +420,6 @@ impl<'state> StateLockReadGuard<'state, StateForRoom> {
+     }
+ }
+
+-impl<'state> StateLockReadGuard<'state, HashMap<OwnedEventId, ThreadEventCacheState>> {
+-    /// Project the current read lock guard onto all thread cache states via an
+-    /// iterator.
+-    pub(super) fn values(
+-        &'state self,
+-    ) -> impl Iterator<Item = StateLockReadGuard<'state, ThreadEventCacheState>> {
+-        self.state.values().map(|item| StateLockReadGuard {
+-            state: StateLockReadGuardKind::Reference(item),
+-            store: self.store.clone(),
+-            tracing_timer: None,
+-        })
+-    }
+-}
+-
+ impl<'state, S> Deref for StateLockReadGuard<'state, S> {
+     type Target = S;
+
 diff -ruN a/src/event_cache/tasks.rs b/src/event_cache/tasks.rs
 --- a/src/event_cache/tasks.rs	2026-12-28 09:40:34
 +++ b/src/event_cache/tasks.rs	2026-12-28 09:40:34

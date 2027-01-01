@@ -45,6 +45,7 @@ pub async fn aggregate_timeline_and_read_receipts_for_threads<'sync, 'state>(
     existing_threads: StateLockReadGuard<'state, HashMap<OwnedEventId, ThreadEventCacheState>>,
     maybe_room: Option<StateLockReadGuard<'state, RoomEventCacheState>>,
     redaction_rules: &'sync RedactionRules,
+    redacted_thread_roots: &HashMap<OwnedEventId, OwnedEventId>,
 ) -> Result<HashMap<OwnedEventId, (Timeline, MaybeReceiptEventContent)>> {
     let mut new_events_by_thread = HashMap::new();
 
@@ -142,41 +143,25 @@ pub async fn aggregate_timeline_and_read_receipts_for_threads<'sync, 'state>(
                         .push(event.clone());
                 }
                 // Otherwise, this event might be a redaction that applies to a thread.
-                else if let Some(redaction_target) =
-                    extract_redaction_target(event.raw(), redaction_rules)
-                    && match &maybe_room {
-                        Some(room) => room.find_event(&redaction_target).await?.is_some(),
-                        None => false,
-                    }
+                else if let Some(target) = extract_redaction_target(event.raw(), redaction_rules)
+                    // Gnobbi: the room cache has already redacted the target, which lost its
+                    // relation: its thread comes from before that, or from this same batch.
+                    && let Some(thread_root) = redacted_thread_roots
+                        .get(&target)
+                        .cloned()
+                        .or_else(|| {
+                            let earlier = &timeline.events[..nth];
+                            let target = earlier.iter().find(|e| e.event_id() == Some(&target))?;
+                            extract_thread_root(target.raw())
+                        })
+                        .or_else(|| existing_threads.contains_key(&target).then_some(target))
                 {
-                    // The redacted event exists (in the room, because it
-                    // contains _all_ the events) **but** the event has been
-                    // redacted (in the room). It's no more possible to extract
-                    // its thread root (because this information has been
-                    // removed).
-                    //
-                    // But we need to know if the event is part of a thread to
-                    // apply the redaction in the thread too. No other choice
-                    // than doing a full search…
-
-                    let mut associated_thread_root = None;
-
-                    for thread in existing_threads.values() {
-                        if thread.find_event(&redaction_target).await?.is_some() {
-                            associated_thread_root = Some(thread.thread_id.clone());
-                            break;
-                        }
-                    }
-
-                    // We've found the thread owning the event being redacted!
-                    if let Some(thread_root) = associated_thread_root {
-                        new_events_by_thread
-                            .entry(thread_root)
-                            .or_insert_with(default_entry)
-                            .0
-                            .events
-                            .push(event.clone());
-                    }
+                    new_events_by_thread
+                        .entry(thread_root)
+                        .or_insert_with(default_entry)
+                        .0
+                        .events
+                        .push(event.clone());
                 }
             }
         }
