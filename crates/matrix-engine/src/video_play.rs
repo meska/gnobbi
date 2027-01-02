@@ -51,6 +51,7 @@ impl VideoPlayer {
     pub fn seek(&self, seconds: f64) { self.mf.seek(seconds) }
     /// The pictures carry no sound yet.
     pub fn mute(&self, _muted: bool) {}
+    pub fn volume(&self, _percent: u8) {}
     pub fn silent(&self) -> bool { false }
     pub fn blind(&self) -> bool { false }
     // shortcut: the Media Foundation child still hands over the file's size; scale there if Windows proves slow.
@@ -80,6 +81,8 @@ impl VideoPlayer {
     pub fn position(&self) -> f64 { self.av.position() }
     pub fn seek(&self, seconds: f64) { self.av.seek(seconds) }
     pub fn mute(&self, muted: bool) { self.av.mute(muted) }
+    /// This player's sound only: the system volume is untouched.
+    pub fn volume(&self, percent: u8) { self.av.volume(percent) }
     /// The file has a sound that could not be taken: the pictures play without it. Known once `duration` is.
     pub fn silent(&self) -> bool { self.av.silent() }
     /// The file has pictures that cannot be shown here: its sound plays alone. Known once `duration` is.
@@ -106,6 +109,7 @@ impl VideoPlayer {
     pub fn position(&self) -> f64 { 0. }
     pub fn seek(&self, _seconds: f64) {}
     pub fn mute(&self, _muted: bool) {}
+    pub fn volume(&self, _percent: u8) {}
     pub fn silent(&self) -> bool { false }
     pub fn blind(&self) -> bool { false }
     pub fn limit(&self, _side: u32) {}
@@ -319,6 +323,7 @@ mod av {
         pub fn seek(&self, to: f64) { unsafe { self.player.seekToTime(CMTime::new((to.max(0.) * 1000.) as i64, 1000)) } }
         pub fn mute(&self, muted: bool) { unsafe { self.player.setMuted(muted) } }
         pub fn muted(&self) -> bool { unsafe { self.player.isMuted() } }
+        pub fn volume(&self, percent: u8) { unsafe { self.player.setVolume(f32::from(percent) / 100.) } }
         pub fn silent(&self) -> bool { self.silent.load(Ordering::Relaxed) }
         pub fn blind(&self) -> bool { self.blind.load(Ordering::Relaxed) }
         pub fn player_object(&self) -> Retained<AnyObject> { Retained::into_super(self.player.clone()).into_super() }

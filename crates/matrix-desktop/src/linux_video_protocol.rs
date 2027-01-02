@@ -14,13 +14,15 @@ pub enum Request<'a> {
     Loop(bool),
     Close,
     Mute(bool),
+    /// Percent of the file's own level (0..=100).
+    Volume(u8),
     /// `Open` without the file's sound: a bubble, always muted, leaves the sound server alone.
     OpenPictures(&'a [u8]),
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum OwnedRequest {
-    Hello, Poster(Vec<u8>), Open(Vec<u8>), Play, Pause, Seek(u64), Loop(bool), Close, Mute(bool), OpenPictures(Vec<u8>),
+    Hello, Poster(Vec<u8>), Open(Vec<u8>), Play, Pause, Seek(u64), Loop(bool), Close, Mute(bool), OpenPictures(Vec<u8>), Volume(u8),
 }
 
 pub fn read_request(input: &mut impl Read) -> Result<OwnedRequest, VideoError> {
@@ -43,6 +45,7 @@ pub fn read_request(input: &mut impl Read) -> Result<OwnedRequest, VideoError> {
         (7, 1) => { let mut b = [0]; input.read_exact(&mut b).map_err(|_| VideoError::BackendFault)?; match b[0] { 0 => Ok(OwnedRequest::Loop(false)), 1 => Ok(OwnedRequest::Loop(true)), _ => Err(VideoError::BackendFault) } },
         (8, 0) => Ok(OwnedRequest::Close),
         (9, 1) => { let mut b = [0]; input.read_exact(&mut b).map_err(|_| VideoError::BackendFault)?; match b[0] { 0 => Ok(OwnedRequest::Mute(false)), 1 => Ok(OwnedRequest::Mute(true)), _ => Err(VideoError::BackendFault) } },
+        (11, 1) => { let mut b = [0]; input.read_exact(&mut b).map_err(|_| VideoError::BackendFault)?; if b[0] <= 100 { Ok(OwnedRequest::Volume(b[0])) } else { Err(VideoError::BackendFault) } },
         (2 | 3 | 10, _) => Err(VideoError::InvalidMedia),
         _ => Err(VideoError::BackendFault),
     }
@@ -56,7 +59,7 @@ pub fn write_request(output: &mut impl Write, request: Request<'_>) -> Result<()
         Request::Open(b) => (3, b.len()),
         Request::OpenPictures(b) => (10, b.len()),
         Request::Play => (4, 0), Request::Pause => (5, 0), Request::Seek(_) => (6, 8),
-        Request::Loop(_) => (7, 1), Request::Close => (8, 0), Request::Mute(_) => (9, 1),
+        Request::Loop(_) => (7, 1), Request::Close => (8, 0), Request::Mute(_) => (9, 1), Request::Volume(_) => (11, 1),
     };
     let mut header = [0; 5];
     header[0] = tag;
@@ -66,6 +69,7 @@ pub fn write_request(output: &mut impl Write, request: Request<'_>) -> Result<()
         Request::Poster(bytes) | Request::Open(bytes) | Request::OpenPictures(bytes) => output.write_all(bytes),
         Request::Seek(ms) => output.write_all(&ms.to_le_bytes()),
         Request::Loop(on) | Request::Mute(on) => output.write_all(&[u8::from(on)]),
+        Request::Volume(percent) => output.write_all(&[percent]),
         _ => Ok(()),
     });
     result.map_err(|e| if e.kind() == std::io::ErrorKind::TimedOut { VideoError::Timeout } else { VideoError::BackendFault })

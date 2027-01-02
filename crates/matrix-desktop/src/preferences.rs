@@ -537,6 +537,8 @@ pub struct Preferences {
     pub link_previews: bool,
     /// The sound chosen in the video viewer (`true` = muted); `None` until the user picks one.
     pub video_viewer_muted: Option<bool>,
+    /// The volume chosen in the video viewer, percent (1..=100).
+    pub video_viewer_volume: u8,
     /// The viewer's videos cover the screen (cropped) instead of fitting inside it.
     pub video_viewer_fill: bool,
     /// Every map bubble loads its tiles by itself (off: after a tap).
@@ -619,6 +621,7 @@ impl Default for Preferences {
             message_preview: true,
             link_previews: true,
             video_viewer_muted: None,
+            video_viewer_volume: 100,
             video_viewer_fill: false,
             auto_maps: false,
             system_video: false,
@@ -813,6 +816,7 @@ impl Preferences {
             message_preview: map.get("message_preview").and_then(Value::as_bool).unwrap_or(true),
             link_previews: map.get("link_previews").and_then(Value::as_bool).unwrap_or(true),
             video_viewer_muted: map.get("video_viewer_muted").and_then(Value::as_bool),
+            video_viewer_volume: map.get("video_viewer_volume").and_then(Value::as_u64).filter(|v| (1..=100).contains(v)).map_or(100, |v| v as u8),
             video_viewer_fill: map.get("video_viewer_fill").and_then(Value::as_bool).unwrap_or(false),
             auto_maps: map.get("auto_maps").and_then(Value::as_bool).unwrap_or(false),
             system_video: map.get("system_video").and_then(Value::as_bool).unwrap_or(false),
@@ -913,7 +917,7 @@ impl Preferences {
     }
 
     fn encode(&self, map: &mut serde_json::Map<String, Value>) {
-        let body = json!({ "theme": self.theme.map_or("system", Theme::name), "accent": self.accent.map_or("system", Accent::name), "debug": self.debug, "frame_times": self.frame_times, "layout_boxes": self.layout_boxes, "origin_labels": self.origin_labels, "read_receipts": self.read_receipts, "receive_calls": self.receive_calls, "call_microphone": self.call_audio.microphone, "call_speaker": self.call_audio.speaker, "call_echo_cancellation": self.call_audio.echo_cancellation, "call_noise_suppression": self.call_audio.noise_suppression, "call_auto_gain": self.call_audio.auto_gain, "call_kbps": self.call_audio.kbps, "auto_night": self.auto_night.name(), "wallpaper": self.wallpaper.name(), "font": self.font.name(), "icon": self.icon.name(), "hide_deleted": self.hide_redacted, "show_status": self.show_status, "close_to_tray": self.close_to_tray, "notifications": self.notifications, "desktop_entry_dont_ask": self.desktop_entry_dont_ask, "update_check_enabled": self.update_check_enabled, "last_check": self.last_check, "max_build_seen": self.max_build_seen, "bad_builds": self.bad_builds, "update_base": self.update_base, "list_width": self.list_width, "message_preview": self.message_preview, "link_previews": self.link_previews, "video_viewer_muted": self.video_viewer_muted, "auto_maps": self.auto_maps, "system_video": self.system_video, "video_autoplay": self.video_autoplay, "unified_list": self.unified_list, "unified_all": self.unified_all, "thread_width": self.thread_width, "emoji_dock": self.emoji_dock, "emoji_sticker_tab": self.emoji_sticker_tab, "language": self.language.code(), "text_size": self.text_size.name(), "density": self.density.name(), "media_preview": self.media_preview.name(), "auto_download": self.auto_download.to_json(), "media_cache_mb": self.media_cache_mb, "translate_rooms": self.translate_rooms, "translate_to": self.translate_to, "translate_out": self.translate_out });
+        let body = json!({ "theme": self.theme.map_or("system", Theme::name), "accent": self.accent.map_or("system", Accent::name), "debug": self.debug, "frame_times": self.frame_times, "layout_boxes": self.layout_boxes, "origin_labels": self.origin_labels, "read_receipts": self.read_receipts, "receive_calls": self.receive_calls, "call_microphone": self.call_audio.microphone, "call_speaker": self.call_audio.speaker, "call_echo_cancellation": self.call_audio.echo_cancellation, "call_noise_suppression": self.call_audio.noise_suppression, "call_auto_gain": self.call_audio.auto_gain, "call_kbps": self.call_audio.kbps, "auto_night": self.auto_night.name(), "wallpaper": self.wallpaper.name(), "font": self.font.name(), "icon": self.icon.name(), "hide_deleted": self.hide_redacted, "show_status": self.show_status, "close_to_tray": self.close_to_tray, "notifications": self.notifications, "desktop_entry_dont_ask": self.desktop_entry_dont_ask, "update_check_enabled": self.update_check_enabled, "last_check": self.last_check, "max_build_seen": self.max_build_seen, "bad_builds": self.bad_builds, "update_base": self.update_base, "list_width": self.list_width, "message_preview": self.message_preview, "link_previews": self.link_previews, "video_viewer_muted": self.video_viewer_muted, "video_viewer_volume": self.video_viewer_volume, "auto_maps": self.auto_maps, "system_video": self.system_video, "video_autoplay": self.video_autoplay, "unified_list": self.unified_list, "unified_all": self.unified_all, "thread_width": self.thread_width, "emoji_dock": self.emoji_dock, "emoji_sticker_tab": self.emoji_sticker_tab, "language": self.language.code(), "text_size": self.text_size.name(), "density": self.density.name(), "media_preview": self.media_preview.name(), "auto_download": self.auto_download.to_json(), "media_cache_mb": self.media_cache_mb, "translate_rooms": self.translate_rooms, "translate_to": self.translate_to, "translate_out": self.translate_out });
         if let Value::Object(own) = body {
             map.extend(own);
         }

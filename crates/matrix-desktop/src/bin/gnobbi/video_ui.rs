@@ -302,6 +302,16 @@ impl VideoUi {
         self.backend.run(&mut self.logic, cmds);
     }
 
+    pub fn set_start_volume(&mut self, percent: u8) {
+        self.logic.set_start_volume(percent);
+    }
+
+    pub fn set_volume(&mut self, percent: u8) {
+        let cmds = self.logic.fullscreen_set_volume(percent);
+        if let Some(view) = self.logic.fullscreen_view() { apply_audio_session(view.muted); }
+        self.backend.run(&mut self.logic, cmds);
+    }
+
     /// The system controller shows the same player and has its own sound button: the view and the session follow it.
     #[cfg(any(target_os = "ios", test))]
     pub fn sync_muted(&mut self) {

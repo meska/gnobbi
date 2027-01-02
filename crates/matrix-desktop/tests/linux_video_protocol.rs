@@ -2,6 +2,17 @@
 use matrix_desktop::linux_video_protocol::{read_response, write_request, write_response, Request, Response, VideoError, MAX_VIDEO_BYTES};
 
 #[test]
+fn the_volume_round_trips_and_stays_within_percent() {
+    use matrix_desktop::linux_video_protocol::{read_request, OwnedRequest};
+    for percent in [0, 1, 55, 100] {
+        let mut wire = Vec::new();
+        write_request(&mut wire, Request::Volume(percent)).unwrap();
+        assert_eq!(read_request(&mut &wire[..]), Ok(OwnedRequest::Volume(percent)));
+    }
+    assert_eq!(read_request(&mut &[11, 1, 0, 0, 0, 101][..]), Err(VideoError::BackendFault));
+}
+
+#[test]
 fn typed_response_roundtrips_and_rejects_bad_frame() {
     let mut wire = Vec::new();
     let frame = Response::Frame { pts_ms: 4, width: 1, height: 1, rgba: vec![1,2,3,4] };

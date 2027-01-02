@@ -1095,6 +1095,7 @@ tab	Join	Intra
 	LiveKit connected, but no sound came back	LiveKit conexum, sed nullus sonus rediit
 	Input volume	Sonus intrans
 	Output volume	Sonus exiens
+	Volume	Sonus
 
 # ignored users
 	Privacy	Secretum

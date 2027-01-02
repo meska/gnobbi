@@ -301,3 +301,21 @@ fn the_autoplay_switch_of_a_parked_accounts_window_is_saved_and_shared() {
     assert!(matrix_desktop::Preferences::load(&a.dirs).video_autoplay);
     assert!(a.app.session.as_ref().unwrap().autoplay && a.app.parked[0].session.autoplay);
 }
+
+#[test]
+fn the_volume_chosen_is_saved_and_mute_does_not_lose_it() {
+    let mut a = Accounts::new("volume");
+    a.open(false);
+    let s = a.app.session.as_mut().unwrap();
+    s.viewer_set_volume(35);
+    let view = s.video.fullscreen().unwrap().1;
+    assert_eq!((view.muted, view.volume), (false, 35), "raising the volume of a muted video unmutes it");
+    s.viewer_toggle_mute();
+    s.viewer_toggle_mute();
+    assert_eq!(s.video.fullscreen().unwrap().1.volume, 35);
+    a.frame();
+    matrix_desktop::flush_writes();
+    assert_eq!(matrix_desktop::Preferences::load(&a.dirs).video_viewer_volume, 35);
+    a.open(true);
+    assert_eq!(a.app.parked[0].session.video.fullscreen().unwrap().1.volume, 35, "one choice for every account");
+}

@@ -4,7 +4,7 @@ use std::{cell::Cell, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}, mpsc::{
 
 #[derive(Default, Clone, Copy)]
 struct State { ready: bool, duration: f64, position: f64, playing: bool, ended: bool, sound: Option<bool>, error: Option<VideoError> }
-enum Command { Play, Pause, Seek(f64), Loop(bool), Mute(bool) }
+enum Command { Play, Pause, Seek(f64), Loop(bool), Mute(bool), Volume(u8) }
 
 /// The pictures of a short clip, ten a second, for a GIF that is a video (`matrix_engine::clip`): the helper plays it
 /// once through. Blocking.
@@ -58,6 +58,7 @@ impl LinuxPlayback {
                 session.start_playback_reader()?;
                 let mut looping = false;
                 let mut muted = true;
+                let mut volume = 100;
                 loop {
                     if worker_stop.load(Ordering::Acquire) { break; }
                     while let Ok(command) = rx.try_recv() {
@@ -69,6 +70,10 @@ impl LinuxPlayback {
                             Command::Mute(on) => {
                                 muted = on;
                                 if matches!(session.state(), SessionState::Paused | SessionState::Playing | SessionState::Ended) { session.send(Request::Mute(on))?; }
+                            }
+                            Command::Volume(percent) => {
+                                volume = percent;
+                                if matches!(session.state(), SessionState::Paused | SessionState::Playing | SessionState::Ended) { session.send(Request::Volume(percent))?; }
                             }
                             Command::Play if matches!(session.state(), SessionState::Paused | SessionState::Ended) => {
                                 session.send(Request::Play)?;
@@ -97,6 +102,7 @@ impl LinuxPlayback {
                     match session.receive_for(Duration::from_millis(20))? {
                         Some(Response::Ready(ms)) => {
                             session.send(Request::Loop(looping))?;
+                            session.send(Request::Volume(volume))?;
                             session.send(Request::Mute(muted))?;
                             let mut s = worker_state.lock().map_err(|_| VideoError::BackendFault)?; s.ready = true; s.duration = ms as f64 / 1000.;
                         }
@@ -167,6 +173,7 @@ impl Playback for LinuxPlayback {
     fn play(&self) { self.command(Command::Play); }
     fn pause(&self) { self.command(Command::Pause); }
     fn mute(&self, muted: bool) { self.command(Command::Mute(muted)); }
+    fn volume(&self, percent: u8) { self.command(Command::Volume(percent)); }
     fn has_sound(&self) -> bool { self.snapshot().sound == Some(true) }
     fn silent(&self) -> bool { self.snapshot().sound == Some(false) }
     fn set_looping(&self, on: bool) { self.command(Command::Loop(on)); }

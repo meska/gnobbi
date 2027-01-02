@@ -153,6 +153,27 @@ fn the_tone_is_heard_only_while_unmuted() {
 }
 
 #[test]
+#[ignore = "requires pulseaudio and parec"]
+fn the_volume_scales_the_tone_and_outlives_mute() {
+    let server = Server::start("volume");
+    let mut helper = Helper::open(&server.dir.0, LONG_TONE, &[]);
+    assert_eq!(helper.sound(), Some(true));
+    helper.send(Request::Volume(100));
+    helper.send(Request::Mute(false));
+    helper.send(Request::Play);
+    std::thread::sleep(Duration::from_secs(1));
+    let full = server.loudness();
+    helper.send(Request::Volume(25));
+    std::thread::sleep(Duration::from_secs(2));
+    let quarter = server.loudness();
+    assert!(quarter > full / 8 && quarter < full / 3, "{full} then {quarter}");
+    helper.send(Request::Mute(true));
+    helper.send(Request::Mute(false));
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(server.loudness() < full / 3, "unmuted at the chosen level");
+}
+
+#[test]
 #[ignore = "requires pulseaudio"]
 fn a_server_that_goes_away_leaves_the_pictures_playing() {
     let mut server = Server::start("lost");

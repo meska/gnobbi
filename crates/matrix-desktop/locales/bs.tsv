@@ -782,6 +782,7 @@ tab	Join	Pridruži
 	LiveKit connected, but no sound came back	LiveKit povezan, ali zvuk se nije vratio
 	Input volume	Ulazna jačina zvuka
 	Output volume	Izlazna jačina zvuka
+	Volume	Jačina zvuka
 
 # ignored users
 	Privacy	Privatnost

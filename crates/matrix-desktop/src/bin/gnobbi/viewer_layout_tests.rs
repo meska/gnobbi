@@ -141,7 +141,7 @@ fn playing_controls_do_not_overlap_counter() {
                 let items = items();
                 let mut v = Viewer::new(items[1].id.clone(), true, "video".into());
                 v.apple_controls = true;
-                v.set_video(Some((None, matrix_desktop::video_player::FullscreenView { state, muted: false, position: 2., duration: 10. })));
+                v.set_video(Some((None, matrix_desktop::video_player::FullscreenView { state, muted: false, volume: 100, position: 2., duration: 10. })));
                 let mut out = None;
                 for k in 0..3 {
                     let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(size.0, size.1))), time: Some(k as f64 * 0.05), ..Default::default() };
@@ -174,7 +174,7 @@ fn player_buttons_and_seek_work_with_counter_present() {
                 let make = || {
                     let mut v = Viewer::new(items[1].id.clone(), true, "video".into());
                     v.apple_controls = true;
-                    v.set_video(Some((None, matrix_desktop::video_player::FullscreenView { state, muted: false, position: 2., duration: 10. })));
+                    v.set_video(Some((None, matrix_desktop::video_player::FullscreenView { state, muted: false, volume: 100, position: 2., duration: 10. })));
                     v
                 };
                 for (label, expected) in [(if state == PlayerState::Playing { "Pause" } else { "Play" }, Control::TogglePlay), ("Mute", Control::ToggleMute)] {
@@ -280,7 +280,7 @@ impl Phone {
 
     fn playing(mut self) -> Self {
         self.v.apple_controls = true;
-        self.v.set_video(Some((None, matrix_desktop::video_player::FullscreenView { state: PlayerState::Playing, muted: false, position: 2., duration: 10. })));
+        self.v.set_video(Some((None, matrix_desktop::video_player::FullscreenView { state: PlayerState::Playing, muted: false, volume: 100, position: 2., duration: 10. })));
         self.frame(vec![]);
         self
     }
@@ -432,7 +432,7 @@ fn a_tap_hides_the_controls_of_a_sideways_phone_and_the_next_one_brings_them_bac
 #[test]
 fn a_paused_video_still_resumes_from_the_play_disc_sideways() {
     let mut p = Phone::new(WIDE, 1, [1600, 900]).playing();
-    p.v.set_video(Some((None, matrix_desktop::video_player::FullscreenView { state: PlayerState::Paused, muted: false, position: 2., duration: 10. })));
+    p.v.set_video(Some((None, matrix_desktop::video_player::FullscreenView { state: PlayerState::Paused, muted: false, volume: 100, position: 2., duration: 10. })));
     p.frame(vec![]);
     let at = pos2(437., 201.);
     let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };

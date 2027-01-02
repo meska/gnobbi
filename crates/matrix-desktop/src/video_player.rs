@@ -29,6 +29,8 @@ pub enum Op {
     Pause,
     SetMuted(bool),
     Seek(f32),
+    /// Percent of the file's own level: this player's sound only, never the system's.
+    SetVolume(u8),
     /// Stop and free the player.
     Release,
 }
@@ -76,6 +78,8 @@ pub fn audio_session(muted: bool) -> AudioSession {
 pub struct FullscreenView {
     pub state: PlayerState,
     pub muted: bool,
+    /// Percent of the file's own level (1..=100), kept while muted.
+    pub volume: u8,
     pub position: f32,
     pub duration: f32,
 }
@@ -94,6 +98,8 @@ pub struct Players {
     scrolling: bool,
     remember_errors: bool,
     start_muted: bool,
+    /// `None`: the file's own level.
+    start_volume: Option<u8>,
 }
 
 fn cmd(surface: Surface, key: &str, op: Op) -> Cmd {
@@ -119,6 +125,27 @@ impl Players {
     /// Whether the next large viewer opens muted: the caller's default, or the choice it remembers.
     pub fn set_start_muted(&mut self, on: bool) {
         self.start_muted = on;
+    }
+
+    /// The volume the next large viewer opens with.
+    pub fn set_start_volume(&mut self, percent: u8) {
+        self.start_volume = Some(percent.clamp(1, 100));
+    }
+
+    /// 0 mutes and keeps the level, so that unmuting brings it back.
+    pub fn fullscreen_set_volume(&mut self, percent: u8) -> Vec<Cmd> {
+        let Some(f) = self.fullscreen.as_mut() else { return vec![] };
+        let mut out = vec![];
+        let percent = percent.min(100);
+        if percent > 0 && percent != f.view.volume {
+            f.view.volume = percent;
+            out.push(cmd(Surface::Fullscreen, &f.key, Op::SetVolume(percent)));
+        }
+        if (percent == 0) != f.view.muted {
+            f.view.muted = percent == 0;
+            out.push(cmd(Surface::Fullscreen, &f.key, Op::SetMuted(f.view.muted)));
+        }
+        out
     }
 
     pub fn state(&self, key: &str) -> PlayerState {
@@ -269,10 +296,13 @@ impl Players {
         }
         self.fullscreen = Some(Fullscreen {
             key: key.into(),
-            view: FullscreenView { state: PlayerState::Loading, muted: self.start_muted, position: 0.0, duration: 0.0 },
+            view: FullscreenView { state: PlayerState::Loading, muted: self.start_muted, volume: self.start_volume.unwrap_or(100), position: 0.0, duration: 0.0 },
             at_end: false,
         });
         out.push(cmd(Surface::Fullscreen, key, Op::Prepare { muted: self.start_muted, looping: false }));
+        if let Some(percent) = self.start_volume.filter(|&p| p < 100) {
+            out.push(cmd(Surface::Fullscreen, key, Op::SetVolume(percent)));
+        }
         out
     }
 

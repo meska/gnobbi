@@ -29,6 +29,9 @@ mod linux {
     /// Audio codecs the helper decodes; anything else plays without sound.
     const AUDIO: [&str; 5] = ["audio/mpeg", "audio/x-opus", "audio/x-vorbis", "audio/x-flac", "audio/x-raw"];
 
+    /// The element of the audio branch that holds the chosen volume.
+    const GAIN: &str = "gain";
+
     #[derive(Default)]
     struct Audio {
         /// The file has an audio track, played or not.
@@ -72,10 +75,11 @@ mod linux {
 
     fn attach_audio(pipeline: &gst::Pipeline, pad: &gst::Pad, sink: gst::Element) -> Option<gst::Element> {
         let make = |name| gst::ElementFactory::make(name).build().ok();
-        let (Some(queue), Some(convert), Some(resample)) =
-            (make("queue"), make("audioconvert"), make("audioresample")) else { let _ = sink.set_state(gst::State::Null); return None };
-        // No `volume` element: what it mutes it flags as a gap, which an unsynced sink skips without waiting.
-        let chain = [&queue, &convert, &resample, &sink];
+        let (Some(queue), Some(convert), Some(resample), Ok(gain)) =
+            (make("queue"), make("audioconvert"), make("audioresample"), gst::ElementFactory::make("volume").name(GAIN).build()) else { let _ = sink.set_state(gst::State::Null); return None };
+        // `gain` scales the samples only, so no server can turn it into the device's volume. Never muted or zero: what a
+        // `volume` element silences it flags as a gap, which an unsynced sink skips without waiting (mute is the sink's).
+        let chain = [&queue, &convert, &gain, &resample, &sink];
         pipeline.add_many(chain).ok()?;
         gst::Element::link_many(chain).ok()?;
         for element in chain.iter().rev() { element.sync_state_with_parent().ok()?; }
@@ -332,6 +336,7 @@ mod linux {
                     }
                     OwnedRequest::Loop(on) => looping = on,
                     OwnedRequest::Mute(on) => if let Some(speaker) = &speaker { speaker.set_property("mute", on); },
+                    OwnedRequest::Volume(percent) => if let Some(gain) = pipeline.0.by_name(GAIN) { gain.set_property("volume", f64::from(percent.max(1)) / 100.); },
                     OwnedRequest::Close => return Ok(()),
                     _ => return Err(VideoError::BackendFault),
                 }

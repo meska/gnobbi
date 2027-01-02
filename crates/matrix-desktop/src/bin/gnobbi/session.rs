@@ -534,6 +534,9 @@ pub struct Session {
     video_failed: std::collections::HashMap<String, bool>,
     /// `Preferences::video_viewer_muted`, mirrored by [`Session::sync_viewer_muted`].
     viewer_muted: Option<bool>,
+    /// `Preferences::video_viewer_volume`, mirrored by [`Session::sync_viewer_volume`].
+    viewer_volume: u8,
+    viewer_volume_unsaved: bool,
     /// The user changed it in the viewer and the preference does not know yet.
     viewer_muted_unsaved: bool,
     /// `Preferences::video_autoplay`, mirrored by [`Session::sync_autoplay`].
@@ -974,6 +977,8 @@ impl Session {
             video_wanted: None,
             video_failed: Default::default(),
             viewer_muted: None,
+            viewer_volume: 100,
+            viewer_volume_unsaved: false,
             viewer_muted_unsaved: false,
             autoplay: false,
             autoplay_changed: None,
@@ -4995,6 +5000,25 @@ impl Session {
         chosen
     }
 
+    /// Like `sync_viewer_muted`, for `Preferences::video_viewer_volume`.
+    pub fn sync_viewer_volume(&mut self, preference: &mut u8) -> bool {
+        let chosen = std::mem::take(&mut self.viewer_volume_unsaved);
+        if chosen { *preference = self.viewer_volume; } else { self.viewer_volume = *preference; }
+        self.video.set_start_volume(self.viewer_volume);
+        chosen
+    }
+
+    /// The slider: 0 mutes, anything else is the level to remember (and unmutes).
+    fn viewer_set_volume(&mut self, percent: u8) {
+        let before = self.viewer_muted_now();
+        self.video.set_volume(percent);
+        self.keep_sound_choice(before);
+        if let Some(volume) = self.video.fullscreen().map(|(_, view)| view.volume) && volume != self.viewer_volume {
+            (self.viewer_volume, self.viewer_volume_unsaved) = (volume, true);
+            self.video.set_start_volume(volume);
+        }
+    }
+
     fn viewer_toggle_mute(&mut self) {
         let before = self.viewer_muted_now();
         self.video.toggle_mute();
@@ -5376,6 +5400,7 @@ impl Session {
             match control {
                 crate::viewer::Control::TogglePlay => self.video.toggle_play(),
                 crate::viewer::Control::ToggleMute => self.viewer_toggle_mute(),
+                crate::viewer::Control::Volume(percent) => self.viewer_set_volume(percent),
                 crate::viewer::Control::Seek(secs) => self.video.seek(secs),
                 crate::viewer::Control::NativeFullscreen => to_native = true,
                 crate::viewer::Control::Fill(on) => {

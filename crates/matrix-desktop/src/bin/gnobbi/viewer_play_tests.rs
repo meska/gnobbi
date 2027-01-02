@@ -100,7 +100,7 @@ fn a_downloaded_file_goes_to_the_system_opener() {
 
 fn viewer_playing(state: PlayerState, muted: bool) -> Viewer {
     let mut v = Viewer::new(EventId::new("$v"), true, "clip".into());
-    v.set_video(Some((None, matrix_desktop::video_player::FullscreenView { state, muted, position: 2., duration: 10. })));
+    v.set_video(Some((None, matrix_desktop::video_player::FullscreenView { state, muted, volume: 100, position: 2., duration: 10. })));
     v
 }
 
@@ -319,7 +319,7 @@ fn a_video_heard_but_not_shown_is_never_an_empty_screen() {
         let mut v = Viewer::new(EventId::new("$v"), true, "clip".into());
         v.blind = true;
         // Playing, no poster, controls put away: the line is all there is to see.
-        v.set_video(Some((None, matrix_desktop::video_player::FullscreenView { state: PlayerState::Playing, muted: false, position: 0., duration: 1. })));
+        v.set_video(Some((None, matrix_desktop::video_player::FullscreenView { state: PlayerState::Playing, muted: false, volume: 100, position: 0., duration: 1. })));
         v.bare = true;
         let mut said = false;
         for k in 0..3 {
@@ -329,5 +329,104 @@ fn a_video_heard_but_not_shown_is_never_an_empty_screen() {
             said = out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == i18n::t("Video not supported")));
         }
         assert!(said, "{size:?}");
+    }
+}
+
+/// A desktop viewer over a playing video at 80%, muted or not, wired to the real player logic: the speaker's rect goes to
+/// `batches`, each batch is one pass. Returns what was asked, where the slider is and the sound left (muted, volume).
+fn sound_controls(muted: bool, touch: bool, batches: impl FnOnce(egui::Rect) -> Vec<Vec<Event>>) -> (Vec<Control>, Option<egui::Rect>, (bool, u8)) {
+    use matrix_desktop::video_player::{Players, Surface};
+    crate::mobile::FORCE_TOUCH.set(touch);
+    let ctx = crate::icons::test_context();
+    let tex = ctx.load_texture("volume-fixture", egui::ColorImage::filled([400, 300], egui::Color32::GRAY), Default::default());
+    let mut players = Players::new();
+    players.set_start_muted(muted);
+    players.set_start_volume(80);
+    players.open_fullscreen("$v");
+    players.loaded(Surface::Fullscreen, "$v");
+    let mut v = Viewer::new(EventId::new("$v"), true, "clip".into());
+    // One clock for the whole gesture: egui refuses time going backwards in the middle of a drag.
+    let mut time = 0.;
+    let mut frame = |v: &mut Viewer, players: &mut Players, events: Vec<Event>| {
+        v.set_video(Some((Some(tex.clone()), players.fullscreen_view().expect("open"))));
+        time += 1. / 60.;
+        let raw = egui::RawInput { time: Some(time), screen_rect: Some(egui::Rect::from_min_size(pos2(0., 0.), vec2(1280., 800.))), events, ..Default::default() };
+        ctx.run_ui(raw, |ui| { v.show(ui.ctx(), None, &[], None); }).textures_delta.clear();
+        let asked = v.take_controls();
+        for control in &asked {
+            match control {
+                Control::ToggleMute => { players.fullscreen_toggle_mute(); }
+                Control::Volume(percent) => { players.fullscreen_set_volume(*percent); }
+                other => panic!("the picture took the gesture: {other:?}"),
+            }
+        }
+        asked
+    };
+    for _ in 0..3 { frame(&mut v, &mut players, vec![]); }
+    let speaker = ctx.read_response(egui::Id::new("viewer-speaker")).expect("a speaker button").rect;
+    let mut asked = Vec::new();
+    for events in batches(speaker) {
+        for events in [events, vec![], vec![]] { asked.extend(frame(&mut v, &mut players, events)); }
+    }
+    let slider = ctx.read_response(egui::Id::new("viewer-volume")).map(|r| r.rect);
+    crate::mobile::FORCE_TOUCH.set(false);
+    let view = players.fullscreen_view().expect("open");
+    (asked, slider, (view.muted, view.volume))
+}
+
+fn button(at: egui::Pos2, pressed: bool) -> Event {
+    Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() }
+}
+
+#[test]
+fn the_volume_slider_opens_over_the_speaker_under_the_mouse_and_never_on_touch() {
+    let hover = |r: egui::Rect| vec![vec![Event::PointerMoved(r.center())]];
+    let slider = sound_controls(false, false, hover).1.expect("desktop hover shows it");
+    assert!(slider.height() >= 100. && slider.bottom() <= 800., "{slider:?}");
+    assert_eq!(sound_controls(false, false, |_| vec![]).1, None, "away from the speaker there is none");
+    assert_eq!(sound_controls(false, true, hover).1, None, "a phone has its keys");
+}
+
+#[test]
+fn a_click_on_the_speaker_still_mutes_and_a_press_on_the_slider_sets_the_volume_only() {
+    let (asked, _, sound) = sound_controls(false, false, |r| vec![click(r.center())]);
+    assert_eq!((asked, sound), (vec![Control::ToggleMute], (true, 80)));
+    let (asked, _, sound) = sound_controls(true, false, |r| vec![click(r.center())]);
+    assert_eq!((asked, sound), (vec![Control::ToggleMute], (false, 80)), "unmuting brings the level back");
+    // Halfway up the slider, which stands right over the speaker.
+    let (asked, _, sound) = sound_controls(false, false, |r| vec![vec![Event::PointerMoved(r.center())], click(pos2(r.center().x, r.top() - 60.))]);
+    assert!(matches!(asked[..], [Control::Volume(v)] if (40..=60).contains(&v)), "{asked:?}");
+    assert!(!sound.0 && (40..=60).contains(&sound.1), "{sound:?}");
+}
+
+#[test]
+fn a_drag_to_the_bottom_mutes_and_leaves_the_level_it_started_from() {
+    let (asked, _, sound) = sound_controls(false, false, |r| {
+        let x = r.center().x;
+        let (mid, under) = (pos2(x, r.top() - 60.), pos2(x, r.bottom()));
+        vec![vec![Event::PointerMoved(r.center())], vec![Event::PointerMoved(mid), button(mid, true)], vec![Event::PointerMoved(pos2(x, r.top() - 20.))], vec![Event::PointerMoved(under)], vec![button(under, false)]]
+    });
+    assert_eq!(sound, (true, 80), "{asked:?}");
+}
+
+#[test]
+fn the_keyboard_reaches_the_slider_and_the_arrows_move_the_volume() {
+    use matrix_desktop::video_player::FullscreenView;
+    let ctx = crate::icons::test_context();
+    let mut v = Viewer::new(EventId::new("$v"), true, "clip".into());
+    v.set_video(Some((None, FullscreenView { state: PlayerState::Playing, muted: false, volume: 80, position: 1., duration: 5. })));
+    let size = (1280., 800.);
+    let key = |key| vec![Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }];
+    run(&mut v, None, &ctx, size, vec![]);
+    let on_slider = (0..16).any(|_| {
+        run(&mut v, None, &ctx, size, key(egui::Key::Tab));
+        ctx.memory(|m| m.has_focus(egui::Id::new("viewer-volume")))
+    });
+    assert!(on_slider, "Tab never reached the slider");
+    v.take_controls();
+    for (arrow, volume) in [(egui::Key::ArrowDown, 75), (egui::Key::ArrowUp, 85)] {
+        run(&mut v, None, &ctx, size, key(arrow));
+        assert_eq!(v.take_controls(), vec![Control::Volume(volume)]);
+        assert!(ctx.memory(|m| m.has_focus(egui::Id::new("viewer-volume"))), "the arrow stays on the slider");
     }
 }

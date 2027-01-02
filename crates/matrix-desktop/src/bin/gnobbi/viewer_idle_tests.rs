@@ -44,7 +44,7 @@ impl Rig {
     }
 
     fn state(&mut self, state: PlayerState) {
-        self.v.set_video(Some((Some(tex(&self.ctx)), FullscreenView { state, muted: true, position: 1., duration: 10. })));
+        self.v.set_video(Some((Some(tex(&self.ctx)), FullscreenView { state, muted: true, volume: 100, position: 1., duration: 10. })));
     }
 
     fn at(&mut self, secs: f64, events: Vec<Event>) -> &mut Self {

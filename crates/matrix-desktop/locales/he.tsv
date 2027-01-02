@@ -782,6 +782,7 @@ tab	Join	הצטרפות
 	LiveKit connected, but no sound came back	התחברנו ל-LiveKit, אבל שום צליל לא חזר
 	Input volume	עוצמת קלט
 	Output volume	עוצמת פלט
+	Volume	עוצמת קול
 
 # ignored users
 	Privacy	פרטיות

@@ -212,14 +212,14 @@ impl Session {
             (SessionState::Playing, Request::Pause) => SessionState::Paused,
             (SessionState::Ended, Request::Seek(_)) if self.seekable => SessionState::Paused,
             (SessionState::Paused | SessionState::Playing, Request::Seek(_)) if self.seekable => self.state,
-            (SessionState::Paused | SessionState::Playing | SessionState::Ended, Request::Loop(_) | Request::Mute(_)) => self.state,
+            (SessionState::Paused | SessionState::Playing | SessionState::Ended, Request::Loop(_) | Request::Mute(_) | Request::Volume(_)) => self.state,
             (state, Request::Close) if state != SessionState::Closed => SessionState::Closed,
             _ => return Err(VideoError::BackendFault),
         };
         let now = std::time::Instant::now();
         let starts_deadline = matches!(request, Request::Open(_) | Request::OpenPictures(_) | Request::Poster(_) | Request::Play);
         let deadline = if starts_deadline { now + self.timeout } else { self.deadline.unwrap_or(now + self.timeout) };
-        let write_deadline = if matches!(request, Request::Play | Request::Pause | Request::Seek(_) | Request::Loop(_) | Request::Mute(_) | Request::Close) {
+        let write_deadline = if matches!(request, Request::Play | Request::Pause | Request::Seek(_) | Request::Loop(_) | Request::Mute(_) | Request::Volume(_) | Request::Close) {
             deadline.min(now + std::time::Duration::from_millis(100))
         } else { deadline };
         if let Err(err) = self.write(request, write_deadline) { self.close(); return Err(err); }

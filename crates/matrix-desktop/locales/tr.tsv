@@ -782,6 +782,7 @@ tab	Join	Katıl
 	LiveKit connected, but no sound came back	LiveKit bağlandı, ancak ses geri gelmedi
 	Input volume	Giriş ses düzeyi
 	Output volume	Çıkış ses düzeyi
+	Volume	Ses düzeyi
 
 # ignored users
 	Privacy	Gizlilik

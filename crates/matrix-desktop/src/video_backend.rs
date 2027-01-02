@@ -11,6 +11,8 @@ pub trait Playback {
     fn play(&self);
     fn pause(&self);
     fn mute(&self, muted: bool);
+    /// Percent of the file's own level.
+    fn volume(&self, _percent: u8) {}
     /// What the player itself says, for players something else can mute (the iOS system controller); `None` when unknown.
     fn muted(&self) -> Option<bool> { None }
     /// The file's sound was left out (see `VideoPlayer::silent`).
@@ -43,6 +45,7 @@ impl Playback for VideoPlayer {
     fn play(&self) { VideoPlayer::play(self) }
     fn pause(&self) { VideoPlayer::pause(self) }
     fn mute(&self, muted: bool) { VideoPlayer::mute(self, muted) }
+    fn volume(&self, percent: u8) { VideoPlayer::volume(self, percent) }
     fn silent(&self) -> bool { VideoPlayer::silent(self) }
     fn blind(&self) -> bool { VideoPlayer::blind(self) }
     fn set_looping(&self, on: bool) { VideoPlayer::set_looping(self, on) }
@@ -137,6 +140,7 @@ impl Backend {
                         Op::Play => e.player.play(),
                         Op::Pause => e.player.pause(),
                         Op::SetMuted(m) => e.player.mute(m),
+                        Op::SetVolume(v) => e.player.volume(v),
                         Op::Seek(s) => {
                             e.player.seek(f64::from(s));
                             e.wait = WAIT;

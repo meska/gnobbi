@@ -325,3 +325,43 @@ fn during_a_scroll_a_video_in_view_keeps_its_player_even_when_others_outrank_it(
     p.set_scrolling(false);
     assert_eq!(p.sync(&list), vec![inline("c", Op::Release), inline("d", PREPARE_INLINE), inline("a", Op::Play), inline("b", Op::Play)]);
 }
+
+fn opened(volume: u8) -> Players {
+    let mut p = Players::new();
+    p.set_start_volume(volume);
+    p.open_fullscreen("a");
+    p
+}
+fn sound(p: &Players) -> (bool, u8) {
+    let v = p.fullscreen_view().unwrap();
+    (v.muted, v.volume)
+}
+
+#[test]
+fn the_volume_scales_the_player_and_the_next_video_opens_with_it() {
+    let mut p = opened(100);
+    assert_eq!(p.fullscreen_set_volume(40), vec![fs("a", Op::SetVolume(40))]);
+    assert_eq!(sound(&p), (false, 40));
+    assert!(p.fullscreen_set_volume(40).is_empty(), "nothing changed");
+    p.set_start_volume(40);
+    assert_eq!(p.open_fullscreen("b").last(), Some(&fs("b", Op::SetVolume(40))));
+    assert_eq!(sound(&p), (false, 40));
+}
+
+#[test]
+fn mute_and_unmute_bring_the_volume_back() {
+    let mut p = opened(30);
+    assert_eq!(p.fullscreen_toggle_mute(), vec![fs("a", Op::SetMuted(true))]);
+    assert_eq!(sound(&p), (true, 30));
+    assert_eq!(p.fullscreen_toggle_mute(), vec![fs("a", Op::SetMuted(false))]);
+    assert_eq!(sound(&p), (false, 30));
+}
+
+#[test]
+fn zero_mutes_keeping_the_level_and_raising_it_unmutes() {
+    let mut p = opened(70);
+    assert_eq!(p.fullscreen_set_volume(0), vec![fs("a", Op::SetMuted(true))]);
+    assert_eq!(sound(&p), (true, 70));
+    assert_eq!(p.fullscreen_set_volume(20), vec![fs("a", Op::SetVolume(20)), fs("a", Op::SetMuted(false))]);
+    assert_eq!(sound(&p), (false, 20));
+}

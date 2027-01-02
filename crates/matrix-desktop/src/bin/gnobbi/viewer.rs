@@ -2,7 +2,7 @@ use eframe::egui;
 use matrix_desktop::i18n;
 use matrix_domain::EventId;
 use matrix_engine::media::{MediaError, MediaFormat, Preview};
-use matrix_desktop::video_player::PlayerState;
+use matrix_desktop::video_player::{FullscreenView, PlayerState};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -38,6 +38,8 @@ static FADES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0
 const TOUCH_CONTROL: f32 = 44.;
 /// Height of the download line left when the controls are put away.
 const DOWNLOAD_LINE: f32 = 3.;
+/// The volume slider over the speaker.
+const VOLUME_HEIGHT: f32 = 128.;
 
 /// The pass in which the pointer was last on a control over the media.
 fn over_key() -> egui::Id {
@@ -244,6 +246,8 @@ type Playing = (Option<egui::TextureHandle>, matrix_desktop::video_player::Fulls
 pub enum Control {
     TogglePlay,
     ToggleMute,
+    /// The desktop slider over the speaker: percent, 0 mutes.
+    Volume(u8),
     Seek(f32),
     /// iOS: the Fullscreen icon hands the same player to AVKit.
     NativeFullscreen,
@@ -529,8 +533,16 @@ impl Viewer {
         if fill_button(ui, fill, self.fill) {
             self.controls.push(Control::Fill(!self.fill));
         }
-        if !self.no_sound && mute_button(ui, mute, view.muted) {
-            self.controls.push(Control::ToggleMute);
+        let mut slider = egui::Rect::NOTHING;
+        if !self.no_sound {
+            let (clicked, speaker) = mute_button(ui, mute, view.muted);
+            if clicked {
+                self.controls.push(Control::ToggleMute);
+            }
+            // A phone has its volume keys.
+            if !crate::mobile::touch() {
+                slider = volume_popup(ui, &speaker, view, &mut self.controls);
+            }
         }
         if self.apple_controls() && fullscreen_button(ui, expand, ui.id().with("video-fullscreen"), self.fullscreen) {
             self.fullscreen_pressed(cfg!(target_os = "ios"));
@@ -539,7 +551,7 @@ impl Viewer {
                 self.fullscreen_restore = self.fullscreen.then(|| FullscreenRestore::enter(ui.ctx()));
             }
         }
-        if pressed || (!full && resp.clicked() && !bar_resp.hovered() && resp.interact_pointer_pos().is_some_and(|p| !button.contains(p) && !bar.contains(p) && !fill.contains(p) && !mute.contains(p) && (!self.apple_controls() || !expand.contains(p)))) {
+        if pressed || (!full && resp.clicked() && !bar_resp.hovered() && resp.interact_pointer_pos().is_some_and(|p| !button.contains(p) && !bar.contains(p) && !fill.contains(p) && !mute.contains(p) && !slider.contains(p) && (!self.apple_controls() || !expand.contains(p)))) {
             self.controls.push(Control::TogglePlay);
         }
     }
@@ -966,9 +978,60 @@ fn fill_button(ui: &mut egui::Ui, rect: egui::Rect, fill: bool) -> bool {
     disc_button(ui, rect, ui.id().with("video-fill"), icon, false, label).clicked()
 }
 
-fn mute_button(ui: &mut egui::Ui, rect: egui::Rect, muted: bool) -> bool {
+fn mute_button(ui: &mut egui::Ui, rect: egui::Rect, muted: bool) -> (bool, egui::Response) {
     let (icon, label) = if muted { (crate::icons::Icon::SpeakerSlash, i18n::t("Unmute")) } else { (crate::icons::Icon::SpeakerHigh, i18n::t("Mute")) };
-    disc_button(ui, rect, ui.id().with("video-mute"), icon, true, label).clicked()
+    let resp = disc_button(ui, rect, egui::Id::new("viewer-speaker"), icon, true, label);
+    (resp.clicked(), resp)
+}
+
+/// Desktop: the volume slider stands right over the speaker while the pointer or the keyboard focus is on either.
+/// Returns where it is, `NOTHING` while it is put away.
+fn volume_popup(ui: &mut egui::Ui, speaker: &egui::Response, view: FullscreenView, controls: &mut Vec<Control>) -> egui::Rect {
+    let id = egui::Id::new("viewer-volume");
+    let from_key = id.with("from");
+    // No gap above the speaker: the pointer must be able to travel up.
+    let rect = egui::Rect::from_min_max(egui::pos2(speaker.rect.left(), speaker.rect.top() - VOLUME_HEIGHT), speaker.rect.right_top());
+    let was = ui.ctx().read_response(id);
+    let open = ui.rect_contains_pointer(speaker.rect)
+        // `lost_focus`: the pass in which Tab leaves the speaker is the one that must offer the slider to take it.
+        || speaker.has_focus() || speaker.lost_focus()
+        || was.is_some_and(|r| r.is_pointer_button_down_on() || r.has_focus() || ui.rect_contains_pointer(rect));
+    if !open { return egui::Rect::NOTHING; }
+    mark(ui, rect);
+    let resp = ui.interact(rect, id, egui::Sense::click_and_drag());
+    let shown = if view.muted { 0 } else { view.volume };
+    let track = egui::Rect::from_center_size(rect.center(), egui::vec2(6., rect.height() - 24.));
+    let mut wanted = shown;
+    // The level the press started from: a drag to the bottom mutes and leaves that one, not the last step on the way.
+    if resp.is_pointer_button_down_on() && ui.input(|i| i.pointer.any_pressed()) {
+        ui.ctx().data_mut(|d| d.insert_temp(from_key, view.volume));
+    }
+    if let Some(at) = resp.interact_pointer_pos().filter(|_| resp.is_pointer_button_down_on() || resp.clicked()) {
+        wanted = (((track.bottom() - at.y) / track.height()).clamp(0., 1.) * 100.).round() as u8;
+    }
+    if resp.has_focus() {
+        // Left and right keep stepping through the chat's media.
+        ui.memory_mut(|m| m.set_focus_lock_filter(id, egui::EventFilter { vertical_arrows: true, ..Default::default() }));
+        let (up, down) = ui.input(|i| (i.key_pressed(egui::Key::ArrowUp), i.key_pressed(egui::Key::ArrowDown)));
+        if up { wanted = shown.saturating_add(5).min(100); }
+        if down { wanted = shown.saturating_sub(5); }
+    }
+    if wanted != shown {
+        let from = ui.ctx().data(|d| d.get_temp::<u8>(from_key));
+        if wanted == 0 && resp.is_pointer_button_down_on() && let Some(from) = from.filter(|&from| from != view.volume) {
+            controls.push(Control::Volume(from));
+        }
+        controls.push(Control::Volume(wanted));
+    }
+    resp.widget_info(|| egui::WidgetInfo::slider(true, f64::from(wanted), i18n::t("Volume")));
+    let painter = ui.painter();
+    painter.rect_filled(rect, rect.width() / 2., egui::Color32::from_black_alpha(OVERLAY_HOT_ALPHA));
+    if resp.has_focus() { painter.rect_stroke(rect, rect.width() / 2., egui::Stroke::new(1.5, egui::Color32::WHITE), egui::StrokeKind::Inside); }
+    painter.rect_filled(track, 3., TRACK_REST);
+    let top = egui::pos2(track.center().x, track.bottom() - track.height() * f32::from(shown) / 100.);
+    painter.rect_filled(egui::Rect::from_min_max(egui::pos2(track.left(), top.y), track.max), 3., egui::Color32::WHITE);
+    painter.circle_filled(top, 7., egui::Color32::WHITE);
+    rect
 }
 
 /// Where on the bar (`x` within `span`) a press lands, as seconds of a video `length` long.
