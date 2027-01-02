@@ -182,7 +182,6 @@ banner	Reply	Відповісти
 
 # settings
 	Settings	Налаштування
-	Account and security	Обліковий запис і безпека
 	Send feedback	Надіслати відгук
 	Feedback address not found	Адресу для відгуків не знайдено
 	Account	Обліковий запис
@@ -306,7 +305,6 @@ menu	Bring All to Front	Усі вікна на передній план
 @plural	Gnobbi, {n} unread	Gnobbi, {n} непрочитане|Gnobbi, {n} непрочитані|Gnobbi, {n} непрочитаних
 
 # Phosphor icons, sizes and Personalizza
-	Customize	Налаштувати
 	Sizes	Розміри
 	Text size	Розмір тексту
 	Buttons and icons size	Розмір кнопок і значків
@@ -456,9 +454,6 @@ menu	Bring All to Front	Усі вікна на передній план
 	Join	Приєднатися
 # accounts
 	Remove photo	Видалити фото
-	Active	Активний
-	Active account	Активний обліковий запис
-	Other accounts	Інші облікові записи
 	Switch to this account	Перемкнутися на цей обліковий запис
 # devices
 	Last active {when}	Остання активність: {when}

@@ -161,7 +161,6 @@ banner	Reply	Responder
 	No sticker packs	No hay paquetes de stickers
 	Stickers unavailable	Stickers no disponibles
 	Settings	Ajustes
-	Account and security	Cuenta y seguridad
 	Send feedback	Enviar comentarios
 	Feedback address not found	No se encontró la dirección de comentarios
 	Account	Cuenta
@@ -281,7 +280,6 @@ menu	Minimize	Minimizar
 menu	Zoom	Ampliar
 menu	Bring All to Front	Traer todo al frente
 @plural	Gnobbi, {n} unread	Gnobbi, {n} sin leer|Gnobbi, {n} sin leer
-	Customize	Personalizar
 	Sizes	Tamaños
 	Text size	Tamaño del texto
 	Buttons and icons size	Tamaño de botones e iconos
@@ -423,9 +421,6 @@ menu	Bring All to Front	Traer todo al frente
 	Already in	Ya dentro
 	Join	Unirse
 	Remove photo	Quitar foto
-	Active	Activa
-	Active account	Cuenta activa
-	Other accounts	Otras cuentas
 	Switch to this account	Cambiar a esta cuenta
 	Last active {when}	Activo {when}
 	{text} in {path}	{text} en {path}

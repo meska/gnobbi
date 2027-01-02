@@ -160,7 +160,6 @@ banner	Reply	Odpovědět
 	No sticker packs	Žádné balíčky nálepek
 	Stickers unavailable	Nálepky nejsou dostupné
 	Settings	Nastavení
-	Account and security	Účet a zabezpečení
 	Send feedback	Odeslat zpětnou vazbu
 	Feedback address not found	Adresa pro zpětnou vazbu nebyla nalezena
 	Account	Účet
@@ -280,7 +279,6 @@ menu	Minimize	Minimalizovat
 menu	Zoom	Zvětšit
 menu	Bring All to Front	Všechna okna do popředí
 @plural	Gnobbi, {n} unread	Gnobbi, {n} nepřečtená|Gnobbi, {n} nepřečtené|Gnobbi, {n} nepřečtených
-	Customize	Přizpůsobit
 	Sizes	Velikosti
 	Text size	Velikost textu
 	Buttons and icons size	Velikost tlačítek a ikon
@@ -423,9 +421,6 @@ menu	Bring All to Front	Všechna okna do popředí
 	Already in	Už je v
 	Join	Připojit se
 	Remove photo	Odebrat fotku
-	Active	Aktivní
-	Active account	Aktivní účet
-	Other accounts	Další účty
 	Switch to this account	Přepnout na tento účet
 	Last active {when}	Naposledy aktivní {when}
 	{text} in {path}	{text} v {path}

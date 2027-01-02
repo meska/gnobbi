@@ -128,7 +128,6 @@ banner	Reply	رد
 	No sticker packs	لا توجد حزم ملصقات
 	Stickers unavailable	الملصقات غير متاحة
 	Settings	الإعدادات
-	Account and security	الحساب والأمان
 	Send feedback	إرسال ملاحظات
 	Feedback address not found	عنوان الملاحظات غير موجود
 	Account	الحساب
@@ -246,7 +245,6 @@ menu	Window	نافذة
 menu	Minimize	تصغير
 menu	Zoom	تكبير
 menu	Bring All to Front	إحضار الكل إلى المقدمة
-	Customize	تخصيص
 	Sizes	الأحجام
 	Text size	حجم النص
 	Buttons and icons size	حجم الأزرار والأيقونات
@@ -389,9 +387,6 @@ menu	Bring All to Front	إحضار الكل إلى المقدمة
 	Already in	منضم بالفعل
 	Join	انضمام
 	Remove photo	إزالة الصورة
-	Active	نشط
-	Active account	الحساب النشط
-	Other accounts	حسابات أخرى
 	Switch to this account	التبديل إلى هذا الحساب
 	Last active {when}	آخر نشاط {when}
 	{text} in {path}	{text} في {path}

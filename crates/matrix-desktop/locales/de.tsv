@@ -182,7 +182,6 @@ banner	Reply	Antworten
 
 # settings
 	Settings	Einstellungen
-	Account and security	Konto und Sicherheit
 	Send feedback	Feedback senden
 	Feedback address not found	Feedback-Adresse nicht gefunden
 	Account	Konto
@@ -306,7 +305,6 @@ menu	Bring All to Front	Alle nach vorne bringen
 @plural	Gnobbi, {n} unread	Gnobbi, {n} ungelesen|Gnobbi, {n} ungelesen
 
 # Phosphor icons, sizes and Personalizza
-	Customize	Anpassen
 	Sizes	Größen
 	Text size	Textgröße
 	Buttons and icons size	Größe von Schaltflächen und Symbolen
@@ -455,9 +453,6 @@ menu	Bring All to Front	Alle nach vorne bringen
 	Join	Beitreten
 # accounts
 	Remove photo	Foto entfernen
-	Active	Aktiv
-	Active account	Aktives Konto
-	Other accounts	Andere Konten
 	Switch to this account	Zu diesem Konto wechseln
 # devices
 	Last active {when}	Zuletzt aktiv {when}

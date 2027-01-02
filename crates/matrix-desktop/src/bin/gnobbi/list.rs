@@ -687,13 +687,18 @@ pub(crate) fn pressed_here(ui: &egui::Ui, rect: egui::Rect, press: Option<egui::
 
 /// The frame in which the finger of a long press lifts: its click belongs to the menu, not to the row.
 /// Same for a press (finger or mouse) that starts while a menu is open: it only closes the menu.
+/// The same answer for every caller of that frame: the room list asks before the settings drawn over it.
 pub(crate) fn released_after_press(ctx: &egui::Context) -> bool {
     let id = egui::Id::new(SWALLOW);
+    let now = ctx.input(|i| i.time);
+    if ctx.data(|d| d.get_temp::<f64>(id)) == Some(now) {
+        return true;
+    }
     if egui::Popup::is_any_open(ctx) && ctx.input(|i| i.pointer.any_pressed()) {
         ctx.data_mut(|d| d.insert_temp(id, true));
     }
     let up = ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false) && !ctx.input(|i| i.pointer.any_down());
-    if up { ctx.data_mut(|d| d.remove_temp::<bool>(id)); }
+    if up { ctx.data_mut(|d| { d.remove_temp::<bool>(id); d.insert_temp(id, now) }); }
     up
 }
 

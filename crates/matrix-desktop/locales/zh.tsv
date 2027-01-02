@@ -182,7 +182,6 @@ banner	Reply	回复
 
 # settings
 	Settings	设置
-	Account and security	账户与安全
 	Send feedback	发送反馈
 	Feedback address not found	找不到反馈地址
 	Account	账户
@@ -306,7 +305,6 @@ menu	Bring All to Front	全部置于前面
 @plural	Gnobbi, {n} unread	Gnobbi，{n}条未读
 
 # Phosphor icons, sizes and Personalizza
-	Customize	自定义
 	Sizes	尺寸
 	Text size	文字大小
 	Buttons and icons size	按钮和图标大小
@@ -456,9 +454,6 @@ menu	Bring All to Front	全部置于前面
 	Join	加入
 # accounts
 	Remove photo	移除照片
-	Active	当前
-	Active account	当前账户
-	Other accounts	其他账户
 	Switch to this account	切换到此账户
 # devices
 	Last active {when}	最后活跃于{when}

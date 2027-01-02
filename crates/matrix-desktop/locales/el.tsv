@@ -182,7 +182,6 @@ banner	Reply	Απάντηση
 
 # settings
 	Settings	Ρυθμίσεις
-	Account and security	Λογαριασμός και ασφάλεια
 	Send feedback	Αποστολή σχολίων
 	Feedback address not found	Η διεύθυνση σχολίων δεν βρέθηκε
 	Account	Λογαριασμός
@@ -306,7 +305,6 @@ menu	Bring All to Front	Όλα μπροστά
 @plural	Gnobbi, {n} unread	Gnobbi, {n} μη αναγνωσμένο|Gnobbi, {n} μη αναγνωσμένα
 
 # Phosphor icons, sizes and Personalizza
-	Customize	Προσαρμογή
 	Sizes	Μεγέθη
 	Text size	Μέγεθος κειμένου
 	Buttons and icons size	Μέγεθος κουμπιών και εικονιδίων
@@ -456,9 +454,6 @@ menu	Bring All to Front	Όλα μπροστά
 	Join	Συμμετοχή
 # accounts
 	Remove photo	Αφαίρεση φωτογραφίας
-	Active	Ενεργός
-	Active account	Ενεργός λογαριασμός
-	Other accounts	Άλλοι λογαριασμοί
 	Switch to this account	Εναλλαγή σε αυτόν τον λογαριασμό
 # devices
 	Last active {when}	Τελευταία δραστηριότητα {when}

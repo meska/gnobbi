@@ -128,7 +128,6 @@ banner	Reply	תגובה
 	No sticker packs	אין חבילות מדבקות
 	Stickers unavailable	המדבקות אינן זמינות
 	Settings	הגדרות
-	Account and security	חשבון ואבטחה
 	Send feedback	שליחת משוב
 	Feedback address not found	כתובת המשוב לא נמצאה
 	Account	חשבון
@@ -246,7 +245,6 @@ menu	Window	חלון
 menu	Minimize	מזעור
 menu	Zoom	שינוי גודל
 menu	Bring All to Front	העברת הכול לחזית
-	Customize	התאמה אישית
 	Sizes	גדלים
 	Text size	גודל טקסט
 	Buttons and icons size	גודל כפתורים וסמלים
@@ -389,9 +387,6 @@ menu	Bring All to Front	העברת הכול לחזית
 	Already in	כבר הצטרפת
 	Join	הצטרפות
 	Remove photo	הסרת תמונה
-	Active	פעיל
-	Active account	חשבון פעיל
-	Other accounts	חשבונות אחרים
 	Switch to this account	מעבר לחשבון זה
 	Last active {when}	פעילות אחרונה {when}
 	{text} in {path}	{text} בתוך {path}

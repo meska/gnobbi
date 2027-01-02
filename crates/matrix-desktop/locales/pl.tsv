@@ -160,7 +160,6 @@ banner	Reply	Odpowiedz
 	No sticker packs	Brak zestawów naklejek
 	Stickers unavailable	Naklejki niedostępne
 	Settings	Ustawienia
-	Account and security	Konto i bezpieczeństwo
 	Send feedback	Wyślij opinię
 	Feedback address not found	Nie znaleziono adresu opinii
 	Account	Konto
@@ -280,7 +279,6 @@ menu	Minimize	Minimalizuj
 menu	Zoom	Powiększ
 menu	Bring All to Front	Przesuń wszystko na wierzch
 @plural	Gnobbi, {n} unread	Gnobbi, {n} nieprzeczytana|Gnobbi, {n} nieprzeczytane|Gnobbi, {n} nieprzeczytanych
-	Customize	Dostosuj
 	Sizes	Rozmiary
 	Text size	Rozmiar tekstu
 	Buttons and icons size	Rozmiar przycisków i ikon
@@ -423,9 +421,6 @@ menu	Bring All to Front	Przesuń wszystko na wierzch
 	Already in	Już w
 	Join	Dołącz
 	Remove photo	Usuń zdjęcie
-	Active	Aktywne
-	Active account	Aktywne konto
-	Other accounts	Inne konta
 	Switch to this account	Przełącz na to konto
 	Last active {when}	Ostatnia aktywność {when}
 	{text} in {path}	{text} w {path}

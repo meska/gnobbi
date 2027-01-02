@@ -250,7 +250,6 @@ banner	Reply	Risposta
 
 # settings
 	Settings	Impostazioni
-	Account and security	Account e sicurezza
 	Send feedback	Invia feedback
 	Feedback address not found	Indirizzo feedback non trovato
 	Account	Account
@@ -391,7 +390,6 @@ menu	Bring All to Front	Porta tutto in primo piano
 @plural	Gnobbi, {n} unread	Gnobbi, {n} non letto|Gnobbi, {n} non letti
 
 # Phosphor icons, sizes and Personalizza
-	Customize	Personalizza
 	Sizes	Dimensioni
 	Text size	Dimensione testo
 	Buttons and icons size	Dimensione pulsanti e icone
@@ -541,9 +539,6 @@ menu	Bring All to Front	Porta tutto in primo piano
 	Join	Entra
 # accounts
 	Remove photo	Rimuovi foto
-	Active	Attivo
-	Active account	Account attivo
-	Other accounts	Altri account
 	Switch to this account	Passa a questo account
 # devices
 	Last active {when}	Ultima attività {when}

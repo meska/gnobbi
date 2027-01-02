@@ -161,7 +161,6 @@ banner	Reply	Yanıtla
 	No sticker packs	Çıkartma paketi yok
 	Stickers unavailable	Çıkartmalar kullanılamıyor
 	Settings	Ayarlar
-	Account and security	Hesap ve güvenlik
 	Send feedback	Geri bildirim gönder
 	Feedback address not found	Geri bildirim adresi bulunamadı
 	Account	Hesap
@@ -281,7 +280,6 @@ menu	Minimize	Küçült
 menu	Zoom	Yakınlaştır
 menu	Bring All to Front	Tümünü öne getir
 @plural	Gnobbi, {n} unread	Gnobbi, {n} okunmamış|Gnobbi, {n} okunmamış
-	Customize	Özelleştir
 	Sizes	Boyutlar
 	Text size	Metin boyutu
 	Buttons and icons size	Düğme ve simge boyutu
@@ -424,9 +422,6 @@ menu	Bring All to Front	Tümünü öne getir
 	Already in	Zaten içinde
 	Join	Katıl
 	Remove photo	Fotoğrafı kaldır
-	Active	Etkin
-	Active account	Etkin hesap
-	Other accounts	Diğer hesaplar
 	Switch to this account	Bu hesaba geç
 	Last active {when}	Son etkinlik {when}
 	{text} in {path}	{text}, {path} içinde

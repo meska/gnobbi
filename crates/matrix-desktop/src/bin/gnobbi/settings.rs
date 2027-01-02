@@ -382,8 +382,7 @@ fn head(ui: &mut egui::Ui, root: Option<&mut Root>, t: &DesignTokens) -> egui::R
             &lines,
             |ui| {
                 let (r, _) = ui.allocate_exact_size(Vec2::splat(20.), Sense::hover());
-                let caret = if crate::dir::rtl() { crate::icons::Icon::CaretLeft } else { crate::icons::Icon::CaretRight };
-                crate::icons::paint(ui.painter(), r.center(), caret, false, m.icon - 2., rgb(t.secondary));
+                crate::icons::paint(ui.painter(), r.center(), crate::icons::Icon::CaretRight, false, m.icon - 2., rgb(t.secondary));
             },
         );
     })
@@ -999,6 +998,36 @@ mod tests {
         for control in ["Read receipts", "Link previews", "Media cache", "Account", "Customize"] {
             assert!(!seen.iter().any(|s| s == control), "«{control}» does not belong to the root: {seen:?}");
         }
+    }
+
+    /// In Arabic the caret of the head points the same way as those of the rows.
+    #[test]
+    fn in_rtl_the_head_and_the_rows_point_the_same_way() {
+        use matrix_desktop::i18n;
+        i18n::apply(i18n::Preference::Fixed("ar"), None);
+        let ctx = crate::icons::test_context();
+        let panel = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(crate::rail::WIDTH, 3000.)));
+        let mut rail = crate::rail::State { settings: true, panel, ..Default::default() };
+        let mut carets = vec![];
+        for n in 0..40 {
+            let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 3000.))), time: Some(f64::from(n) * 0.1), ..Default::default() }, |ui| {
+                super::show(ui.ctx(), &mut rail, &matrix_desktop::Preferences::default(), None, &matrix_desktop::DARK);
+            });
+            out.textures_delta.clear();
+            // Mirrored glyphs are meshes; the carets are the column at the trailing (left) edge, under the title bar.
+            let meshes: Vec<_> = out.shapes.iter().filter_map(|c| match &c.shape {
+                egui::Shape::Mesh(m) if m.calc_bounds().center().y > 56. => {
+                    let uv = m.vertices.iter().fold(egui::Rect::NOTHING, |mut r, v| { r.extend_with(v.uv); r });
+                    Some((m.calc_bounds().center(), uv))
+                }
+                _ => None,
+            }).collect();
+            let edge = meshes.iter().map(|(c, _)| c.x).fold(f32::INFINITY, f32::min);
+            carets = meshes.into_iter().filter(|(c, _)| c.x < edge + 8.).collect();
+        }
+        i18n::apply(i18n::Preference::Fixed("en"), None);
+        assert!(carets.len() >= 6, "the head and the rows: {carets:?}");
+        assert!(carets.iter().all(|(_, uv)| *uv == carets[1].1), "one glyph, one direction: {carets:?}");
     }
 
     /// The settings as the shell draws them, on a session with a profile and two accounts.

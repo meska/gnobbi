@@ -69,6 +69,11 @@ impl Form {
         held
     }
 
+    #[cfg(test)]
+    pub fn pretend_unsaved(&mut self) {
+        self.unsaved = true;
+    }
+
     /// «Profile» of `current` was left, by whatever way, with unsaved edits: it comes back and asks.
     fn hold(&mut self, rail: &mut crate::rail::State, current: &std::path::Path) {
         if !rail.accounts && self.unsaved && !self.sent && self.profile == current {
@@ -1191,6 +1196,8 @@ mod tests {
                 let mut launch = None;
                 let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), time: Some(time), events, ..Default::default() }, |ui| {
                     crate::metrics::apply(ui.ctx(), &matrix_desktop::Preferences::default(), 1.);
+                    // The shell draws the room list first: it asks about the release before the settings do.
+                    crate::list::released_after_press(ui.ctx());
                     let mut root = crate::settings::Root { dirs: Some(&dirs), current: &a, session: None, running: &[], launch: None };
                     crate::settings::show(ui.ctx(), rail, &matrix_desktop::Preferences::default(), Some(&mut root), &matrix_desktop::DARK);
                     launch = root.launch;
@@ -1246,7 +1253,8 @@ mod tests {
             let mut texts = vec![];
             if touch {
                 asked.extend(frame(&mut rail, 1., vec![Event::PointerMoved(hit), button(hit, PointerButton::Primary, true)]).0);
-                for _ in 0..10 { asked.extend(frame(&mut rail, 0.1, vec![]).0); }
+                // Past our long press and short of egui's 0.8 s, so that the release is still a click.
+                for _ in 0..6 { asked.extend(frame(&mut rail, 0.1, vec![]).0); }
                 asked.extend(frame(&mut rail, 0.05, vec![button(hit, PointerButton::Primary, false)]).0);
             } else {
                 frame(&mut rail, 1., vec![Event::PointerMoved(hit), button(hit, PointerButton::Secondary, true)]);

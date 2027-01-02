@@ -182,7 +182,6 @@ banner	Reply	Отговор
 
 # settings
 	Settings	Настройки
-	Account and security	Профил и сигурност
 	Send feedback	Изпращане на обратна връзка
 	Feedback address not found	Адресът за обратна връзка не е намерен
 	Account	Профил
@@ -306,7 +305,6 @@ menu	Bring All to Front	Всички най-отпред
 @plural	Gnobbi, {n} unread	Gnobbi, {n} непрочетено|Gnobbi, {n} непрочетени
 
 # Phosphor icons, sizes and Personalizza
-	Customize	Персонализиране
 	Sizes	Размери
 	Text size	Размер на текста
 	Buttons and icons size	Размер на бутоните и иконите
@@ -456,9 +454,6 @@ menu	Bring All to Front	Всички най-отпред
 	Join	Присъедини се
 # accounts
 	Remove photo	Премахни снимката
-	Active	Активен
-	Active account	Активен профил
-	Other accounts	Други профили
 	Switch to this account	Превключване към този акаунт
 # devices
 	Last active {when}	Последна активност: {when}

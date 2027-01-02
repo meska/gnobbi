@@ -182,7 +182,6 @@ banner	Reply	პასუხი
 
 # settings
 	Settings	პარამეტრები
-	Account and security	ანგარიში და უსაფრთხოება
 	Send feedback	უკუკავშირის გაგზავნა
 	Feedback address not found	უკუკავშირის მისამართი ვერ მოიძებნა
 	Account	ანგარიში
@@ -306,7 +305,6 @@ menu	Bring All to Front	ყველა წინ
 @plural	Gnobbi, {n} unread	Gnobbi, {n} წაუკითხავი|Gnobbi, {n} წაუკითხავი
 
 # Phosphor icons, sizes and Personalizza
-	Customize	მორგება
 	Sizes	ზომები
 	Text size	ტექსტის ზომა
 	Buttons and icons size	ღილაკებისა და ხატულების ზომა
@@ -456,9 +454,6 @@ menu	Bring All to Front	ყველა წინ
 	Join	შეერთება
 # accounts
 	Remove photo	ფოტოს წაშლა
-	Active	აქტიური
-	Active account	აქტიური ანგარიში
-	Other accounts	სხვა ანგარიშები
 	Switch to this account	ამ ანგარიშზე გადართვა
 # devices
 	Last active {when}	ბოლო აქტივობა: {when}

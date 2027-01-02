@@ -141,7 +141,6 @@ banner	Reply	Responde
 	Move down	Deorsum move
 	Room address	Inscriptio cubiculi
 	Settings	Optiones
-	Account and security	Ratio et securitas
 	Account	Ratio
 	Devices	Instrumenta
 	Appearance	Species
@@ -289,9 +288,6 @@ menu	Window	Fenestra
 	Other server…	Alius servitor…
 	Join	Te adiunge
 	Remove photo	Imaginem amove
-	Active	Activum
-	Active account	Ratio activa
-	Other accounts	Rationes aliae
 	Last active {when}	Ultima actio {when}
 	This device	Hoc instrumentum
 	Keys	Claves
@@ -824,7 +820,6 @@ room_access	Public	Publicum
 	Could not download the current photo.	Imago currens deponi non potuit.
 	Could not prepare the photo.	Imago parari non potuit.
 	Cup of coffee	Poculum capulli
-	Customize	Accommoda
 	Enter the full Matrix ID: @name:server.	Matrix ID plenum insere: @nomen:servitor.
 	Face blowing a kiss	Vultus osculum iactans
 	Face with open mouth	Vultus ore aperto

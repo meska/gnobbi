@@ -161,7 +161,6 @@ banner	Reply	Válasz
 	No sticker packs	Nincsenek matricacsomagok
 	Stickers unavailable	A matricák nem érhetők el
 	Settings	Beállítások
-	Account and security	Fiók és biztonság
 	Send feedback	Visszajelzés küldése
 	Feedback address not found	A visszajelzési cím nem található
 	Account	Fiók
@@ -281,7 +280,6 @@ menu	Minimize	Minimalizálás
 menu	Zoom	Nagyítás
 menu	Bring All to Front	Összes előtérbe hozása
 @plural	Gnobbi, {n} unread	Gnobbi, {n} olvasatlan|Gnobbi, {n} olvasatlan
-	Customize	Testreszabás
 	Sizes	Méretek
 	Text size	Szövegméret
 	Buttons and icons size	Gombok és ikonok mérete
@@ -424,9 +422,6 @@ menu	Bring All to Front	Összes előtérbe hozása
 	Already in	Már benne vagy
 	Join	Csatlakozás
 	Remove photo	Fotó eltávolítása
-	Active	Aktív
-	Active account	Aktív fiók
-	Other accounts	Más fiókok
 	Switch to this account	Váltás erre a fiókra
 	Last active {when}	Utoljára aktív: {when}
 	{text} in {path}	{text} itt: {path}

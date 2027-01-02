@@ -161,7 +161,6 @@ banner	Reply	Répondre
 	No sticker packs	Aucun pack d’autocollants
 	Stickers unavailable	Autocollants indisponibles
 	Settings	Réglages
-	Account and security	Compte et sécurité
 	Send feedback	Envoyer un avis
 	Feedback address not found	Adresse des avis introuvable
 	Account	Compte
@@ -281,7 +280,6 @@ menu	Minimize	Réduire
 menu	Zoom	Agrandir
 menu	Bring All to Front	Tout ramener au premier plan
 @plural	Gnobbi, {n} unread	Gnobbi, {n} non lu|Gnobbi, {n} non lus
-	Customize	Personnaliser
 	Sizes	Tailles
 	Text size	Taille du texte
 	Buttons and icons size	Taille des boutons et icônes
@@ -423,9 +421,6 @@ menu	Bring All to Front	Tout ramener au premier plan
 	Already in	Déjà dedans
 	Join	Rejoindre
 	Remove photo	Retirer la photo
-	Active	Actif
-	Active account	Compte actif
-	Other accounts	Autres comptes
 	Switch to this account	Passer à ce compte
 	Last active {when}	Actif {when}
 	{text} in {path}	{text} dans {path}

@@ -866,6 +866,10 @@ impl App {
             self.switch_to(i);
             return;
         }
+        // Before starting a stopped account: `switch_to` would ask only after its session is already running.
+        if self.account_form.hold_switch(&dir, self.rail.accounts) {
+            return;
+        }
         if crate::suspend::is_suspended() {
             matrix_domain::qeprintln!("Gnobbi: account switch request result=suspended");
             return;

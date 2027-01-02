@@ -96,7 +96,6 @@ banner	Reply	yIjang
 	Move down	yIghIrmoH
 	Room address	pa' Daq
 	Settings	SeHmeH
-	Account and security	mab 'ej ngaQ
 	Account	mab
 	Devices	janmey
 	Appearance	rurmeH
@@ -203,8 +202,6 @@ menu	Window	Qorwagh
 	Other server…	latlh jabwI'…
 	Join	yImuv
 	Remove photo	mIllogh yIteq
-	Active	vangtaH
-	Other accounts	latlh mabmey
 	This device	janvam
 	Other devices	latlh janmey
 	Sign out	yIngaQmoH
@@ -280,7 +277,6 @@ room_access	Invite only	rItlu'DI' neH
 	Account no longer connected	mab rarlu'be'
 	Account unavailable	mab tu'lu'be'
 	Actions not available for this event	vangmey tu'lu'be' wanI'vaD
-	Active account	mab vangtaH
 	Add ({n})	yIchel ({n})
 	Add existing room	pa' tu'lu'bogh yIchel
 	Add option	wIv yIchel
@@ -785,7 +781,6 @@ room_access	Public	HochvaD
 	Cross mark	DoD muj
 	Crying face	qab SaQ
 	Cup of coffee	qa'vIn Duq
-	Customize	yIlIS
 	Enter the full Matrix ID: @name:server.	Matrix ID Hoch yIghItlh: @pong:jabwI'.
 	Eyes	mIn
 	Face blowing a kiss	qab 'ep

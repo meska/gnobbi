@@ -182,7 +182,6 @@ banner	Reply	Trả lời
 
 # settings
 	Settings	Cài đặt
-	Account and security	Tài khoản và bảo mật
 	Send feedback	Gửi phản hồi
 	Feedback address not found	Không tìm thấy địa chỉ phản hồi
 	Account	Tài khoản
@@ -306,7 +305,6 @@ menu	Bring All to Front	Đưa tất cả lên trước
 @plural	Gnobbi, {n} unread	Gnobbi, {n} chưa đọc|Gnobbi, {n} chưa đọc
 
 # Phosphor icons, sizes and Personalizza
-	Customize	Tùy chỉnh
 	Sizes	Kích thước
 	Text size	Cỡ chữ
 	Buttons and icons size	Kích thước nút và biểu tượng
@@ -456,9 +454,6 @@ menu	Bring All to Front	Đưa tất cả lên trước
 	Join	Tham gia
 # accounts
 	Remove photo	Xóa ảnh
-	Active	Đang hoạt động
-	Active account	Tài khoản đang dùng
-	Other accounts	Tài khoản khác
 	Switch to this account	Chuyển sang tài khoản này
 # devices
 	Last active {when}	Hoạt động lần cuối {when}

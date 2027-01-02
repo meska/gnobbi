@@ -10825,6 +10825,19 @@ mod restore_tests {
     fn in_space(app: &crate::App) -> bool { app.session.as_ref().unwrap().sidebar.active_space().is_some() }
 
     #[test]
+    fn opening_a_stopped_account_asks_about_unsaved_profile_edits_first() {
+        let (mut app, dirs) = two_accounts_one_in_a_space("unsaved-open", false);
+        let base = dirs[0].join("app");
+        app.dirs = Some(matrix_desktop::AppDirs { config: base.join("c"), data: base.join("d"), cache: base.join("k") });
+        let shown = app.root.clone();
+        app.rail.accounts = true;
+        app.account_form.pretend_unsaved();
+        app.open_account(dirs[1].join("stopped"));
+        assert!(app.root == shown && app.parked.len() == 1, "the account on screen stays until the answer");
+        for d in dirs { let _ = std::fs::remove_dir_all(&d); }
+    }
+
+    #[test]
     fn every_way_to_switch_account_keeps_the_unified_list_whole() {
         // switch_to is what the tray, the drawer, the wake-up and the links call; open_account is the menu's; the merged row carries view and search too.
         for via in 0..3 {

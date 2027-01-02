@@ -182,7 +182,6 @@ banner	Reply	Svara
 
 # settings
 	Settings	Inställningar
-	Account and security	Konto och säkerhet
 	Send feedback	Skicka feedback
 	Feedback address not found	Feedbackadressen hittades inte
 	Account	Konto
@@ -306,7 +305,6 @@ menu	Bring All to Front	Lägg alla överst
 @plural	Gnobbi, {n} unread	Gnobbi, {n} oläst|Gnobbi, {n} olästa
 
 # Phosphor icons, sizes and Personalizza
-	Customize	Anpassa
 	Sizes	Storlekar
 	Text size	Textstorlek
 	Buttons and icons size	Storlek på knappar och ikoner
@@ -456,9 +454,6 @@ menu	Bring All to Front	Lägg alla överst
 	Join	Gå med
 # accounts
 	Remove photo	Ta bort foto
-	Active	Aktivt
-	Active account	Aktivt konto
-	Other accounts	Andra konton
 	Switch to this account	Byt till det här kontot
 # devices
 	Last active {when}	Senast aktiv {when}

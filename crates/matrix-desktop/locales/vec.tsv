@@ -58,7 +58,6 @@ banner	Reply	Rispondi
 	New poll	Novo sondajo
 	Open	Verxi
 	Settings	Inpostasion
-	Account and security	Conto e sicuresa
 	Devices	Aparati
 	Appearance	Aspeto
 	Language	Lengua
@@ -127,8 +126,6 @@ menu	Paste	Incola
 	Account unavailable	Conto no disponibile
 	Actions for {name}	Asion par {name}
 	Actions not available for this event	Asion no disponibili par sto evento
-	Active	Ativo
-	Active account	Conto ativo
 	Add ({n})	Xonta ({n})
 	Add existing room	Xonta na stansa esistente
 	Add option	Xonta na opsion
@@ -392,7 +389,6 @@ call	Missed	Persa
 	Option {n}	Opsion {n}
 	Organise spaces	Organisa i spassi
 	Original	Orijinale
-	Other accounts	Altri conti
 	Other devices	Altri aparati
 	Other server…	Altro server…
 	Pack	Pacheto
@@ -773,7 +769,6 @@ room_access	Public	Pùblica
 	Cross mark	Segno de croxe
 	Crying face	Facia che pianxe
 	Cup of coffee	Cicara de cafè
-	Customize	Personalisa
 	Enter the full Matrix ID: @name:server.	Inserisi l'ID Matrix conpleto: @nome:server.
 	Face blowing a kiss	Facia che manda un baxo
 	Face with open mouth	Facia co la boca verta

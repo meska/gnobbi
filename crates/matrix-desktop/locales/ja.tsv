@@ -160,7 +160,6 @@ banner	Reply	返信
 	No sticker packs	ステッカーパックがありません
 	Stickers unavailable	ステッカーを利用できません
 	Settings	設定
-	Account and security	アカウントとセキュリティ
 	Send feedback	フィードバックを送信
 	Feedback address not found	フィードバックの宛先が見つかりません
 	Account	アカウント
@@ -280,7 +279,6 @@ menu	Minimize	しまう
 menu	Zoom	拡大/縮小
 menu	Bring All to Front	すべてを手前に移動
 @plural	Gnobbi, {n} unread	Gnobbi、未読 {n} 件
-	Customize	カスタマイズ
 	Sizes	サイズ
 	Text size	文字サイズ
 	Buttons and icons size	ボタンとアイコンのサイズ
@@ -423,9 +421,6 @@ menu	Bring All to Front	すべてを手前に移動
 	Already in	参加済み
 	Join	参加
 	Remove photo	写真を削除
-	Active	アクティブ
-	Active account	アクティブなアカウント
-	Other accounts	ほかのアカウント
 	Switch to this account	このアカウントに切り替える
 	Last active {when}	最終アクティブ {when}
 	{text} in {path}	{path} の {text}
