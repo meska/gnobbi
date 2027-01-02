@@ -1796,11 +1796,12 @@ mod tests {
 
     #[test]
     fn grid_fills_the_width_with_touch_sized_cells_from_300_to_600() {
+        const _: () = assert!(MIN_CELL >= 44.);
         for window in (300..=600).step_by(7) {
             for zoom in [1., 1.15, 1.34] {
                 let w = width(window as f32 / zoom);
                 let (cols, side) = grid(w);
-                assert!(side >= MIN_CELL && side >= 44., "{window} {zoom}: {side}");
+                assert!(side >= MIN_CELL, "{window} {zoom}: {side}");
                 assert!((cols as f32 * side + (cols - 1) as f32 * GAP - w).abs() < 0.01, "{window} {zoom}: the grid is as wide as the tab");
                 assert!(w + 40. <= (window as f32 / zoom).max(240.), "{window} {zoom}: the tab fits the window");
             }

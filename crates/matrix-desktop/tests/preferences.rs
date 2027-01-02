@@ -100,6 +100,7 @@ fn roundtrip_keeps_values() {
         auto_maps: true,
         system_video: true,
         video_viewer_muted: Some(true),
+        video_viewer_volume: 40,
         video_viewer_fill: true,
         video_autoplay: true,
         unified_list: false,
