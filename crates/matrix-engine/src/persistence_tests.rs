@@ -744,3 +744,21 @@ fn avatar_is_never_plain_on_disk_and_old_plain_files_go_at_open() {
         assert!(plain(&root.0).is_empty());
     });
 }
+
+#[test]
+fn an_entry_gone_after_listing_is_skipped_but_links_and_dirs_stay_refused() {
+    let root = TestRoot::new("vanished-entry");
+    let file = root.0.join("state.sqlite3");
+    fs::write(&file, b"x").unwrap();
+    // SQLite removes its -wal late: listed by read_dir, gone at stat time.
+    assert!(AccountStore::regular_file(&root.0.join("state.sqlite3-wal")).is_ok());
+    assert!(AccountStore::regular_file(&file).is_ok());
+    let link = root.0.join("link");
+    std::os::unix::fs::symlink(&file, &link).unwrap();
+    assert!(AccountStore::regular_file(&link).is_err());
+    let dir = root.0.join("dir");
+    fs::create_dir(&dir).unwrap();
+    assert!(AccountStore::regular_file(&dir).is_err());
+    fs::hard_link(&file, root.0.join("second-name")).unwrap();
+    assert!(AccountStore::regular_file(&file).is_err());
+}

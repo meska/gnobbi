@@ -414,11 +414,19 @@ impl AccountStore {
 
     fn regular_files(path: &Path) -> Result<(), StoreError> {
         for entry in fs::read_dir(path).map_err(|_| StoreError::UnsafePath)? {
-            let meta = fs::symlink_metadata(entry.map_err(|_| StoreError::UnsafePath)?.path())
-                .map_err(|_| StoreError::UnsafePath)?;
-            if !meta.is_file() || !crate::fsx::single_link(&meta) {
-                return Err(StoreError::UnsafePath);
-            }
+            Self::regular_file(&entry.map_err(|_| StoreError::UnsafePath)?.path())?;
+        }
+        Ok(())
+    }
+
+    fn regular_file(path: &Path) -> Result<(), StoreError> {
+        let meta = match fs::symlink_metadata(path) {
+            // Gone since the listing (SQLite drops its -wal late): nothing there to distrust.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            meta => meta.map_err(|_| StoreError::UnsafePath)?,
+        };
+        if !meta.is_file() || !crate::fsx::single_link(&meta) {
+            return Err(StoreError::UnsafePath);
         }
         Ok(())
     }
