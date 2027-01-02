@@ -101,6 +101,36 @@ fn picker_and_shared_tab_labels_exist_in_every_catalog() {
     }
 }
 
+/// Every label of the Settings pages exists in every catalog, even when it is the same word as in English.
+/// Labels reach `tr` through ternaries and tables too: any literal of those files that is an Italian key counts.
+#[test]
+fn settings_labels_exist_in_every_catalog() {
+    let italian = parse(LANGUAGES.iter().find(|l| l.code == "it").unwrap().source, 2).0;
+    let mut labels = BTreeSet::new();
+    for file in ["bin/gnobbi/settings.rs", "bin/gnobbi/customize.rs", "preferences.rs"] {
+        let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join(file)).unwrap();
+        for mut line in text.lines() {
+            while let Some(at) = line.find('"') {
+                let Some((lit, rest)) = literal(&line[at..]) else { break };
+                if italian[""].contains_key(&lit) {
+                    labels.insert(lit);
+                }
+                line = rest;
+            }
+        }
+    }
+    assert!(labels.contains("Chat background") && labels.contains("Gnomes"), "the scan found nothing: {labels:?}");
+    let mut missing = Vec::new();
+    for l in LANGUAGES.iter().filter(|l| l.code != "en") {
+        let (catalog, _) = parse(l.source, l.plural_forms);
+        let gaps: Vec<_> = labels.iter().filter(|s| !catalog.get("").is_some_and(|m| m.contains_key(*s))).collect();
+        if !gaps.is_empty() {
+            missing.push(format!("{}: {} {gaps:?}", l.code, gaps.len()));
+        }
+    }
+    assert!(missing.is_empty(), "missing Settings labels:\n{}", missing.join("\n"));
+}
+
 /// German and Russian have every string the Italian catalog has.
 #[test]
 fn de_ru_match_italian_keys() {
