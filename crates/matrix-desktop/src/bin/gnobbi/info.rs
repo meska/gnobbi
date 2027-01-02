@@ -85,11 +85,12 @@ pub fn show(ui: &mut egui::Ui, room: &SidebarRoom, members: Option<&crate::membe
                 ui.set_max_width(ui.available_width() - f32::from(crate::metrics::PAGE_MARGIN));
                 let label = i18n::t("Status messages");
                 let name = ui.label(label);
-                crate::metrics::clickable(egui::ComboBox::from_id_salt(label).selected_text(status.label()).width(ui.available_width()).show_ui(ui, |ui| {
+                let width = ui.available_width();
+                crate::choice_sheet::show(ui, label, label, status.label(), width, egui::ComboBox::from_id_salt(label), |ui| {
                     for c in matrix_desktop::StatusChoice::ALL {
-                        ui.selectable_value(status, c, c.label());
+                        crate::choice_sheet::value(ui, status, c, c.label());
                     }
-                }).response).labelled_by(name.id);
+                }).labelled_by(name.id);
                 if hidden_status > 0 {
                     ui.label(RichText::new(i18n::plural(hidden_status as u64, "{n} status message hidden", "{n} status messages hidden")).size(crate::metrics::get().secondary).color(rgb(t.secondary)));
                 }

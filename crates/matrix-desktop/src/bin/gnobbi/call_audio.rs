@@ -41,7 +41,7 @@ fn show(ui: &mut egui::Ui, p: &mut Preferences, t: &DesignTokens) -> bool {
     let label = |kbps: u32| format!("{kbps} kbit/s");
     choice(ui, i18n::t("Audio quality"), &label(a.kbps), |ui| {
         for kbps in CALL_KBPS {
-            changed |= ui.selectable_value(&mut a.kbps, kbps, label(kbps)).changed();
+            changed |= crate::choice_sheet::value(ui, &mut a.kbps, kbps, label(kbps)).changed();
         }
     });
     changed
@@ -83,9 +83,9 @@ fn device(ui: &mut egui::Ui, label: &str, saved: &mut Option<String>, pick: fn(D
             _ => pick(matrix_desktop::call::devices()),
         };
         ui.data_mut(|d| d.insert_temp(id, (pass, names.clone())));
-        changed |= ui.selectable_value(saved, None, i18n::t("Default")).changed();
+        changed |= crate::choice_sheet::value(ui, saved, None, i18n::t("Default")).changed();
         for name in names {
-            changed |= ui.selectable_value(saved, Some(name.clone()), name).changed();
+            changed |= crate::choice_sheet::value(ui, saved, Some(name.clone()), name).changed();
         }
     });
     changed

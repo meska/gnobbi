@@ -290,19 +290,16 @@ fn camera_rows(ui: &mut egui::Ui, state: &mut State, t: &DesignTokens) {
         });
     } else if !state.cameras.is_empty() {
         let shown = state.choice.device.as_ref().map_or_else(|| i18n::t("Default"), |(_, name)| name);
-        let list = egui::ComboBox::from_id_salt("call-test-camera")
-            .selected_text(shown)
-            .width(ui.available_width())
-            .truncate()
-            .show_ui(ui, |ui| {
-                crate::dir::scope(ui, |ui| {
-                    changed |= ui.selectable_value(&mut state.choice.device, None, i18n::t("Default")).changed();
-                    for camera in &state.cameras {
-                        changed |= ui.selectable_value(&mut state.choice.device, Some(camera.clone()), &camera.1).changed();
-                    }
-                });
+        let width = ui.available_width();
+        let camera = crate::choice_sheet::show(ui, "call-test-camera", i18n::t("Camera"), shown, width, egui::ComboBox::from_id_salt("call-test-camera").truncate(), |ui| {
+            crate::dir::scope(ui, |ui| {
+                changed |= crate::choice_sheet::value(ui, &mut state.choice.device, None, i18n::t("Default")).changed();
+                for camera in &state.cameras {
+                    changed |= crate::choice_sheet::value(ui, &mut state.choice.device, Some(camera.clone()), &camera.1).changed();
+                }
             });
-        crate::metrics::clickable(list.response).widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, i18n::t("Camera")));
+        });
+        camera.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, i18n::t("Camera")));
     }
     if changed {
         state.open_camera(ui.ctx());

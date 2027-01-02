@@ -18,17 +18,17 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
                     let shown = if p.text_size == TextSize::System { format!("{} ({}%)", TextSize::System.label(), (TextSize::System.zoom(system) * 100.).round()) } else { p.text_size.label().to_owned() };
                     choice(ui, tr("Text size"), &shown, |ui| {
                         for s in TextSize::ALL {
-                            changed |= ui.selectable_value(&mut p.text_size, s, s.label()).changed();
+                            changed |= crate::choice_sheet::value(ui, &mut p.text_size, s, s.label()).changed();
                         }
                     });
                     choice(ui, tr("Buttons and icons size"), p.density.label(), |ui| {
                         for d in Density::ALL {
-                            changed |= ui.selectable_value(&mut p.density, d, d.label()).changed();
+                            changed |= crate::choice_sheet::value(ui, &mut p.density, d, d.label()).changed();
                         }
                     });
                     choice(ui, tr("Media preview size"), p.media_preview.label(), |ui| {
                         for s in PreviewSize::ALL {
-                            changed |= ui.selectable_value(&mut p.media_preview, s, s.label()).changed();
+                            changed |= crate::choice_sheet::value(ui, &mut p.media_preview, s, s.label()).changed();
                         }
                     });
                     preview(ui, t);
@@ -39,37 +39,37 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
                     section(ui, tr("Appearance"), t);
                     choice(ui, tr("Language"), p.language.name(), |ui| {
                         for l in i18n::Preference::choices() {
-                            changed |= ui.selectable_value(&mut p.language, l, l.name()).changed();
+                            changed |= crate::choice_sheet::value(ui, &mut p.language, l, l.name()).changed();
                         }
                     });
                     choice(ui, tr("Theme"), p.theme.map_or(tr("System"), Theme::label), |ui| {
-                        changed |= ui.selectable_value(&mut p.theme, None, tr("System")).changed();
+                        changed |= crate::choice_sheet::value(ui, &mut p.theme, None, tr("System")).changed();
                         for th in Theme::ALL {
-                            changed |= ui.selectable_value(&mut p.theme, Some(th), th.label()).changed();
+                            changed |= crate::choice_sheet::value(ui, &mut p.theme, Some(th), th.label()).changed();
                         }
                     });
                     choice(ui, tr("Accent"), p.accent.map_or(tr("System"), Accent::label), |ui| {
-                        changed |= ui.selectable_value(&mut p.accent, None, tr("System")).changed();
+                        changed |= crate::choice_sheet::value(ui, &mut p.accent, None, tr("System")).changed();
                         for a in Accent::ALL {
-                            changed |= ui.selectable_value(&mut p.accent, Some(a), a.label()).changed();
+                            changed |= crate::choice_sheet::value(ui, &mut p.accent, Some(a), a.label()).changed();
                         }
                     });
                     choice(ui, tr("Chat background"), p.wallpaper.label(), |ui| {
                         for w in Wallpaper::ALL {
-                            changed |= ui.selectable_value(&mut p.wallpaper, w, w.label()).changed();
+                            changed |= crate::choice_sheet::value(ui, &mut p.wallpaper, w, w.label()).changed();
                         }
                     });
                     // Window and Dock icon, or the home screen one on iOS; nothing to change on Android.
                     if crate::settings::os() != "android" {
                         choice(ui, tr("Icon"), p.icon.label(), |ui| {
                             for i in IconChoice::ALL {
-                                changed |= ui.selectable_value(&mut p.icon, i, i.label()).changed();
+                                changed |= crate::choice_sheet::value(ui, &mut p.icon, i, i.label()).changed();
                             }
                         });
                     }
                     choice(ui, tr("Automatic night"), p.auto_night.label(), |ui| {
                         for a in AutoNight::ALL {
-                            changed |= ui.selectable_value(&mut p.auto_night, a, a.label()).changed();
+                            changed |= crate::choice_sheet::value(ui, &mut p.auto_night, a, a.label()).changed();
                         }
                     });
                 });

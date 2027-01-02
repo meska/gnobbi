@@ -40,6 +40,7 @@ mod pick;
 mod picker_tests;
 #[cfg(test)]
 mod account_title_tests;
+mod choice_sheet;
 mod composer;
 mod composer_state;
 mod dialog;
@@ -1312,7 +1313,7 @@ impl App {
                 #[cfg(not(feature = "calls"))]
                 let call_has_window = false;
                 if !call_has_window && ctx.input(|i| i.key_pressed(egui::Key::Escape))
-                    && (session.viewer.is_none() || session.viewer_in_window()) && !egui::Popup::is_any_open(&ctx)
+                    && (session.viewer.is_none() || session.viewer_in_window()) && !egui::Popup::is_any_open(&ctx) && !choice_sheet::is_open(&ctx)
                     && !session.new_open && session.explore.is_none() && !session.poll_open && session.poll_votes.is_none() && !session.main_edit()
                     && !(self.rail.devices && session.verification.as_ref().is_some_and(devices::modal_open)) && self.pending_web.is_none() && self.sign_out.is_none() && !self.account_form.editing()
                     && ![session.attachment.as_ref(), session.thread.as_ref().and_then(|th| th.attachment.as_ref())].into_iter().flatten().any(|p| p.shown.is_some())
@@ -5522,6 +5523,9 @@ mod tests {
         assert!(esc(&mut app, true), "menu on top: the panel stays");
         assert_eq!(app.viewer_bars, None, "closed viewer: the usual bars are back");
         egui::Popup::close_all(&ctx);
+        choice_sheet::pretend_open(&ctx);
+        assert!(esc(&mut app, false), "a sheet on top: the panel stays");
+        let _ = ctx.run_ui(egui::RawInput::default(), |_| {});
         assert!(!esc(&mut app, false), "nothing on top: Esc closes the panel");
     }
 

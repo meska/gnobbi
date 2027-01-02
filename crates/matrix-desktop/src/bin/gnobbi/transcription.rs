@@ -395,8 +395,8 @@ pub fn speech_page(ui: &mut Ui, state: &mut Settings, t: &DesignTokens) {
     let auto = i18n::t("Auto");
     let current = state.language.map_or(auto, language_name);
     crate::settings::choice_in(ui, "transcription-language", i18n::t("Language"), current, |ui| {
-        ui.selectable_value(&mut state.language, None, auto);
-        for &code in LANGS { ui.selectable_value(&mut state.language, Some(code), language_name(code)); }
+        crate::choice_sheet::value(ui, &mut state.language, None, auto);
+        for &code in LANGS { crate::choice_sheet::value(ui, &mut state.language, Some(code), language_name(code)); }
     });
     if matches!(backend, Availability::NeedsModel { .. }) { speech_row(ui, state, t); }
 }
@@ -438,7 +438,7 @@ pub fn own_rows(ui: &mut Ui, state: &mut Settings, t: &DesignTokens) {
     let (mut from, mut to) = (state.own_from.unwrap_or("en"), state.own_to.unwrap_or("it"));
     for (id, label, code) in [("own-from", i18n::t("From language"), &mut from), ("own-to", i18n::t("To language"), &mut to)] {
         crate::settings::choice_in(ui, id, label, language_name(code), |ui| {
-            for (c, _) in transcribe::MODEL_LANGUAGES { ui.selectable_value(code, c, language_name(c)); }
+            for (c, _) in transcribe::MODEL_LANGUAGES { crate::choice_sheet::value(ui, code, c, language_name(c)); }
         });
     }
     (state.own_from, state.own_to) = (Some(from), Some(to));
@@ -506,8 +506,8 @@ pub fn pages(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &matrix_
             let current = p.translate_to.as_deref().map_or(auto, language_name);
             let mut chosen = p.translate_to.clone();
             crate::settings::choice_in(ui, "translate-to", i18n::t("Translate to"), current, |ui| {
-                ui.selectable_value(&mut chosen, None, auto);
-                for code in transcribe::served_languages() { ui.selectable_value(&mut chosen, Some(code.to_owned()), language_name(code)); }
+                crate::choice_sheet::value(ui, &mut chosen, None, auto);
+                for code in transcribe::served_languages() { crate::choice_sheet::value(ui, &mut chosen, Some(code.to_owned()), language_name(code)); }
             });
             p.translate_to = chosen;
             skip_rows(ui, &mut p.translate_skip);
@@ -538,7 +538,7 @@ fn speech_row(ui: &mut Ui, state: &mut Settings, t: &DesignTokens) {
     let idle = !state.importing && !matches!(state.model, Model::Download(_));
     let mut chosen = selected.clone();
     ui.add_enabled_ui(idle, |ui| crate::settings::choice_in(ui, "transcription-model", i18n::t("Model"), current, |ui| {
-        for (id, label) in &options { ui.selectable_value(&mut chosen, id.clone(), label); }
+        for (id, label) in &options { crate::choice_sheet::value(ui, &mut chosen, id.clone(), label); }
     }));
     if chosen != selected { (state.selected, state.picked) = (Some(chosen), true); }
     let (bytes, what) = match &state.custom {

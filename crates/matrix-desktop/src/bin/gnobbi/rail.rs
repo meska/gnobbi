@@ -774,6 +774,10 @@ pub fn edit_window(ctx: &egui::Context, session: &mut crate::session::Session, f
                     } else if held.is_none() {
                         lit(ui, &resp, crate::dir::flip(r, grab), 10., t);
                     }
+                    // A tap on the row is a tap on its switch.
+                    if resp.clicked() {
+                        act = Some(Edit::Toggle(i));
+                    }
                     if resp.drag_started() {
                         resp.dnd_set_drag_payload(Dragged(row.key, row.id().to_owned()));
                     }

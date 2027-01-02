@@ -16,26 +16,41 @@ pub fn os() -> &'static str {
 
 /// The shared switch: fixed positive label, track on the right, on means active.
 pub fn switch(ui: &mut egui::Ui, label: &str, on: &mut bool, t: &DesignTokens) -> bool {
-    let mut changed = false;
-    ui.horizontal(|ui| {
-        ui.with_layout(crate::dir::row_rev(egui::Align::Center), |ui| {
-            changed = toggle(ui, label, on, t);
-            wrapped_label(ui, label);
+    switch_with(ui, label, on, t, |ui| { wrapped_label(ui, label); })
+}
+
+/// A switch row: the whole of it is the one click target, the track included.
+fn switch_with(ui: &mut egui::Ui, label: &str, on: &mut bool, t: &DesignTokens, name: impl FnOnce(&mut egui::Ui)) -> bool {
+    clickable_row(ui, |ui| {
+        let resp = ui.response().on_hover_cursor(egui::CursorIcon::PointingHand);
+        let changed = resp.clicked();
+        *on ^= changed;
+        ui.horizontal(|ui| {
+            ui.set_min_height(crate::mobile::target(0.));
+            ui.with_layout(crate::dir::row_rev(egui::Align::Center), |ui| {
+                let (rect, _) = ui.allocate_exact_size(TOGGLE, Sense::hover());
+                track(ui, rect, *on, resp.has_focus(), t);
+                name(ui);
+            });
         });
-    });
-    changed
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Switch, resp.enabled(), *on, label));
+        changed
+    }).inner
+}
+
+/// A row that takes the clicks its own controls leave: its text is not selectable, so a tap on it counts too.
+pub fn clickable_row<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<R> {
+    ui.scope_builder(egui::UiBuilder::new().sense(Sense::click()), |ui| {
+        ui.style_mut().interaction.selectable_labels = false;
+        add(ui)
+    })
 }
 
 /// [`switch`] whose label is an address: one line, cut with «…» when it does not fit, so the switch stays in place.
 fn address_switch(ui: &mut egui::Ui, address: &str, on: &mut bool, t: &DesignTokens) -> bool {
-    let mut changed = false;
-    ui.horizontal(|ui| {
-        ui.with_layout(crate::dir::row_rev(egui::Align::Center), |ui| {
-            changed = toggle(ui, address, on, t);
-            ui.with_layout(crate::dir::row(egui::Align::Center), |ui| ui.add(egui::Label::new(address).truncate()));
-        });
-    });
-    changed
+    switch_with(ui, address, on, t, |ui| {
+        ui.with_layout(crate::dir::row(egui::Align::Center), |ui| ui.add(egui::Label::new(address).truncate()));
+    })
 }
 
 /// «Notifications via email» for the account page: one heading, then a row per address (the same form with one address or many); the address flipped this frame, with its new state.
@@ -64,6 +79,14 @@ pub fn paint_toggle(painter: &egui::Painter, rect: egui::Rect, on: bool, track: 
     painter.circle_filled(crate::dir::flip_pos(rect, egui::pos2(rect.left() + at, rect.center().y)), 8., knob);
 }
 
+/// [`paint_toggle`] in the theme's colours, ringed when it has the keyboard.
+fn track(ui: &egui::Ui, rect: egui::Rect, on: bool, focus: bool, t: &DesignTokens) {
+    paint_toggle(ui.painter(), rect, on, rgb(if on { t.accent } else { t.disabled }), rgb(t.on_accent));
+    if focus {
+        ui.painter().rect_stroke(rect.expand(2.), 12., egui::Stroke::new(1.5, rgb(t.accent)), egui::StrokeKind::Outside);
+    }
+}
+
 /// The switch alone; `label` is what a screen reader says.
 pub fn toggle(ui: &mut egui::Ui, label: &str, on: &mut bool, t: &DesignTokens) -> bool {
     let (rect, resp) = ui.allocate_exact_size(TOGGLE, Sense::click());
@@ -71,10 +94,7 @@ pub fn toggle(ui: &mut egui::Ui, label: &str, on: &mut bool, t: &DesignTokens) -
     if resp.clicked() {
         *on = !*on;
     }
-    paint_toggle(ui.painter(), rect, *on, rgb(if *on { t.accent } else { t.disabled }), rgb(t.on_accent));
-    if resp.has_focus() {
-        ui.painter().rect_stroke(rect.expand(2.), 12., egui::Stroke::new(1.5, rgb(t.accent)), egui::StrokeKind::Outside);
-    }
+    track(ui, rect, *on, resp.has_focus(), t);
     resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Switch, true, *on, label));
     resp.clicked()
 }
@@ -146,13 +166,18 @@ fn choice_row(ui: &mut egui::Ui, scope: &str, label: &str, selected: &str, cut: 
         // Not `wrapped_label`: its row layout takes all the height it is offered, a gap under every choice.
         row.elastic(natural.min(width), |ui| name = Some(ui.add(egui::Label::new(label).wrap()).id));
         row.end(|ui| {
-            let mut list = egui::ComboBox::from_id_salt(scope).selected_text(selected).width(CHOICE_WIDTH.min(width));
+            let mut width = CHOICE_WIDTH.min(width);
             if cut {
-                ui.set_max_width(CHOICE_WIDTH.min(width));
+                ui.set_max_width(width);
+            } else if crate::choice_sheet::phone(ui.ctx()) {
+                // A drop-down grows with its value by itself; the phone's closed list is told how wide.
+                width = width.max(crate::choice_sheet::closed_width(ui, selected).min(ui.ctx().content_rect().width() - 40.));
+            }
+            let mut list = egui::ComboBox::from_id_salt(scope);
+            if cut {
                 list = list.truncate();
             }
-            let list = list.show_ui(ui, |ui| crate::dir::scope(ui, add));
-            let combo = crate::metrics::clickable(list.response);
+            let combo = crate::choice_sheet::show(ui, scope, label, selected, width, list, |ui| crate::dir::scope(ui, add));
             if let Some(name) = name {
                 combo.labelled_by(name);
             }
@@ -201,7 +226,7 @@ fn auto_download(ui: &mut egui::Ui, auto: &mut matrix_desktop::auto_download::Au
             let current = auto.limit(kind, net);
             choice_in(ui, &format!("auto-download-{net:?}-{kind:?}"), kind.label(), current.label(), |ui| {
                 for limit in Limit::ALL {
-                    if ui.selectable_label(limit == current, limit.label()).clicked() {
+                    if crate::choice_sheet::entry(ui, limit == current, limit.label()).clicked() {
                         auto.set(kind, net, limit);
                         changed = true;
                     }
@@ -231,7 +256,7 @@ fn media_cache(ui: &mut egui::Ui, mb: &mut u32, used: Option<u64>) -> (bool, boo
         ui.spacing_mut().combo_height = rows * (crate::metrics::button() + ui.spacing().item_spacing.y);
         choice(ui, tr("Media cache"), &size_label(u64::from(*mb) << 20), |ui| {
             for offered in matrix_desktop::MEDIA_CACHE_MB {
-                if ui.selectable_label(offered == *mb, size_label(u64::from(offered) << 20)).clicked() {
+                if crate::choice_sheet::entry(ui, offered == *mb, size_label(u64::from(offered) << 20)).clicked() {
                     *mb = offered;
                     changed = true;
                 }
@@ -307,7 +332,7 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
                     if let Some((_, shown)) = push.items.get(push.current) {
                         choice(ui, tr("Push"), shown, |ui| {
                             for (i, (id, label)) in push.items.iter().enumerate() {
-                                if ui.selectable_label(i == push.current, label).clicked() {
+                                if crate::choice_sheet::entry(ui, i == push.current, label).clicked() {
                                     crate::push_choice::select(id);
                                 }
                             }
@@ -552,7 +577,125 @@ mod tests {
         assert!(wifi.top() - above >= 8., "list bottom {above}, group {wifi:?}");
     }
 
+    /// A 436 pt touch screen driven by the finger; `seen` is every text painted inside its clip.
+    struct Phone { ctx: egui::Context, time: f64, seen: Vec<(String, egui::Rect)> }
+
+    impl Phone {
+        fn new() -> Self {
+            crate::mobile::FORCE_TOUCH.set(true);
+            let ctx = crate::icons::test_context();
+            crate::metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
+            Phone { ctx, time: 0., seen: Vec::new() }
+        }
+
+        fn frame(&mut self, events: Vec<egui::Event>, add: &mut dyn FnMut(&mut egui::Ui)) {
+            self.time += 0.1;
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 800.))), time: Some(self.time), events, ..Default::default() };
+            let mut out = self.ctx.run_ui(input, |ui| add(ui));
+            out.textures_delta.clear();
+            self.seen = out.shapes.iter().filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) => {
+                    let r = t.galley.rect.translate(t.pos.to_vec2());
+                    c.clip_rect.expand(0.5).contains_rect(r).then(|| (t.galley.text().to_owned(), r))
+                }
+                _ => None,
+            }).collect();
+        }
+
+        fn settle(&mut self, add: &mut dyn FnMut(&mut egui::Ui)) {
+            for _ in 0..8 { self.frame(vec![], add); }
+        }
+
+        fn tap(&mut self, at: egui::Pos2, add: &mut dyn FnMut(&mut egui::Ui)) {
+            let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            self.frame(vec![egui::Event::PointerMoved(at), button(true)], add);
+            self.frame(vec![button(false)], add);
+            self.settle(add);
+        }
+
+        fn at(&self, name: &str) -> Option<egui::Rect> {
+            self.seen.iter().rev().find(|(s, _)| s == name).map(|(_, r)| *r)
+        }
+    }
+
+    impl Drop for Phone {
+        fn drop(&mut self) { crate::mobile::FORCE_TOUCH.set(false); }
+    }
+
+    #[test]
+    fn a_phone_choice_opens_a_sheet_with_every_entry_and_the_chosen_one_on_screen() {
+        use matrix_desktop::auto_download::{AutoDownload, Kind, Limit, Network};
+        super::FORCE_OS.set(Some("android"));
+        let mut auto = AutoDownload::default();
+        let last = *Limit::ALL.last().unwrap();
+        auto.set(Kind::ALL[0], Network::Mobile, last);
+        let mut page = |ui: &mut egui::Ui| { super::auto_download(ui, &mut auto); };
+        let mut phone = Phone::new();
+        phone.settle(&mut page);
+        // The first one is the mobile-network photo row (Wi-Fi has the same value further down).
+        let closed = phone.seen.iter().find(|(s, _)| s == last.label()).expect("the closed list shows its value").1;
+        phone.tap(closed.center(), &mut page);
+        let missing: Vec<&str> = Limit::ALL.iter().map(|l| l.label()).filter(|l| phone.at(l).is_none()).collect();
+        assert!(missing.is_empty(), "not on screen: {missing:?}, painted {:?}", phone.seen);
+        let entry = phone.at(last.label()).unwrap();
+        assert!(entry.center().y > 400., "the sheet rises from the bottom: {entry:?}");
+        // A tap on an entry chooses it and closes the sheet.
+        let first = Limit::ALL[0];
+        let at = phone.at(first.label()).unwrap().center();
+        phone.tap(at, &mut page);
+        super::FORCE_OS.set(None);
+        assert!(phone.at(Limit::ALL[1].label()).is_none(), "the sheet is gone: {:?}", phone.seen);
+        assert_eq!(auto.limit(Kind::ALL[0], Network::Mobile), first);
+    }
+
+    #[test]
+    fn a_tap_anywhere_on_a_switch_row_flips_it_once() {
+        let t = matrix_desktop::DARK;
+        let mut on = false;
+        let mut row = egui::Rect::NOTHING;
+        let mut phone = Phone::new();
+        // Label, empty middle and the oval itself.
+        for (tap, (x, expected)) in [(None, true), (Some(218.), false), (Some(436. - 18.), true)].into_iter().enumerate() {
+            let mut page = |ui: &mut egui::Ui| { super::switch(ui, "Link previews", &mut on, &t); row = ui.min_rect(); };
+            phone.settle(&mut page);
+            let at = phone.at("Link previews").unwrap().center();
+            phone.tap(egui::pos2(x.unwrap_or(at.x), at.y), &mut page);
+            assert_eq!(on, expected, "tap {tap}, row {row:?}");
+        }
+        assert!(row.height() >= crate::metrics::button(), "a finger fits the row: {row:?}");
+    }
+
+    #[test]
+    fn a_tap_on_an_email_address_flips_its_switch() {
+        let t = matrix_desktop::DARK;
+        let rows = vec![("anna@example.org".to_owned(), false)];
+        let mut flipped = Vec::new();
+        let mut page = |ui: &mut egui::Ui| flipped.extend(super::email_notifications(ui, &rows, &t));
+        let mut phone = Phone::new();
+        phone.settle(&mut page);
+        let at = phone.at("anna@example.org").unwrap().center();
+        phone.tap(at, &mut page);
+        assert_eq!(flipped, [("anna@example.org".to_owned(), true)]);
+    }
+
     use eframe::egui;
+
+    /// A long list: the chosen entry, far down, is brought into view; the ones above stay reachable by dragging.
+    #[test]
+    fn a_long_sheet_opens_on_the_chosen_entry() {
+        let mut chosen = 35;
+        let mut page = |ui: &mut egui::Ui| {
+            crate::choice_sheet::show(ui, "long", "Number", &format!("value {chosen}"), 150., egui::ComboBox::from_id_salt("long"), |ui| {
+                for n in 0..40 { crate::choice_sheet::value(ui, &mut chosen, n, format!("entry {n}")); }
+            });
+        };
+        let mut phone = Phone::new();
+        phone.settle(&mut page);
+        let closed = phone.at("value 35").unwrap().center();
+        phone.tap(closed, &mut page);
+        assert!(phone.at("entry 35").is_some() && phone.at("Number").is_some(), "{:?}", phone.seen);
+        assert!(phone.at("entry 0").is_none(), "the list scrolls: {:?}", phone.seen);
+    }
 
     fn texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {
         fn walk(s: &egui::Shape, out: &mut Vec<String>) {
@@ -827,7 +970,7 @@ mod tests {
         let width = width / zoom;
         let ctx = crate::icons::test_context();
         ctx.keep_accesskit_update();
-        let (mut seen, mut flipped) = (vec![], None);
+        let (mut seen, mut flipped, mut tracks) = (vec![], None, vec![]);
         for frame in 0..40 {
             let mut events = vec![];
             if let (Some(p), 38..) = (click, frame) {
@@ -844,10 +987,14 @@ mod tests {
             });
             out.textures_delta.clear();
             seen = texts(&out.shapes);
+            // The tracks as painted: [x, width] of every rect as big as a switch.
+            tracks = out.shapes.iter().filter_map(|c| match &c.shape { egui::Shape::Rect(r) if r.rect.height() == super::TOGGLE.y => Some([r.rect.left(), r.rect.width()]), _ => None }).collect::<Vec<_>>();
             if frame < 38 { flipped = None; }
         }
         let tree = ctx.last_accesskit_update().expect("tree kept");
-        (seen, matrix_desktop::a11y_dump::to_json(&tree, 1., (width, 1200.)), flipped)
+        let mut v = matrix_desktop::a11y_dump::to_json(&tree, 1., (width, 1200.));
+        v["tracks"] = tracks.into();
+        (seen, v, flipped)
     }
 
     fn addrs(n: usize) -> Vec<(String, bool)> {
@@ -856,6 +1003,11 @@ mod tests {
 
     fn switches(v: &serde_json::Value) -> Vec<&serde_json::Value> {
         v["nodes"].as_array().unwrap().iter().filter(|n| n["label"].as_str().is_some_and(|l| l.contains('@'))).collect()
+    }
+
+    /// (left, width) of the painted tracks.
+    fn tracks(v: &serde_json::Value) -> Vec<(f32, f32)> {
+        v["tracks"].as_array().unwrap().iter().map(|r| (r[0].as_f64().unwrap() as f32, r[1].as_f64().unwrap() as f32)).collect()
     }
 
     /// The heading appears once with 1, 2 or 3 addresses, and never as part of a row.
@@ -880,11 +1032,11 @@ mod tests {
         let rect = |n: &serde_json::Value, k: &str| n["rect"][k].as_f64().unwrap();
         for n in &rows {
             assert!(rect(n, "x") + rect(n, "w") <= 436. + 0.5, "switch inside the drawer: {n}");
-            assert!(rect(n, "w") <= 40., "the switch keeps its width: {n}");
         }
+        assert_eq!(tracks(&v).len(), 3);
+        assert!(tracks(&v).iter().all(|(x, w)| *w == super::TOGGLE.x && x + w <= 416.5), "the switch keeps its width: {:?}", tracks(&v));
         let (_, short, _) = page(436., &addrs(3)[1..].to_vec(), None);
-        let x = |v: &serde_json::Value, a: &str| switches(v).iter().find(|n| n["label"] == a).map(|n| rect(n, "x")).unwrap();
-        assert_eq!(x(&v, "marco@example.org"), x(&short, "marco@example.org"));
+        assert_eq!(tracks(&v)[1].0, tracks(&short)[0].0);
         assert!(rows.iter().any(|n| n["label"] == long));
         // One text line per address: none of the drawn texts wraps.
         assert!(seen.iter().all(|s| !s.contains('\n')), "{seen:?}");
@@ -917,12 +1069,13 @@ mod tests {
             let f = |n: &serde_json::Value, k: &str| n["rect"][k].as_f64().unwrap() as f32;
             for n in &rows {
                 assert!(f(n, "x") + f(n, "w") <= 436. / zoom + 0.5, "zoom {zoom}: switch inside the drawer: {n}");
-                assert!((f(n, "w") - 36.).abs() < 0.5, "zoom {zoom}: the target keeps its size: {n}");
+                assert!(f(n, "w") >= 36., "zoom {zoom}: the target is the row: {n}");
             }
             let mut y: Vec<f32> = rows.iter().map(|n| f(n, "y")).collect();
             y.sort_by(f32::total_cmp); // the tree is not in screen order
             assert!(y.windows(2).all(|w| w[1] > w[0] + 16.), "zoom {zoom}: rows do not overlap: {y:?}");
-            assert!(rows.windows(2).all(|w| (f(w[0], "x") - f(w[1], "x")).abs() < 0.5), "zoom {zoom}: the switches line up");
+            let at = tracks(&v);
+            assert!(at.len() == 3 && at.iter().all(|(x, w)| *w == super::TOGGLE.x && *x == at[0].0), "zoom {zoom}: the switches line up {at:?}");
         }
     }
 

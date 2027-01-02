@@ -1063,7 +1063,7 @@ fn editor(ctx: &egui::Context, panel: &mut Panel, t: &DesignTokens) {
             let name = own.iter().find(|(id, ..)| Some(id) == target.as_ref()).map_or("", |(_, n, _)| n.as_str());
             crate::settings::choice(ui, i18n::t("Pack"), name, |ui| {
                 for (id, name, _) in &own {
-                    ui.selectable_value(&mut e.pack, Some(id.clone()), name);
+                    crate::choice_sheet::value(ui, &mut e.pack, Some(id.clone()), name);
                 }
             });
         }
@@ -1105,22 +1105,27 @@ fn manage(ctx: &egui::Context, panel: &mut Panel, textures: &Avatars, t: &Design
             }
             for p in &packs {
                 let open = m.open.as_deref() == Some(p.id.as_str());
-                ui.horizontal(|ui| {
-                    let (rect, _) = ui.allocate_exact_size(Vec2::splat(slot), Sense::hover());
-                    pack_picture(ui, rect, p, textures, t);
-                    ui.with_layout(crate::dir::row_rev(egui::Align::Center), |ui| {
-                        let mut on = p.enabled;
-                        if crate::settings::toggle(ui, &i18n::t("Show {name}").replace("{name}", &p.name), &mut on, t) && !busy {
-                            act = Some(Act::Edit(PackEdit::Enable { pack: p.id.clone(), on }));
-                        }
-                        if crate::icons::button(ui, if open { Icon::CaretUp } else { Icon::CaretDown }, false, &p.name).clicked() {
-                            m.open = (!open).then(|| p.id.clone());
-                            (m.rename, m.delete, m.share, m.picked, m.renaming) = (None, None, None, None, None);
-                        }
-                        ui.label(RichText::new(p.stickers.len().to_string()).small().color(rgb(t.secondary)));
-                        ui.with_layout(crate::dir::row(egui::Align::Center), |ui| ui.add(egui::Label::new(&p.name).truncate()));
+                let row = crate::settings::clickable_row(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let (rect, _) = ui.allocate_exact_size(Vec2::splat(slot), Sense::hover());
+                        pack_picture(ui, rect, p, textures, t);
+                        ui.with_layout(crate::dir::row_rev(egui::Align::Center), |ui| {
+                            let mut on = p.enabled;
+                            if crate::settings::toggle(ui, &i18n::t("Show {name}").replace("{name}", &p.name), &mut on, t) && !busy {
+                                act = Some(Act::Edit(PackEdit::Enable { pack: p.id.clone(), on }));
+                            }
+                            if crate::icons::button(ui, if open { Icon::CaretUp } else { Icon::CaretDown }, false, &p.name).clicked() {
+                                m.open = (!open).then(|| p.id.clone());
+                                (m.rename, m.delete, m.share, m.picked, m.renaming) = (None, None, None, None, None);
+                            }
+                            ui.label(RichText::new(p.stickers.len().to_string()).small().color(rgb(t.secondary)));
+                            ui.with_layout(crate::dir::row(egui::Align::Center), |ui| ui.add(egui::Label::new(&p.name).truncate()));
+                        });
                     });
                 });
+                if row.response.clicked() && !busy {
+                    act = Some(Act::Edit(PackEdit::Enable { pack: p.id.clone(), on: !p.enabled }));
+                }
                 if !open {
                     continue;
                 }

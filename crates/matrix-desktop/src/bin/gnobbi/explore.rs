@@ -197,13 +197,14 @@ fn controls_desktop(ui: &mut egui::Ui, e: &mut Explore, t: &DesignTokens) -> boo
         // the picker is as wide as its text, never wider than the row; a longer name ends in an ellipsis
         let natural = text_w(ui, &label) + 2. * sp.button_padding.x + sp.icon_spacing + sp.icon_width;
         let menu = e.menu();
-        let combo = egui::ComboBox::from_id_salt("explore-server").height(menu_height(ui.ctx())).width(natural.min(ui.available_size_before_wrap().x)).wrap_mode(egui::TextWrapMode::Truncate).selected_text(label).show_ui(ui, |ui| {
+        let width = natural.min(ui.available_size_before_wrap().x);
+        let list = egui::ComboBox::from_id_salt("explore-server").height(menu_height(ui.ctx())).wrap_mode(egui::TextWrapMode::Truncate);
+        crate::choice_sheet::show(ui, "explore-server", "", &label, width, list, |ui| {
             for (pick, name) in menu {
-                ui.selectable_value(&mut e.pick, pick, name);
+                crate::choice_sheet::value(ui, &mut e.pick, pick, name);
             }
-            ui.selectable_value(&mut e.pick, Pick::Other, i18n::t("Other server…"));
+            crate::choice_sheet::value(ui, &mut e.pick, Pick::Other, i18n::t("Other server…"));
         });
-        crate::metrics::clickable(combo.response);
         let star_w = crate::metrics::button() + sp.item_spacing.x;
         if e.pick == Pick::Other {
             const FIELD: f32 = 150.;
@@ -251,13 +252,14 @@ fn controls_phone(ui: &mut egui::Ui, e: &mut Explore, t: &DesignTokens) -> bool 
     ui.horizontal(|ui| {
         let width = if other { ui.available_width() } else { ui.available_width() - side - gap };
         ui.allocate_ui(Vec2::new(width, side), |ui| {
-            let combo = egui::ComboBox::from_id_salt("explore-server").height(menu_height(ui.ctx())).width(ui.available_width()).wrap_mode(egui::TextWrapMode::Truncate).selected_text(label).show_ui(ui, |ui| {
+            let width = ui.available_width();
+            let list = egui::ComboBox::from_id_salt("explore-server").height(menu_height(ui.ctx())).wrap_mode(egui::TextWrapMode::Truncate);
+            crate::choice_sheet::show(ui, "explore-server", "", &label, width, list, |ui| {
                 for (pick, name) in menu {
-                    ui.selectable_value(&mut e.pick, pick, name);
+                    crate::choice_sheet::value(ui, &mut e.pick, pick, name);
                 }
-                ui.selectable_value(&mut e.pick, Pick::Other, i18n::t("Other server…"));
+                crate::choice_sheet::value(ui, &mut e.pick, Pick::Other, i18n::t("Other server…"));
             });
-            crate::metrics::clickable(combo.response);
         });
         if !other {
             star_at(ui);
