@@ -832,17 +832,11 @@ pub(crate) async fn run_service(
                 }
                 match own_profile(&client).await {
                     Some(profile) if shown.as_ref() != Some(&profile) => {
-                        let first = shown.is_none();
-                        let has_avatar = profile.2.is_some();
                         shown = Some(profile.clone());
                         let (user_id, display_name, avatar) = profile;
                         let device_id = client.device_id().map(|d| d.to_string());
                         if events.send(VerificationEvent::Profile { account_id, user_id, display_name, device_id, avatar }).await.is_err() { break; }
                         if events.send(profile_capabilities(&client, account_id).await).await.is_err() { break; }
-                        if first
-                            && let Some(dir) = account_dir.as_deref()
-                            && crate::avatar_offer::claim(&client, dir, has_avatar).await
-                            && events.send(VerificationEvent::AvatarOffer { account_id }).await.is_err() { break; }
                     }
                     _ => (),
                 }

@@ -255,8 +255,6 @@ pub struct DeviceVerification {
     own_device: Option<String>,
     own: Option<matrix_engine::verification::VerificationDevice>,
     profile_avatar: Option<String>,
-    /// The one-time gnome proposal is on screen.
-    avatar_offer: bool,
     /// Key recovery complete (backup on, cross-signing keys held); None until the engine says.
     keys_complete: Option<bool>,
     key_recovery: Option<matrix_engine::signin::RecoveryState>,
@@ -340,7 +338,6 @@ impl DeviceVerification {
             own_device: None,
             own: None,
             profile_avatar: None,
-            avatar_offer: false,
             keys_complete: None,
             key_recovery: None,
             recovery_done: false,
@@ -397,12 +394,6 @@ impl DeviceVerification {
     }
     pub fn profile(&self) -> Option<&(String, Option<String>)> {
         self.profile.as_ref()
-    }
-    pub fn avatar_offer(&self) -> bool {
-        self.avatar_offer
-    }
-    pub fn close_avatar_offer(&mut self) {
-        self.avatar_offer = false;
     }
     /// This session's device ID (not in `devices()`); None until the profile arrives.
     pub fn own_device(&self) -> Option<&str> {
@@ -801,7 +792,6 @@ impl DeviceVerification {
                 self.own_device = device_id;
                 self.profile_avatar = avatar;
             }
-            VerificationEvent::AvatarOffer { account_id } if account_id == self.account => self.avatar_offer = true,
             VerificationEvent::Snapshot(snapshot) if snapshot.account_id == self.account => {
                 if self.popup && self.snapshot.as_ref().is_some_and(|s| s.user_id != snapshot.user_id || s.flow_id != snapshot.flow_id) {
                     return;

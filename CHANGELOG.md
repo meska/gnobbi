@@ -13,7 +13,6 @@
 - iPhone e iPad: bloccare lo schermo o cambiare app non chiude più la chiamata in corso; se il collegamento non era ancora pronto, al rientro si legge «Chiamata non riuscita». Se l’altro chiude mentre l’app è in secondo piano, il microfono si spegne subito.
 - Chiamate su iPhone e Android: tasto vivavoce nella barra. La voce parte sull'auricolare, il video sul vivavoce; cuffie, Bluetooth e auto hanno la precedenza.
 - iPhone: in chiamata l'audio va anche alle cuffie Bluetooth. Se il microfono è negato o non parte, la barra chiamata lo dice, anche con «Riprova» e rispondendo.
-- Chi non ha un avatar riceve, una sola volta per account, la proposta di uno gnomo sotto l’elenco delle chat: un altro, usa o chiudi.
 - «Test chiamata»: c'è anche «Fotocamera», con anteprima dal vivo solo sul dispositivo (niente viene inviato o salvato) e scelta della fotocamera (elenco su computer, anteriore/posteriore su telefono); si spegne con «Interrompi» o uscendo dalla pagina.
 - iPhone e iPad: rientrando dopo un po' in secondo piano l'app non riparte più dallo sblocco, anche con la rete lenta o assente; restano chat, posizione e bozza.
 - iPhone e iPad: i campi di testo si comportano come quelli di iOS. Il tocco porta il cursore al bordo della parola senza aprire il menu; il tocco sul cursore o sulla selezione, il doppio tocco (parola) e il triplo (paragrafo) aprono il menu di sistema; tenendo premuto compare la lente per spostare il cursore; lo scorrimento sul campo scorre la pagina.

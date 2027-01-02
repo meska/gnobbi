@@ -783,11 +783,6 @@ tab	Join	Pridruži
 	Input volume	Ulazna jačina zvuka
 	Output volume	Izlazna jačina zvuka
 
-# gnome offer
-	Gnome avatar	Avatar patuljka
-	Another gnome	Drugi patuljak
-	Use	Koristi
-
 # ignored users
 	Privacy	Privatnost
 	Ignored users	Ignorisani korisnici

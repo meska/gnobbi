@@ -1096,11 +1096,6 @@ tab	Join	Intra
 	Input volume	Sonus intrans
 	Output volume	Sonus exiens
 
-# gnome offer
-	Gnome avatar	Imago gnomi
-	Another gnome	Alius gnomus
-	Use	Adhibe
-
 # ignored users
 	Privacy	Secretum
 	Ignored users	Usores neglecti

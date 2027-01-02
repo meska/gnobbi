@@ -138,7 +138,6 @@ mod share_flow;
 mod status_pill;
 mod timeline;
 mod update_button;
-mod gnome_offer;
 mod verify;
 mod touch_list;
 mod touch_menu;
@@ -1519,8 +1518,6 @@ impl App {
         #[cfg(debug_assertions)]
         about::demo(&ctx, &t);
         #[cfg(debug_assertions)]
-        gnome_offer::demo(&ctx, &t);
-        #[cfg(debug_assertions)]
         password::demo(&ctx, &t);
         #[cfg(debug_assertions)]
         poll::demo(&ctx, chat_background(&t), &t);
@@ -2416,9 +2413,9 @@ impl App {
                 // One column: the list takes the whole width left of the rail and the chat is not drawn; a tap on a row, the open one too, goes to the chat.
                 let list_fill = list_fill(t);
                 if single {
-                    narrow_list(ui, session, &mut self.list_open, &self.root, self.dirs.as_ref(), list_fill, unified, t);
+                    narrow_list(ui, session, &mut self.list_open, self.dirs.as_ref(), list_fill, unified, t);
                 } else {
-                    wide_list(ui, session, &mut self.prefs, &self.root, self.dirs.as_ref(), list_fill, unified, t);
+                    wide_list(ui, session, &mut self.prefs, self.dirs.as_ref(), list_fill, unified, t);
                 }
                 if single && !both {
                     list_only = true;
@@ -4618,11 +4615,10 @@ const HEADER_MIN_HEIGHT: f32 = 300.;
 fn header_hidden(keyboard_open: bool, height_left: f32) -> bool { keyboard_open && height_left < HEADER_MIN_HEIGHT }
 
 /// Narrow window: the list takes the whole width left of the rail; a tap on a row, the open one too, goes to the chat.
-fn narrow_list(ui: &mut egui::Ui, session: &mut Session, list_open: &mut bool, root: &std::path::Path, dirs: Option<&AppDirs>, list_fill: egui::Color32, unified: Option<list::Unified>, t: &DesignTokens) {
+fn narrow_list(ui: &mut egui::Ui, session: &mut Session, list_open: &mut bool, dirs: Option<&AppDirs>, list_fill: egui::Color32, unified: Option<list::Unified>, t: &DesignTokens) {
         dir::panel_start("list-narrow").exact_size(ui.available_width()).resizable(false).show_separator_line(false).frame(bar(t).fill(list_fill)).show(ui, |ui| dir::scope(ui, |ui| {
             let mut new_chat = false;
             update_button::bar(ui, dirs, t);
-            gnome_offer::of_session(ui, session, root, t);
             if list::rooms(ui, session, &mut new_chat, t, unified) {
                 *list_open = false;
             }
@@ -4631,7 +4627,7 @@ fn narrow_list(ui: &mut egui::Ui, session: &mut Session, list_open: &mut bool, r
 }
 
 /// Wide window: the resizable list, its width remembered once the drag is over.
-fn wide_list(ui: &mut egui::Ui, session: &mut Session, prefs: &mut Preferences, root: &std::path::Path, dirs: Option<&AppDirs>, list_fill: egui::Color32, unified: Option<list::Unified>, t: &DesignTokens) {
+fn wide_list(ui: &mut egui::Ui, session: &mut Session, prefs: &mut Preferences, dirs: Option<&AppDirs>, list_fill: egui::Color32, unified: Option<list::Unified>, t: &DesignTokens) {
         let max = list_max_width(ui.ctx().content_rect().width());
         let resize_id = ui.scope_id().with_salt(egui::IdSalt::new("list")).with("__resize");
         let hovered = ui.style().visuals.widgets.hovered.fg_stroke;
@@ -4647,7 +4643,6 @@ fn wide_list(ui: &mut egui::Ui, session: &mut Session, prefs: &mut Preferences, 
                 ui.style_mut().visuals.widgets.active.fg_stroke = active;
                 let mut new_chat = false;
                 update_button::bar(ui, dirs, t);
-                gnome_offer::of_session(ui, session, root, t);
                 dir::scope(ui, |ui| list::rooms(ui, session, &mut new_chat, t, unified));
                 session.new_open |= new_chat;
             });
