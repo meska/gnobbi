@@ -3554,7 +3554,9 @@ impl Session {
                 return Some(true);
             }
             OperationResult::StickerEdited { result } => {
-                self.stickers.edited(result);
+                if let Some(line) = self.stickers.edited(result) {
+                    self.notice = Some(line.to_owned());
+                }
                 return Some(true);
             }
             OperationResult::LastPlace(fix, zoom) => {

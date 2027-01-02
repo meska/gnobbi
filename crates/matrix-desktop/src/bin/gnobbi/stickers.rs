@@ -278,8 +278,8 @@ pub struct Panel {
     /// A link that is no pack (or could not be read), to be opened as an ordinary link; and the one already given back.
     pub reopen: Option<matrix_desktop::SafeWebUrl>,
     reopened: Option<matrix_desktop::SafeWebUrl>,
-    /// For each edit queued, whether it is an import (its error is worded for a link).
-    imports: std::collections::VecDeque<bool>,
+    /// For each edit queued, whether it is an import (its error is worded for a link) and whether it is a GIF saved from a message.
+    imports: std::collections::VecDeque<(bool, bool)>,
     /// The sticker whose actions are shown, and whether its «move to» list is.
     picked: Option<(Sticker, bool)>,
 }
@@ -385,21 +385,21 @@ impl Panel {
     pub fn edit(&mut self, edit: PackEdit) {
         self.error = None;
         self.busy = true;
-        self.imports.push_back(matches!(edit, PackEdit::Import { .. }));
+        self.imports.push_back((matches!(edit, PackEdit::Import { .. }), matches!(edit, PackEdit::AddMessage { gif: true, .. })));
         self.edits.push(edit);
     }
 
-    /// The answer to an edit: the packs are read again either way.
-    pub fn edited(&mut self, result: &Result<(), matrix_engine::operations::OperationError>) {
+    /// The answer to an edit: the packs are read again either way. The line to show over the chat, if it has no other sign.
+    pub fn edited(&mut self, result: &Result<(), matrix_engine::operations::OperationError>) -> Option<&'static str> {
         self.busy = !self.edits.is_empty();
         self.fetched = None;
-        let import = self.imports.pop_front().unwrap_or(false);
+        let (import, saved_gif) = self.imports.pop_front().unwrap_or_default();
         if import && let Some(sheet) = self.link.as_mut().filter(|l| l.adding) {
             match result {
                 Ok(()) => self.link = None,
                 Err(e) => (sheet.adding, sheet.error) = (false, Some(i18n::t(import_error_line(*e)))),
             }
-            return;
+            return None;
         }
         if let Err(e) = result {
             self.error = Some(i18n::t(if import { import_error_line(*e) } else { edit_error_line(*e) }));
@@ -407,6 +407,7 @@ impl Panel {
             self.room_packs.retain(|_, r| matches!(r, RoomPacks::Asking(_) | RoomPacks::Stale));
             self.room_packs.values_mut().for_each(|r| *r = RoomPacks::Stale);
         }
+        (saved_gif && result.is_ok()).then(|| i18n::t("Added to my GIFs"))
     }
 
     /// A tap on a `matrix.to/#/!id?via=…` link opens the pack sheet; `false` for any other link, or one already found not to be a pack.
@@ -1711,6 +1712,20 @@ mod tests {
         let it = include_str!("../../../locales/it.tsv");
         for key in ["File too large for a sticker", "This file cannot be a sticker", "Message or pack not found", "Server error, stickers not saved"] {
             assert!(it.contains(&format!("\t{key}\t")), "{key}");
+        }
+    }
+
+    /// Only a «Add to my GIFs» that went through says so; a failed one shows the error alone.
+    #[test]
+    fn a_saved_gif_message_is_confirmed_and_a_failed_one_is_not() {
+        use matrix_engine::operations::OperationError as E;
+        let add = |gif| PackEdit::AddMessage { pack: None, default_name: "Stickers".into(), room: "!r:s".into(), event: "$e".into(), gif };
+        let mut panel = Panel::default();
+        for (edit, result, said) in [(add(true), Ok(()), Some("Added to my GIFs")), (add(true), Err(E::TooLarge), None), (add(false), Ok(()), None), (PackEdit::Create { name: "x".into() }, Ok(()), None)] {
+            panel.edit(edit);
+            panel.edits.clear();
+            assert_eq!(panel.edited(&result), said.map(i18n::t));
+            assert_eq!(panel.error.is_some(), result.is_err());
         }
     }
 

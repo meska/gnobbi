@@ -2916,7 +2916,8 @@ impl App {
             {
                 // Notices and a full recording are handled in every room, the replaced one included.
                 let copied = i18n::t("Image copied");
-                let brief = if s.notice.as_deref() == Some(copied) { copied } else { i18n::t("Saved") };
+                // The confirmations stay 3 s, any other line 6 s.
+                let brief = [copied, i18n::t("Added to my GIFs")].into_iter().find(|&l| s.notice.as_deref() == Some(l)).unwrap_or_else(|| i18n::t("Saved"));
                 // With the viewer on top the notice is the viewer's to draw.
                 if (s.viewer.is_none() || s.viewer_in_window())
                     && let Some(remaining) = s.expire_notice(brief, std::time::Instant::now(), ui.input(|i| i.pointer.any_pressed())) {
