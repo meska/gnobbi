@@ -2,11 +2,11 @@
 # Unsigned GnobbiNSE.appex (notification service extension): Rust core (crates/gnobbi-nse) + thin Swift shell (packaging/ios/nse).
 # No Xcode project (like the app: packaging/ios/bundle-*.sh). Signing is a separate step; bundle-*.sh embeds it when GNOBBI_NSE_APPEX is set.
 # Usage (macOS with Rust + Xcode): packaging/ios/build-nse.sh [target-dir] [device|sim]   -> target-dir/ios-nse/<device|sim>/GnobbiNSE.appex
-# Env: GNOBBI_NSE_ENT (sim only: entitlements plist put in a __TEXT section, the way the simulator reads them), GNOBBI_BUILD (CFBundleVersion, default = commit count), GNOBBI_VERSION (default 1.0): must equal the app's, the signer checks.
+# Env: GNOBBI_NSE_ENT (sim only: entitlements plist put in a __TEXT section, the way the simulator reads them), GNOBBI_BUILD (CFBundleVersion, default = commit count), GNOBBI_VERSION (default 1.0.1): must equal the app's, the signer checks.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../.." && pwd)
 t=${1:-target}; kind=${2:-device}
-build=${GNOBBI_BUILD:-$(git -C "$root" rev-list --count HEAD)}; version=${GNOBBI_VERSION:-1.0}
+build=${GNOBBI_BUILD:-$(git -C "$root" rev-list --count HEAD)}; version=${GNOBBI_VERSION:-1.0.1}
 case $kind in
   device) triple=aarch64-apple-ios; sdk=iphoneos; swift_target=arm64-apple-ios17.0; platform=iPhoneOS;;
   sim) triple=aarch64-apple-ios-sim; sdk=iphonesimulator; swift_target=arm64-apple-ios17.0-simulator; platform=iPhoneSimulator;;

@@ -2,11 +2,11 @@
 # Unsigned GnobbiShare.appex (share extension): Rust core (crates/gnobbi-share, with crates/gnobbi-nse) + thin Swift shell (packaging/ios/share).
 # No Xcode project (like the app: packaging/ios/bundle-*.sh). Signing and embedding in PlugIns are separate steps: bundle-*.sh embeds it when GNOBBI_SHARE_APPEX is set.
 # Usage (macOS with Rust + Xcode): packaging/ios/build-share.sh [target-dir] [device|sim]   -> target-dir/ios-share/<device|sim>/GnobbiShare.appex
-# Env: GNOBBI_SHARE_ENT (sim only: entitlements plist put in a __TEXT section, the way the simulator reads them; default sim.entitlements), GNOBBI_BUILD (CFBundleVersion, default = commit count), GNOBBI_VERSION (default 1.0): must equal the app's, the signer checks.
+# Env: GNOBBI_SHARE_ENT (sim only: entitlements plist put in a __TEXT section, the way the simulator reads them; default sim.entitlements), GNOBBI_BUILD (CFBundleVersion, default = commit count), GNOBBI_VERSION (default 1.0.1): must equal the app's, the signer checks.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../.." && pwd)
 t=${1:-target}; kind=${2:-device}
-build=${GNOBBI_BUILD:-$(git -C "$root" rev-list --count HEAD)}; version=${GNOBBI_VERSION:-1.0}
+build=${GNOBBI_BUILD:-$(git -C "$root" rev-list --count HEAD)}; version=${GNOBBI_VERSION:-1.0.1}
 case $kind in
   device) triple=aarch64-apple-ios; sdk=iphoneos; swift_target=arm64-apple-ios17.0; platform=iPhoneOS;;
   sim) triple=aarch64-apple-ios-sim; sdk=iphonesimulator; swift_target=arm64-apple-ios17.0-simulator; platform=iPhoneSimulator;;
