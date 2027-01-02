@@ -49,9 +49,8 @@ pub fn head_button(ui: &mut egui::Ui) -> bool {
     crate::icons::button(ui, Icon::Phone, false, i18n::t("Call")).clicked()
 }
 
-/// «Calls» in Settings (the audio and test blocks go under these rows); `true` when a choice changed.
+/// What is received, on the «Calls» page (the sound and the test go under it); `true` when a choice changed.
 pub fn settings(ui: &mut egui::Ui, p: &mut Preferences, t: &DesignTokens) -> bool {
-    crate::settings::section(ui, i18n::t("Calls"), t);
     crate::settings::switch(ui, i18n::t("Receive calls"), &mut p.receive_calls, t)
 }
 

@@ -84,7 +84,7 @@ pub fn modal_open(v: &DeviceVerification) -> bool {
 }
 
 /// The «Dispositivi» drawer, opened from «Impostazioni»; «‹» goes back there.
-pub fn show(ctx: &egui::Context, v: &mut DeviceVerification, picture: &crate::avatar::Avatar, rail: &mut crate::rail::State, f: &mut Fields, t: &DesignTokens) {
+pub fn show(ctx: &egui::Context, v: &mut DeviceVerification, picture: &crate::avatar::Avatar, rail: &mut crate::rail::State, t: &DesignTokens) {
     let (mut back, mut begin, mut delete) = (false, None, None);
     let closed = crate::rail::drawer_back(ctx, rail.panel, "devices-drawer", i18n::t("Devices"), rail.devices, t, Some(&mut back), |ui, rect| {
         ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
@@ -100,47 +100,6 @@ pub fn show(ctx: &egui::Context, v: &mut DeviceVerification, picture: &crate::av
                                 v.open_rename();
                             }
                         });
-                    }
-                    crate::settings::section(ui, i18n::t("Keys"), t);
-                    mxid_line(ui, v.profile().map(|p| p.0.as_str()));
-                    if secret_row(ui, "export-row", &mut f.export_pass, i18n::t("Export password"), i18n::t("Export keys")) && !f.export_pass.is_empty() {
-                        // The password is judged before the dialog: a refused one must not leave an empty document behind.
-                        let pass = zeroize::Zeroizing::new(f.export_pass.clone());
-                        if matrix_desktop::key_export::check_password(&pass, &pass).is_ok() {
-                            crate::pick::save_start(ui.ctx(), i18n::t("Export keys"), i18n::t("gnobbi-keys.txt"));
-                        } else {
-                            start_export(v, std::path::PathBuf::new(), &pass);
-                        }
-                    }
-                    export_picked(v, f, crate::pick::done(i18n::t("Export keys")), start_export);
-                    if let Some(page) = &mut v.keys {
-                        // iOS: the temporary file leaves through the share sheet, once; its path means nothing to the user.
-                        if cfg!(target_os = "ios") {
-                            share_once_exported(matches!(page.line, Some((_, false))), f, |p| crate::pick::share(p, "other"));
-                        }
-                        // The refill copy is for the GPUI fields; here nothing refills, so nothing is kept.
-                        page.held = None;
-                        if let Some((text, error)) = &page.line {
-                            match (error, &f.export_path) {
-                                // Android: the path is a descriptor, the document's name is the user's business.
-                                (false, Some(p)) if !cfg!(target_os = "android") => ui.label(i18n::t("{text} in {path}").replace("{text}", text).replace("{path}", &p.display().to_string())),
-                                (true, _) => ui.colored_label(ui.visuals().error_fg_color, text.as_str()),
-                                _ => ui.label(text.as_str()),
-                            };
-                        }
-                    }
-                    if ui.button(i18n::t("Regenerate recovery key")).clicked() {
-                        v.keys = Some(matrix_desktop::key_export::KeysPage::new(matrix_desktop::key_export::KeysKind::Reset));
-                        v.reset_recovery(None);
-                    }
-                    if v.offers_recover_keys(true) {
-                        crate::settings::section(ui, i18n::t("Recover keys"), t);
-                        if secret_row(ui, "recover-row", &mut f.key, i18n::t("Recovery key"), i18n::t("Recover")) && !f.key.trim().is_empty() {
-                            v.recover_keys(zeroize::Zeroizing::new(std::mem::take(&mut f.key)));
-                        }
-                        if let Some(message) = v.key_recovery_message() {
-                            ui.colored_label(ui.visuals().error_fg_color, message);
-                        }
                     }
                     crate::settings::section(ui, i18n::t("Other devices"), t);
                     let others = v.devices().to_vec();
@@ -177,9 +136,54 @@ pub fn show(ctx: &egui::Context, v: &mut DeviceVerification, picture: &crate::av
         v.open_delete(i);
     }
     if back {
-        rail.set_settings(true);
+        if rail.devices_from_privacy { rail.set_category(crate::rail::Category::Privacy) } else { rail.set_settings(true) }
     } else if closed {
         rail.devices = false;
+    }
+}
+
+/// The keys of the account, on «Privacy and security»: export, regenerate the recovery key and, without it, recover.
+pub fn keys_section(ui: &mut egui::Ui, v: &mut DeviceVerification, f: &mut Fields, t: &DesignTokens) {
+    crate::settings::section(ui, i18n::t("Keys"), t);
+    mxid_line(ui, v.profile().map(|p| p.0.as_str()));
+    if secret_row(ui, "export-row", &mut f.export_pass, i18n::t("Export password"), i18n::t("Export keys")) && !f.export_pass.is_empty() {
+        // The password is judged before the dialog: a refused one must not leave an empty document behind.
+        let pass = zeroize::Zeroizing::new(f.export_pass.clone());
+        if matrix_desktop::key_export::check_password(&pass, &pass).is_ok() {
+            crate::pick::save_start(ui.ctx(), i18n::t("Export keys"), i18n::t("gnobbi-keys.txt"));
+        } else {
+            start_export(v, std::path::PathBuf::new(), &pass);
+        }
+    }
+    export_picked(v, f, crate::pick::done(i18n::t("Export keys")), start_export);
+    if let Some(page) = &mut v.keys {
+        // iOS: the temporary file leaves through the share sheet, once; its path means nothing to the user.
+        if cfg!(target_os = "ios") {
+            share_once_exported(matches!(page.line, Some((_, false))), f, |p| crate::pick::share(p, "other"));
+        }
+        // The refill copy is for the GPUI fields; here nothing refills, so nothing is kept.
+        page.held = None;
+        if let Some((text, error)) = &page.line {
+            match (error, &f.export_path) {
+                // Android: the path is a descriptor, the document's name is the user's business.
+                (false, Some(p)) if !cfg!(target_os = "android") => ui.label(i18n::t("{text} in {path}").replace("{text}", text).replace("{path}", &p.display().to_string())),
+                (true, _) => ui.colored_label(ui.visuals().error_fg_color, text.as_str()),
+                _ => ui.label(text.as_str()),
+            };
+        }
+    }
+    if ui.button(i18n::t("Regenerate recovery key")).clicked() {
+        v.keys = Some(matrix_desktop::key_export::KeysPage::new(matrix_desktop::key_export::KeysKind::Reset));
+        v.reset_recovery(None);
+    }
+    if v.offers_recover_keys(true) {
+        crate::settings::section(ui, i18n::t("Recover keys"), t);
+        if secret_row(ui, "recover-row", &mut f.key, i18n::t("Recovery key"), i18n::t("Recover")) && !f.key.trim().is_empty() {
+            v.recover_keys(zeroize::Zeroizing::new(std::mem::take(&mut f.key)));
+        }
+        if let Some(message) = v.key_recovery_message() {
+            ui.colored_label(ui.visuals().error_fg_color, message);
+        }
     }
 }
 
@@ -701,12 +705,20 @@ mod tests {
             for (width, touch) in [(291., true), (436., true), (853., false), (1280., false)] {
                 let mut v = DeviceVerification::new(account_id);
                 v.apply(VerificationEvent::KeysComplete { account_id, complete: false });
-                let mut rail = crate::rail::State { devices: true, panel: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(76., 700.))), ..Default::default() };
+                let mut rail = crate::rail::State { panel: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(76., 700.))), ..Default::default() };
                 if crate::dir::rtl() {
                     rail.panel = Some(egui::Rect::from_min_size(egui::pos2(width - 76., 0.), egui::vec2(76., 700.)));
                 }
                 let mut f = Fields::default();
-                let found = rects(width, touch, |ctx| show(ctx, &mut v, &crate::avatar::Avatar::Missing, &mut rail, &mut f, &matrix_desktop::DARK));
+                // The keys are on «Privacy and security»: its drawer, with that page's margins.
+                let found = rects(width, touch, |ctx| {
+                    let mut back = false;
+                    crate::rail::drawer_back(ctx, rail.panel, "privacy-drawer", "", true, &matrix_desktop::DARK, Some(&mut back), |ui, rect| {
+                        ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+                            egui::Frame::NONE.inner_margin(egui::Margin { left: 20, right: 20, top: 0, bottom: 20 }).show(ui, |ui| keys_section(ui, &mut v, &mut f, &matrix_desktop::DARK));
+                        });
+                    });
+                });
                 let what = format!("{lang} {width}");
                 let of = |role: &str, label: &str| found.iter().find(|(r, l, _)| r == role && l == label).unwrap_or_else(|| panic!("{what}: no {role} «{label}» in {found:?}")).2;
                 // A phone page closes with «‹» and is the whole screen. Wide, the drawer runs from the rail to 30 past the centre of

@@ -289,9 +289,9 @@ fn camera_rows(ui: &mut egui::Ui, state: &mut State, t: &DesignTokens) {
             }
         });
     } else if !state.cameras.is_empty() {
-        let shown = state.choice.device.as_ref().map_or_else(|| i18n::t("Default"), |(_, name)| name);
+        let shown = state.choice.device.as_ref().map_or_else(|| i18n::t("Default").to_owned(), |(_, name)| name.clone());
         let width = ui.available_width();
-        let camera = crate::choice_sheet::show(ui, "call-test-camera", i18n::t("Camera"), shown, width, egui::ComboBox::from_id_salt("call-test-camera").truncate(), |ui| {
+        let camera = crate::choice_sheet::show(ui, "call-test-camera", i18n::t("Camera"), &shown, width, egui::ComboBox::from_id_salt("call-test-camera").truncate(), |ui| {
             crate::dir::scope(ui, |ui| {
                 changed |= crate::choice_sheet::value(ui, &mut state.choice.device, None, i18n::t("Default")).changed();
                 for camera in &state.cameras {
@@ -360,7 +360,7 @@ pub fn page(ctx: &egui::Context, rail: &mut crate::rail::State, audio: &AudioSet
         crate::settings::page_body(ui, rect, |ui| rows(ui, state, t));
     });
     if back {
-        rail.set_settings(true);
+        rail.set_call_audio(true);
     } else if closed {
         rail.call_test_open = false;
     }

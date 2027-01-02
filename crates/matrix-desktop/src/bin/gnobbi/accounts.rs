@@ -1,5 +1,5 @@
-//! «Account» drawer: the card of the account on screen (name and picture, editable where the server allows)
-//! and the other accounts of the catalog, all running in this app; the switch icon brings one on screen and leaves the drawer as it is.
+//! «Profile» drawer: the card of the account on screen (name and picture, editable where the server allows),
+//! and the rows of the other accounts of the catalog, which «Settings» lists.
 use matrix_desktop::i18n;
 use crate::list::rgb;
 use crate::avatar_editor::Editor;
@@ -205,7 +205,7 @@ fn ask_gnome(f: &mut Form, female: bool, make: impl FnOnce(u32) -> Editor) {
 }
 
 /// The card of the account on screen. False until the profile has arrived (the plain row is drawn instead).
-fn card(ui: &mut egui::Ui, s: &mut Session, f: &mut Form, profile: &std::path::Path, logout: &mut bool, t: &DesignTokens) -> bool {
+fn card(ui: &mut egui::Ui, s: &mut Session, f: &mut Form, profile: &std::path::Path, t: &DesignTokens) -> bool {
     let Some(shown) = s.verification.as_ref().and_then(|v| v.profile().cloned()) else { return false };
     f.follow(profile);
     // Our phrase: only on a server with presence, and only once read, so an unread one is never saved as empty.
@@ -302,9 +302,7 @@ fn card(ui: &mut egui::Ui, s: &mut Session, f: &mut Form, profile: &std::path::P
                 ui.label(RichText::new(&id).size(12.).color(rgb(t.secondary)));
             });
         };
-        // `Sides` names its halves left and right: in RTL picture and name go to the right one.
-        let sides = egui::containers::Sides::new().height(72.);
-        if crate::dir::rtl() { sides.shrink_right().show(ui, |ui| *logout = sign_out_button(ui), main); } else { sides.shrink_left().show(ui, main, |ui| *logout = sign_out_button(ui)); }
+        ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 72.), crate::dir::row(egui::Align::Center), main);
         if status.is_some() {
             let label = ui.label(RichText::new(i18n::t("Status phrase")).size(crate::metrics::get().secondary).color(rgb(t.secondary)));
             let field = ui.add_sized([ui.available_width(), crate::metrics::button()], crate::metrics::line(&mut f.status)).labelled_by(label.id);
@@ -398,9 +396,8 @@ pub struct Running {
     pub unread: u64,
 }
 
-/// One account: round picture, name, id and server in grey, then «Attivo» or the unread badge and the «Passa a questo account» icon.
-fn row(ui: &mut egui::Ui, name: &str, line: &str, picture: &crate::avatar::Avatar, active: bool, unread: u64, t: &DesignTokens) -> (bool, bool) {
-    let (mut open, mut logout) = (false, false);
+/// One other account: round picture, name, id and server in grey, then the unread badge.
+fn row(ui: &mut egui::Ui, name: &str, line: &str, picture: &crate::avatar::Avatar, unread: u64, t: &DesignTokens) {
     let m = crate::metrics::get();
     crate::rows::lines_row(
         ui,
@@ -410,114 +407,95 @@ fn row(ui: &mut egui::Ui, name: &str, line: &str, picture: &crate::avatar::Avata
         },
         &[crate::rows::Line::new(name, m.body, rgb(t.text)), crate::rows::Line::new(line, m.secondary, rgb(t.secondary))],
         |ui| {
-            logout = sign_out_button(ui);
-            if active {
-                ui.label(RichText::new(i18n::t("Active")).size(m.secondary).color(rgb(t.accent)));
-            } else {
-                // Accent, as the one action of the row that is not «Esci»; the slot is the standard button side (44 on touch).
-                let label = i18n::t("Switch to this account");
-                let (slot, _) = ui.allocate_exact_size(egui::Vec2::splat(crate::metrics::button()), egui::Sense::hover());
-                open = crate::icons::button_at(ui, slot, ui.scope_id().with(label), crate::icons::Icon::UserSwitch, false, m.icon, label, Some(rgb(t.accent)), true, 1.).on_hover_text(label).clicked();
-                if unread > 0 {
-                    let (r, _) = ui.allocate_exact_size(egui::vec2(24., 20.), egui::Sense::hover());
-                    crate::list::badge(ui, r.center(), unread, t);
-                }
+            if unread > 0 {
+                let (r, _) = ui.allocate_exact_size(egui::vec2(24., 20.), egui::Sense::hover());
+                crate::list::badge(ui, r.center(), unread, t);
             }
         },
     );
-    (open, logout)
 }
 
-/// The icon-only «Esci» of a row or of the card.
-fn sign_out_button(ui: &mut egui::Ui) -> bool {
-    let label = i18n::t("Log out");
-    crate::icons::button(ui, crate::icons::Icon::SignOut, false, label).on_hover_text(label).clicked()
+/// The other accounts of the catalog, as «Settings» lists them: a tap on a row brings that account on screen,
+/// a right click or a long press offers «Log out».
+pub fn others(ui: &mut egui::Ui, dirs: &AppDirs, current: &std::path::Path, running: &[Running], t: &DesignTokens) -> Option<Launch> {
+    let mut out = None;
+    let (press, swallow) = (crate::touch_menu::long_press(ui.ctx()), crate::list::released_after_press(ui.ctx()));
+    let catalog = AccountCatalog::load(dirs);
+    for entry in catalog.accounts() {
+        let dir = catalog.data_dir(dirs, entry.id);
+        if dir.as_deref() == Some(current) {
+            continue;
+        }
+        // The id tells apart accounts with the same name; the server follows unless the id already says it.
+        let host = entry.homeserver.as_deref().map(|h| h.trim_start_matches("https://").trim_start_matches("http://").trim_end_matches('/'));
+        let line = match (entry.user_id.as_deref(), host) {
+            (Some(id), Some(h)) if !id.ends_with(h) => format!("{id} · {h}"),
+            (Some(id), _) => id.to_owned(),
+            (None, h) => h.unwrap_or_default().to_owned(),
+        };
+        let other = running.iter().find(|r| Some(&r.dir) == dir.as_ref());
+        let picture = other.map_or(&crate::avatar::Avatar::Missing, |r| &r.picture);
+        // A scope per row: the row's Sides child has no salt, so the ids would be the same in every row.
+        let resp = ui.push_id(entry.id, |ui| crate::settings::clickable_row(ui, |ui| row(ui, &entry.label, &line, picture, other.map_or(0, |r| r.unread), t)).response).inner;
+        let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+        if resp.has_focus() {
+            ui.painter().rect_stroke(resp.rect, 8., egui::Stroke::new(1.5, rgb(t.accent)), egui::StrokeKind::Inside);
+        }
+        let spoken = format!("{}: {}, {line}", i18n::t("Switch to this account"), entry.label);
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &spoken));
+        let long = crate::list::pressed_here(ui, resp.rect, press);
+        let mut sign_out = false;
+        let menu = egui::Popup::menu(&resp).id(egui::Id::new(("account-menu", entry.id))).open_memory(crate::list::opens_menu(&resp, long).then_some(egui::SetOpenCommand::Bool(true))).at_pointer_fixed();
+        menu.show(|ui| crate::dir::popup(ui, |ui| {
+            crate::list::menu_style(ui);
+            if crate::list::menu_item(ui, crate::icons::Icon::SignOut, i18n::t("Log out"), None, t).clicked() {
+                sign_out = true;
+                ui.close();
+            }
+        }));
+        if let Some(dir) = dir {
+            if sign_out {
+                out = Some(Launch::SignOut(dir));
+            } else if resp.clicked() && !swallow && !long {
+                out = Some(Launch::Open(dir));
+            }
+        }
+    }
+    // Debug builds only (screenshots): three accounts with the same name.
+    #[cfg(debug_assertions)]
+    if matrix_desktop::hooks::var_os("GNOBBI_EGUI_FAKE_ACCOUNTS").is_some() {
+        for (id, unread) in [("@marco:example.com · example.com", 0), ("@marco:gnobbi.chat · gnobbi.chat", 3), ("@marco:matrix.org", 120)] {
+            ui.push_id(id, |ui| row(ui, "Marco", id, &crate::avatar::Avatar::Missing, unread, t));
+        }
+    }
+    out
 }
 
-/// The «Account» drawer, opened from «Impostazioni»; «‹» goes back there.
-pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, dirs: &AppDirs, current: &std::path::Path, session: Option<&mut Session>, running: &[Running], form: &mut Form, email_row: bool, t: &DesignTokens) -> Option<Launch> {
+/// The «Profile» drawer, opened from the head of «Settings»; «‹» goes back there.
+pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, current: &std::path::Path, session: Option<&mut Session>, form: &mut Form, email_row: bool, t: &DesignTokens) -> Option<Launch> {
     if std::mem::take(&mut rail.edit_status) {
         form.focus_status = true;
     }
     let mut out = None;
     let mut back = false;
-    let (mut pw, mut reset, mut em) = (false, false, false);
-    // One column: the password page slides over this one, which stays under it.
-    let under = crate::layout::compact(ctx) && (rail.password || rail.email);
-    let own = session.as_ref().map_or(crate::avatar::Avatar::Missing, |s| s.own_avatar());
-    let closed = crate::rail::drawer_back(ctx, rail.panel, "accounts-drawer", i18n::t("Account"), rail.accounts || under, t, Some(&mut back), |ui, rect| {
-        let size = crate::metrics::button() + 4.;
-        let action = crate::dir::flip(rect, egui::Rect::from_center_size(egui::pos2(rect.right() - 30. - size, rect.top() - 28.), egui::Vec2::splat(size)));
-        let label = matrix_desktop::i18n::t("Add account");
-        if crate::icons::button_at(ui, action, egui::Id::new("add-account"), crate::icons::Icon::Plus, false, crate::metrics::get().icon, label, Some(rgb(t.accent)), true, 1.).on_hover_text(label).clicked() {
-            out = Some(Launch::Add);
-        }
-        let catalog = AccountCatalog::load(dirs);
+    let mut em = false;
+    // One column: the email page slides over this one, which stays under it.
+    let under = crate::layout::compact(ctx) && rail.email;
+    let closed = crate::rail::drawer_back(ctx, rail.panel, "accounts-drawer", i18n::t("Profile"), rail.accounts || under, t, Some(&mut back), |ui, rect| {
         ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 egui::Frame::NONE.inner_margin(egui::Margin { left: 20, right: 20, top: 0, bottom: 20 }).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 8.;
-                    let mut logout = false;
-                    let carded = session.is_some_and(|s| {
-                        let will = s.verification.as_ref().is_some_and(|v| v.profile().is_some());
-                        if will {
-                            crate::settings::section(ui, i18n::t("Active account"), t);
-                        }
-                        let shown = card(ui, s, form, current, &mut logout, t);
-                        if shown {
-                            pw |= crate::settings::nav_row(ui, i18n::t("Change password"), crate::icons::Icon::Key, t).clicked();
-                            // Same account as before: the flow opens on the active session's verification.
-                            reset = crate::settings::nav_row(ui, i18n::t("Reset identity"), crate::icons::Icon::ArrowCounterClockwise, t).clicked();
-                            if email_row {
-                                em = crate::settings::nav_row(ui, i18n::t("Email"), crate::icons::Icon::PaperPlaneRight, t).clicked();
-                            }
-                            // The addresses of the account this page shows (the active one), as the switches have always been.
-                            if let Some(v) = s.verification.as_mut() {
-                                let rows = v.email_push().rows.clone();
-                                if let Some((address, on)) = crate::settings::email_notifications(ui, &rows, t) {
-                                    v.set_email_push(address, on);
-                                }
-                            }
-                        }
-                        shown
-                    });
-                    if logout {
+                    if let Some(s) = session
+                        && card(ui, s, form, current, t)
+                        && email_row
+                    {
+                        em = crate::settings::nav_row(ui, i18n::t("Email"), crate::icons::Icon::PaperPlaneRight, t).clicked();
+                    }
+                    ui.separator();
+                    // Also without a profile (the server has not answered): the account can always be left.
+                    if crate::settings::action_row(ui, i18n::t("Log out"), crate::icons::Icon::SignOut, t.error, t).clicked() {
                         out = Some(Launch::SignOut(current.to_owned()));
-                    }
-                    if carded {
-                        crate::settings::section(ui, i18n::t("Other accounts"), t);
-                    }
-                    for entry in catalog.accounts() {
-                        let dir = catalog.data_dir(dirs, entry.id);
-                        let active = dir.as_deref() == Some(current);
-                        if active && carded {
-                            continue;
-                        }
-                        // The id tells apart accounts with the same name; the server follows unless the id already says it.
-                        let host = entry.homeserver.as_deref().map(|h| h.trim_start_matches("https://").trim_start_matches("http://").trim_end_matches('/'));
-                        let line = match (entry.user_id.as_deref(), host) {
-                            (Some(id), Some(h)) if !id.ends_with(h) => format!("{id} · {h}"),
-                            (Some(id), _) => id.to_owned(),
-                            (None, h) => h.unwrap_or_default().to_owned(),
-                        };
-                        let other = running.iter().find(|r| Some(&r.dir) == dir.as_ref());
-                        let picture = if active { &own } else { other.map_or(&crate::avatar::Avatar::Missing, |r| &r.picture) };
-                        // A scope per row: the row's Sides child has no salt, so the buttons' ids would be the same in every row.
-                        let (open, logout) = ui.push_id(entry.id, |ui| row(ui, &entry.label, &line, picture, active, other.map_or(0, |r| r.unread), t)).inner;
-                        if let Some(dir) = dir {
-                            if logout {
-                                out = Some(Launch::SignOut(dir));
-                            } else if open {
-                                out = Some(Launch::Open(dir));
-                            }
-                        }
-                    }
-                    // Debug builds only (screenshots): three accounts with the same name.
-                    #[cfg(debug_assertions)]
-                    if matrix_desktop::hooks::var_os("GNOBBI_EGUI_FAKE_ACCOUNTS").is_some() {
-                        for (id, unread) in [("@marco:example.com · example.com", 0), ("@marco:gnobbi.chat · gnobbi.chat", 3), ("@marco:matrix.org", 120)] {
-                            row(ui, "Marco", id, &crate::avatar::Avatar::Missing, id.contains("example") && !carded, unread, t);
-                        }
                     }
                 });
             });
@@ -527,10 +505,6 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, dirs: &AppDirs, 
     // Not while a «Salva» is on its way: the worker has yet to read the draft file.
     if (!rail.accounts || (!form.profile.as_os_str().is_empty() && form.profile != current)) && !form.sent {
         form.discard();
-    }
-    rail.reset_identity |= reset;
-    if pw {
-        rail.set_password(true);
     }
     if em {
         rail.set_email(true);
@@ -859,7 +833,7 @@ mod tests {
         let t = matrix_desktop::Theme::Dark.tokens_with(matrix_desktop::Accent::Blue);
         let mut rail = crate::rail::State { accounts: open, ..Default::default() };
         let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600., 600.))), ..Default::default() };
-        let mut out = ctx.run_ui(raw, |_| { super::show(ctx, &mut rail, &dirs, current, None, &[], f, true, &t); });
+        let mut out = ctx.run_ui(raw, |_| { super::show(ctx, &mut rail, current, None, f, true, &t); });
         out.textures_delta.clear();
     }
 
@@ -923,43 +897,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Real clicks all over the rows of the drawer, on a phone and on a desktop: the switch icon hands out the other account and
-    /// leaves the drawer as it was (the shell then keeps it so); on touch the icon takes at least 44 pt each way.
-    /// «Notifiche via email» is in the Account page, once, for the addresses of the active account (and under «Active account»).
-    #[test]
-    fn account_page_has_the_email_switches_once() {
-        use matrix_desktop::DeviceVerification;
-        use matrix_domain::AccountId;
-        use matrix_engine::verification::VerificationEvent;
-        let base = std::env::temp_dir().join(format!("gnobbi-account-email-{}", std::process::id()));
-        let dirs = matrix_desktop::AppDirs { config: base.join("c"), data: base.join("d"), cache: base.join("k") };
-        let mut session = crate::session::Session::start(&dirs, base.join("root"), None).expect("session");
-        let mut v = DeviceVerification::new(AccountId::new(1));
-        v.apply(VerificationEvent::Profile { account_id: AccountId::new(1), user_id: "@a:x".into(), display_name: Some("A".into()), device_id: None, avatar: None });
-        v.apply(VerificationEvent::EmailPush { account_id: AccountId::new(1), view: matrix_engine::email_push::EmailPushView { rows: ["a@x.it", "b@x.it", "c@x.it"].map(|a| (a.to_owned(), false)).into() } });
-        session.verification = Some(v);
-        let heading = matrix_desktop::i18n::t("Notifications via email");
-        for width in [436., 1280.] {
-            let ctx = crate::icons::test_context();
-            let mut rail = crate::rail::State { accounts: true, panel: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(crate::rail::WIDTH, 1200.))), ..Default::default() };
-            let mut form = super::Form::default();
-            let mut seen = vec![];
-            for _ in 0..40 {
-                let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 1200.))), ..Default::default() }, |ui| {
-                    crate::metrics::apply(ui.ctx(), &matrix_desktop::Preferences::default(), 1.);
-                    super::show(ui.ctx(), &mut rail, &dirs, std::path::Path::new("/x"), Some(&mut session), &[], &mut form, true, &matrix_desktop::DARK);
-                });
-                out.textures_delta.clear();
-                seen = out.shapes.iter().flat_map(|c| match &c.shape { egui::Shape::Text(t) => vec![t.galley.text().to_owned()], egui::Shape::Vec(v) => v.iter().filter_map(|s| if let egui::Shape::Text(t) = s { Some(t.galley.text().to_owned()) } else { None }).collect(), _ => vec![] }).collect();
-            }
-            assert_eq!(seen.iter().filter(|s| s.contains(heading)).count(), 1, "{width}: {seen:?}");
-            for a in ["a@x.it", "b@x.it", "c@x.it"] {
-                assert!(seen.iter().any(|s| s == a), "{width}: {a} in {seen:?}");
-            }
-        }
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
     /// The phrase field: only on a server with presence and once read; an unchanged field sends nothing, so a phrase set
     /// elsewhere is never overwritten with empty; an edit is kept over a remote change and «Salva» sends it, empty to remove.
     #[test]
@@ -982,7 +919,7 @@ mod tests {
             let mut painted = String::new();
             for _ in 0..3 {
                 let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 1200.))), ..Default::default() }, |ui| {
-                    super::show(ui.ctx(), &mut rail, &dirs, std::path::Path::new("/x"), Some(session), &[], form, false, &matrix_desktop::DARK);
+                    super::show(ui.ctx(), &mut rail, std::path::Path::new("/x"), Some(session), form, false, &matrix_desktop::DARK);
                 });
                 out.textures_delta.clear();
                 painted = out.shapes.iter().filter_map(|c| match &c.shape { egui::Shape::Text(t) => Some(t.galley.text().to_owned()), _ => None }).collect::<Vec<_>>().join("|");
@@ -1023,54 +960,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// «Reimposta identità» is a row of Account → Active account (not of the settings list); a tap asks for the same confirmation as before.
-    #[test]
-    fn account_page_has_reset_identity_row_that_opens_the_confirmation() {
-        use eframe::egui::{Event, Modifiers, PointerButton};
-        use matrix_desktop::DeviceVerification;
-        use matrix_domain::AccountId;
-        use matrix_engine::verification::VerificationEvent;
-        let base = std::env::temp_dir().join(format!("gnobbi-account-reset-{}", std::process::id()));
-        let dirs = matrix_desktop::AppDirs { config: base.join("c"), data: base.join("d"), cache: base.join("k") };
-        let mut session = crate::session::Session::start(&dirs, base.join("root"), None).expect("session");
-        let mut v = DeviceVerification::new(AccountId::new(1));
-        v.apply(VerificationEvent::Profile { account_id: AccountId::new(1), user_id: "@a:x".into(), display_name: Some("A".into()), device_id: None, avatar: None });
-        session.verification = Some(v);
-        let label = matrix_desktop::i18n::t("Reset identity");
-        for width in [436., 1280.] {
-            let ctx = crate::icons::test_context();
-            let mut rail = crate::rail::State { accounts: true, panel: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(crate::rail::WIDTH, 1200.))), ..Default::default() };
-            let mut form = super::Form::default();
-            let mut at = None;
-            for frame in 0..44 {
-                let mut events = vec![];
-                if let (Some(p), 40..) = (at, frame) {
-                    events.push(Event::PointerMoved(p));
-                    events.push(Event::PointerButton { pos: p, button: PointerButton::Primary, pressed: frame == 40, modifiers: Modifiers::NONE });
-                }
-                let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 1200.))), events, ..Default::default() }, |ui| {
-                    crate::metrics::apply(ui.ctx(), &matrix_desktop::Preferences::default(), 1.);
-                    super::show(ui.ctx(), &mut rail, &dirs, std::path::Path::new("/x"), Some(&mut session), &[], &mut form, true, &matrix_desktop::DARK);
-                });
-                out.textures_delta.clear();
-                if frame == 39 {
-                    let found: Vec<egui::Pos2> = out.shapes.iter().filter_map(|c| match &c.shape { egui::Shape::Text(t) if t.galley.text() == label => Some(t.pos + egui::vec2(8., 4.)), _ => None }).collect();
-                    assert_eq!(found.len(), 1, "{width}: one «Reset identity» row in Account");
-                    at = found.first().copied();
-                    assert!(!rail.reset_identity);
-                }
-            }
-            assert!(rail.reset_identity, "{width}: the tap asks the shell to open the flow");
-            // The shell does exactly this with the flag: the first screen is the confirmation.
-            let v = session.verification.as_mut().unwrap();
-            v.open_identity_reset();
-            assert!(matches!(v.identity, Some(matrix_desktop::identity_reset::Step::Confirm)));
-            v.cancel_identity_reset();
-        }
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
-    /// «Email» is a row of Account → Active account, present only when the email feature is (`email_row`); a tap opens the email page and «‹» there returns to Account.
+    /// «Email» is a row of «Profile», present only when the email feature is (`email_row`); a tap opens the email page and «‹» there returns to «Profile».
     #[test]
     fn account_page_has_the_email_row_that_opens_the_email_page() {
         use eframe::egui::{Event, Modifiers, PointerButton};
@@ -1098,7 +988,7 @@ mod tests {
                     }
                     let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 1200.))), events, ..Default::default() }, |ui| {
                         crate::metrics::apply(ui.ctx(), &matrix_desktop::Preferences::default(), 1.);
-                        super::show(ui.ctx(), &mut rail, &dirs, std::path::Path::new("/x"), Some(&mut session), &[], &mut form, email_row, &matrix_desktop::DARK);
+                        super::show(ui.ctx(), &mut rail, std::path::Path::new("/x"), Some(&mut session), &mut form, email_row, &matrix_desktop::DARK);
                     });
                     out.textures_delta.clear();
                     if frame == 39 {
@@ -1118,7 +1008,7 @@ mod tests {
     }
 
     #[test]
-    fn switch_icon_hands_out_the_account_and_leaves_the_drawer_open() {
+    fn other_account_rows_hand_out_the_account_and_leave_the_drawer_open() {
         use eframe::egui::{self, Event, Modifiers, PointerButton};
         let base = std::env::temp_dir().join(format!("gnobbi-switch-icon-{}", std::process::id()));
         let dirs = matrix_desktop::AppDirs { config: base.join("c"), data: base.join("d"), cache: base.join("k") };
@@ -1133,50 +1023,80 @@ mod tests {
             crate::mobile::FORCE_TOUCH.set(touch);
             let ctx = crate::icons::test_context();
             let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 800.));
-            let mut rail = crate::rail::State { accounts: true, panel: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(crate::rail::WIDTH, 800.))), ..Default::default() };
-            let mut form = super::Form::default();
-            let mut frame = |rail: &mut crate::rail::State, events: Vec<Event>| {
+            let mut rail = crate::rail::State { settings: true, panel: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(crate::rail::WIDTH, 800.))), ..Default::default() };
+            let mut time = 0.;
+            let mut frame = |rail: &mut crate::rail::State, dt: f64, events: Vec<Event>| {
+                time += dt;
                 let mut launch = None;
-                let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), events, ..Default::default() }, |ui| {
+                let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), time: Some(time), events, ..Default::default() }, |ui| {
                     crate::metrics::apply(ui.ctx(), &matrix_desktop::Preferences::default(), 1.);
-                    launch = super::show(ui.ctx(), rail, &dirs, &a, None, &[], &mut form, true, &matrix_desktop::DARK);
+                    let mut root = crate::settings::Root { dirs: Some(&dirs), current: &a, session: None, running: &[], launch: None };
+                    crate::settings::show(ui.ctx(), rail, &matrix_desktop::Preferences::default(), Some(&mut root), &matrix_desktop::DARK);
+                    launch = root.launch;
                 });
                 out.textures_delta.clear(); // egui panics if a pass drops with textures unfreed
-                launch
+                fn placed(s: &egui::Shape, out: &mut Vec<(String, egui::Pos2)>) {
+                    match s {
+                        egui::Shape::Vec(v) => v.iter().for_each(|s| placed(s, out)),
+                        egui::Shape::Text(t) => out.push((t.galley.text().to_owned(), t.pos + t.galley.rect.center().to_vec2())),
+                        _ => {}
+                    }
+                }
+                let mut texts = vec![];
+                out.shapes.iter().for_each(|c| placed(&c.shape, &mut texts));
+                (launch, texts)
             };
             for _ in 0..40 {
-                frame(&mut rail, vec![]); // the drawer slides out
+                frame(&mut rail, 0.1, vec![]); // the drawer slides out
             }
+            let button = |pos, button, pressed| Event::PointerButton { pos, button, pressed, modifiers: Modifiers::NONE };
             let mut click = |pos: egui::Pos2| {
-                frame(&mut rail, vec![Event::PointerMoved(pos), Event::PointerButton { pos, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE }]);
-                let launch = frame(&mut rail, vec![Event::PointerButton { pos, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }]);
-                assert!(!matches!(launch, Some(super::Launch::Open(_))) || (rail.accounts && !rail.settings), "the drawer stays as it was after the switch is asked");
+                rail.set_settings(true);
+                frame(&mut rail, 1., vec![Event::PointerMoved(pos), button(pos, PointerButton::Primary, true)]);
+                let (launch, _) = frame(&mut rail, 0.05, vec![button(pos, PointerButton::Primary, false)]);
+                assert!(!matches!(launch, Some(super::Launch::Open(_))) || rail.settings, "the drawer stays as it was after the switch is asked");
                 launch
             };
             // Below the title bar (56 pt) and inside the drawer (on a desktop it ends 380 pt after the rail): the rows only, so no click here closes the drawer by itself.
             let grid: Vec<_> = (64..300).step_by(6).flat_map(|y| (0..width.min(450.) as i32).step_by(6).map(move |x| egui::pos2(x as f32, y as f32))).collect();
-            // Every row answers for itself: «Passa a questo account» for B and C (not A, the active one), «Esci» for all three.
-            let (mut opened, mut signed_out, mut hit) = (std::collections::BTreeSet::new(), std::collections::BTreeSet::new(), None);
+            let (mut opened, mut hit) = (std::collections::BTreeSet::new(), None);
             for p in &grid {
                 match click(*p) {
                     Some(super::Launch::Open(d)) => {
                         hit = hit.or((d == b).then_some(*p));
                         opened.insert(d);
                     }
-                    Some(super::Launch::SignOut(d)) => {
-                        signed_out.insert(d);
-                    }
+                    Some(super::Launch::SignOut(d)) => panic!("{width}: a tap signed out {d:?}"),
                     _ => {}
                 }
             }
-            assert_eq!(opened, [b.clone(), c.clone()].into(), "{width}: the switch icon must reach each of the other accounts");
-            assert_eq!(signed_out, [a.clone(), b.clone(), c.clone()].into(), "{width}: «Esci» must reach each row");
+            assert_eq!(opened, [b.clone(), c.clone()].into(), "{width}: a tap on a row must reach each of the other accounts");
             let hit = hit.unwrap();
             // The target, point by point from that hit.
             let mut reach = |d: egui::Vec2| (1..80).take_while(|k| matches!(click(hit + d * *k as f32), Some(super::Launch::Open(ref x)) if *x == b)).count() as f32;
-            let (wide, tall) = (reach(egui::vec2(-1., 0.)) + reach(egui::vec2(1., 0.)) + 1., reach(egui::vec2(0., -1.)) + reach(egui::vec2(0., 1.)) + 1.);
-            eprintln!("switch icon target at {width}: {wide}x{tall}");
-            assert!(!touch || (wide >= 44. && tall >= 44.), "touch target {wide}x{tall}");
+            let tall = reach(egui::vec2(0., -1.)) + reach(egui::vec2(0., 1.)) + 1.;
+            assert!(!touch || tall >= 44., "touch target {tall} tall");
+            // «Log out» is in the row's menu: a long press on a phone, a right click on a desktop.
+            rail.set_settings(true);
+            // Away from the left edge, which belongs to the back swipe.
+            let (_, seen) = frame(&mut rail, 1., vec![]);
+            let hit = seen.iter().find(|(t, _)| t == "@b:example.org").expect("the row of B").1;
+            let mut asked = vec![];
+            let mut texts = vec![];
+            if touch {
+                asked.extend(frame(&mut rail, 1., vec![Event::PointerMoved(hit), button(hit, PointerButton::Primary, true)]).0);
+                for _ in 0..10 { asked.extend(frame(&mut rail, 0.1, vec![]).0); }
+                asked.extend(frame(&mut rail, 0.05, vec![button(hit, PointerButton::Primary, false)]).0);
+            } else {
+                frame(&mut rail, 1., vec![Event::PointerMoved(hit), button(hit, PointerButton::Secondary, true)]);
+                frame(&mut rail, 0.05, vec![button(hit, PointerButton::Secondary, false)]);
+            }
+            for _ in 0..3 { let (launch, seen) = frame(&mut rail, 0.1, vec![]); asked.extend(launch); texts = seen; }
+            assert!(asked.is_empty(), "{width}: opening the menu asks nothing");
+            let entry = texts.iter().find(|(t, _)| t.ends_with(matrix_desktop::i18n::t("Log out"))).unwrap_or_else(|| panic!("{width}: no «Log out» in the menu: {:?}", texts.iter().rev().take(6).collect::<Vec<_>>())).1;
+            frame(&mut rail, 1., vec![Event::PointerMoved(entry), button(entry, PointerButton::Primary, true)]);
+            let launch = frame(&mut rail, 0.05, vec![button(entry, PointerButton::Primary, false)]).0;
+            assert!(matches!(launch, Some(super::Launch::SignOut(ref d)) if *d == b), "{width}: «Log out» of that row");
         }
         crate::mobile::FORCE_TOUCH.set(false);
         let _ = std::fs::remove_dir_all(&base);

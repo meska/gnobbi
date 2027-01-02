@@ -1,7 +1,7 @@
-//! «Personalizza» drawer, opened from the settings: look (theme, accent, app icon, night) and the interface sizes, with a live preview.
+//! «Appearance» drawer, opened from the settings: look (theme, accent, app icon, night) and the interface sizes, with a live preview.
 use crate::settings::{choice, section};
 use eframe::egui::{self, Vec2};
-use matrix_desktop::i18n::{self, t as tr};
+use matrix_desktop::i18n::t as tr;
 use matrix_desktop::{Accent, AppDirs, AutoNight, Density, DesignTokens, IconChoice, Preferences, PreviewSize, TextSize, Theme, Wallpaper};
 
 /// Draws the drawer; returns the new preferences when something changed (already saved). `system` is the OS text scale.
@@ -9,11 +9,41 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
     let mut p = prefs.clone();
     let mut changed = false;
     let mut back = false;
-    let closed = crate::rail::drawer_back(ctx, rail.panel, "customize-drawer", tr("Customize"), rail.customize, t, Some(&mut back), |ui, rect| {
+    let closed = crate::rail::drawer_back(ctx, rail.panel, "customize-drawer", tr("Appearance"), rail.customize, t, Some(&mut back), |ui, rect| {
         ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 egui::Frame::NONE.inner_margin(egui::Margin { left: 20, right: 20, top: 0, bottom: 20 }).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 6.;
+                    choice(ui, tr("Theme"), p.theme.map_or(tr("System"), Theme::label), |ui| {
+                        changed |= crate::choice_sheet::value(ui, &mut p.theme, None, tr("System")).changed();
+                        for th in Theme::ALL {
+                            changed |= crate::choice_sheet::value(ui, &mut p.theme, Some(th), th.label()).changed();
+                        }
+                    });
+                    choice(ui, tr("Automatic night"), p.auto_night.label(), |ui| {
+                        for a in AutoNight::ALL {
+                            changed |= crate::choice_sheet::value(ui, &mut p.auto_night, a, a.label()).changed();
+                        }
+                    });
+                    choice(ui, tr("Accent"), p.accent.map_or(tr("System"), Accent::label), |ui| {
+                        changed |= crate::choice_sheet::value(ui, &mut p.accent, None, tr("System")).changed();
+                        for a in Accent::ALL {
+                            changed |= crate::choice_sheet::value(ui, &mut p.accent, Some(a), a.label()).changed();
+                        }
+                    });
+                    choice(ui, tr("Chat background"), p.wallpaper.label(), |ui| {
+                        for w in Wallpaper::ALL {
+                            changed |= crate::choice_sheet::value(ui, &mut p.wallpaper, w, w.label()).changed();
+                        }
+                    });
+                    // Window and Dock icon, or the home screen one on iOS; nothing to change on Android.
+                    if crate::settings::os() != "android" {
+                        choice(ui, tr("Icon"), p.icon.label(), |ui| {
+                            for i in IconChoice::ALL {
+                                changed |= crate::choice_sheet::value(ui, &mut p.icon, i, i.label()).changed();
+                            }
+                        });
+                    }
                     section(ui, tr("Sizes"), t);
                     let shown = if p.text_size == TextSize::System { format!("{} ({}%)", TextSize::System.label(), (TextSize::System.zoom(system) * 100.).round()) } else { p.text_size.label().to_owned() };
                     choice(ui, tr("Text size"), &shown, |ui| {
@@ -36,42 +66,6 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
                         (p.text_size, p.density, p.media_preview) = (TextSize::System, Density::System, PreviewSize::Normal);
                         changed = true;
                     }
-                    section(ui, tr("Appearance"), t);
-                    choice(ui, tr("Language"), p.language.name(), |ui| {
-                        for l in i18n::Preference::choices() {
-                            changed |= crate::choice_sheet::value(ui, &mut p.language, l, l.name()).changed();
-                        }
-                    });
-                    choice(ui, tr("Theme"), p.theme.map_or(tr("System"), Theme::label), |ui| {
-                        changed |= crate::choice_sheet::value(ui, &mut p.theme, None, tr("System")).changed();
-                        for th in Theme::ALL {
-                            changed |= crate::choice_sheet::value(ui, &mut p.theme, Some(th), th.label()).changed();
-                        }
-                    });
-                    choice(ui, tr("Accent"), p.accent.map_or(tr("System"), Accent::label), |ui| {
-                        changed |= crate::choice_sheet::value(ui, &mut p.accent, None, tr("System")).changed();
-                        for a in Accent::ALL {
-                            changed |= crate::choice_sheet::value(ui, &mut p.accent, Some(a), a.label()).changed();
-                        }
-                    });
-                    choice(ui, tr("Chat background"), p.wallpaper.label(), |ui| {
-                        for w in Wallpaper::ALL {
-                            changed |= crate::choice_sheet::value(ui, &mut p.wallpaper, w, w.label()).changed();
-                        }
-                    });
-                    // Window and Dock icon, or the home screen one on iOS; nothing to change on Android.
-                    if crate::settings::os() != "android" {
-                        choice(ui, tr("Icon"), p.icon.label(), |ui| {
-                            for i in IconChoice::ALL {
-                                changed |= crate::choice_sheet::value(ui, &mut p.icon, i, i.label()).changed();
-                            }
-                        });
-                    }
-                    choice(ui, tr("Automatic night"), p.auto_night.label(), |ui| {
-                        for a in AutoNight::ALL {
-                            changed |= crate::choice_sheet::value(ui, &mut p.auto_night, a, a.label()).changed();
-                        }
-                    });
                 });
             });
         });

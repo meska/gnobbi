@@ -404,14 +404,14 @@ mod tests {
         crate::mobile::FORCE_TOUCH.set(false);
     }
 
-    /// Opened from Account → Active account (the row is in `accounts`, which needs a session): «‹» returns to the account page.
+    /// Opened from «Privacy and security» (the shell does this with `out.back`): «‹» returns there.
     /// Desktop width: the phone's slide runs on the wall clock (see about.rs).
     #[test]
-    fn back_returns_to_the_account_page() {
+    fn back_returns_to_privacy_and_security() {
         let ctx = crate::icons::test_context();
         crate::metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
         let mut rail = crate::rail::State { panel: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(72., 1300.))), ..Default::default() };
-        rail.set_accounts(true);
+        rail.set_category(crate::rail::Category::Privacy);
         rail.set_password(true);
         let mut f = Fields::default();
         for i in 0..12 {
@@ -423,10 +423,10 @@ mod tests {
             let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280., 1300.))), time: Some(i as f64 * 0.5), events, ..Default::default() };
             let mut out = ctx.run_ui(input, |ui| {
                 let o = super::show(ui.ctx(), rail.panel, rail.password, &mut f, State::Idle, &matrix_desktop::DARK);
-                if o.back { rail.set_accounts(true); } else if o.closed { rail.password = false; }
+                if o.back { rail.set_category(crate::rail::Category::Privacy); } else if o.closed { rail.password = false; }
             });
             out.textures_delta.clear();
         }
-        assert!(rail.accounts && !rail.password && !rail.settings, "back did not return to the account page");
+        assert!(rail.category == Some(crate::rail::Category::Privacy) && !rail.password && !rail.settings, "back did not return to «Privacy and security»");
     }
 }

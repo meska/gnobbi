@@ -675,7 +675,7 @@ pub fn rooms(ui: &mut egui::Ui, session: &mut crate::session::Session, new_chat:
 const SWALLOW: &str = "room-long-press";
 
 /// A long press (touch) that landed on this row: the menu opens like a right click. The finger's release must not open the room (see `released_after_press`).
-fn pressed_here(ui: &egui::Ui, rect: egui::Rect, press: Option<egui::Pos2>) -> bool {
+pub(crate) fn pressed_here(ui: &egui::Ui, rect: egui::Rect, press: Option<egui::Pos2>) -> bool {
     let hit = press.is_some_and(|p| !crate::touch_list::stopped(ui.ctx()) && rect.contains(p) && ui.is_rect_visible(rect) && ui.clip_rect().contains(p) && ui.ctx().layer_id_at(p) == Some(ui.layer_id()));
     if hit {
         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(SWALLOW), true));
@@ -687,7 +687,7 @@ fn pressed_here(ui: &egui::Ui, rect: egui::Rect, press: Option<egui::Pos2>) -> b
 
 /// The frame in which the finger of a long press lifts: its click belongs to the menu, not to the row.
 /// Same for a press (finger or mouse) that starts while a menu is open: it only closes the menu.
-fn released_after_press(ctx: &egui::Context) -> bool {
+pub(crate) fn released_after_press(ctx: &egui::Context) -> bool {
     let id = egui::Id::new(SWALLOW);
     if egui::Popup::is_any_open(ctx) && ctx.input(|i| i.pointer.any_pressed()) {
         ctx.data_mut(|d| d.insert_temp(id, true));
@@ -699,7 +699,7 @@ fn released_after_press(ctx: &egui::Context) -> bool {
 
 /// The room menu opens by our long press (`long`, which already honours the finger that stops a fling) or by a right click, also on touch (iPad mouse/trackpad):
 /// `clicked_by`, not `secondary_clicked()`, which on touch also fires for a finger held 0.8 s, late and without the haptic tick.
-fn opens_menu(resp: &egui::Response, long: bool) -> bool {
+pub(crate) fn opens_menu(resp: &egui::Response, long: bool) -> bool {
     long || resp.clicked_by(egui::PointerButton::Secondary)
 }
 

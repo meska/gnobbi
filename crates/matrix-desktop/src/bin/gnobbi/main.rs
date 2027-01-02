@@ -543,6 +543,7 @@ impl App {
         self.rail.email = false;
         self.rail.ignored = false;
         self.rail.speech_page = false;
+        self.rail.category = None;
         self.rail_account = None;
     }
 
@@ -666,7 +667,7 @@ impl App {
         }
     }
 
-    /// «Cambia password» over the settings; «‹» returns to the account page. What was typed is wiped as soon as the page goes.
+    /// «Cambia password» over the settings; «‹» returns to «Privacy and security». What was typed is wiped as soon as the page goes.
     fn password_page(&mut self, ctx: &egui::Context, t: &DesignTokens) {
         let sent = &mut self.password_sent;
         let verification = self.session.as_mut().and_then(|s| s.verification.as_mut());
@@ -704,7 +705,7 @@ impl App {
             }
         }
         if out.back {
-            self.rail.set_accounts(true);
+            self.rail.set_category(rail::Category::Privacy);
         } else if out.closed {
             self.rail.password = false;
         }
@@ -833,6 +834,7 @@ impl App {
                 self.rail.email = false;
                 self.rail.ignored = false;
                 self.rail.speech_page = false;
+                self.rail.category = None;
                 self.remembered_root = None;
                 self.remember_current();
             }
@@ -1315,7 +1317,7 @@ impl App {
                 if !call_has_window && ctx.input(|i| i.key_pressed(egui::Key::Escape))
                     && (session.viewer.is_none() || session.viewer_in_window()) && !egui::Popup::is_any_open(&ctx) && !choice_sheet::is_open(&ctx)
                     && !session.new_open && session.explore.is_none() && !session.poll_open && session.poll_votes.is_none() && !session.main_edit()
-                    && !(self.rail.devices && session.verification.as_ref().is_some_and(devices::modal_open)) && self.pending_web.is_none() && self.sign_out.is_none() && !self.account_form.editing()
+                    && !((self.rail.devices || self.rail.category == Some(rail::Category::Privacy)) && session.verification.as_ref().is_some_and(devices::modal_open)) && self.pending_web.is_none() && self.sign_out.is_none() && !self.account_form.editing()
                     && ![session.attachment.as_ref(), session.thread.as_ref().and_then(|th| th.attachment.as_ref())].into_iter().flatten().any(|p| p.shown.is_some())
                 {
                     if self.rail.any_drawer() { self.rail.close_drawers(); }
@@ -1334,7 +1336,7 @@ impl App {
                     else if session.search_open { session.search_open = false; }
                 }
             }
-            if self.rail.settings || self.rail.accounts || self.rail.customize || self.rail.call_audio || self.rail.call_test_open || self.rail.about || self.rail.password || self.rail.email || self.rail.speech_page || self.rail.ignored || self.pending_web.is_some() || session.new_open || session.explore.is_some() || session.quick_open || session.poll_open || session.poll_votes.is_some() || session.threads_open || session.main_edit() || self.rail.devices || (session.viewer.is_some() && !session.viewer_in_window()) {
+            if self.rail.settings || self.rail.accounts || self.rail.customize || self.rail.call_audio || self.rail.call_test_open || self.rail.about || self.rail.password || self.rail.email || self.rail.speech_page || self.rail.ignored || self.rail.category.is_some() || self.pending_web.is_some() || session.new_open || session.explore.is_some() || session.quick_open || session.poll_open || session.poll_votes.is_some() || session.threads_open || session.main_edit() || self.rail.devices || (session.viewer.is_some() && !session.viewer_in_window()) {
                 if let Some(thread) = &mut session.thread { thread.tail_visible = false; }
             }
             // Narrow layout with the chat list on top: the selected room is not on screen.
@@ -2027,6 +2029,12 @@ impl App {
                     }
                 }
                 "settings" => self.rail.set_settings(true),
+                "notifications" => self.rail.set_category(rail::Category::Notifications),
+                "privacy" if self.rail.category.is_none() => self.rail.set_category(rail::Category::Privacy),
+                "chat" => self.rail.set_category(rail::Category::Chat),
+                "data" => self.rail.set_category(rail::Category::Data),
+                "language" => self.rail.set_category(rail::Category::Language),
+                "system" => self.rail.set_category(rail::Category::System),
                 // «Send feedback» as if tapped; once more after a failure, as a retry by the user.
                 "feedback" if s.sync == Some(RoomSyncStatus::Ready) => {
                     static TAPS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
@@ -3301,7 +3309,7 @@ impl App {
                 v.refresh();
             }
             let picture = crate::avatar::lookup(&s.avatars, v.profile_avatar());
-            devices::show(ui.ctx(), v, &picture, &mut self.rail, &mut self.device_fields, t);
+            devices::show(ui.ctx(), v, &picture, &mut self.rail, t);
             devices::dialogs(ui.ctx(), v, &mut self.device_fields, t);
             verify::popup(ui.ctx(), v, t);
             devices::new_key(ui.ctx(), v, t);
@@ -3364,38 +3372,23 @@ impl App {
         if let Some(s) = &mut self.session {
             roomedit::window(ui.ctx(), s, None, t);
         }
-        if let Some(dirs) = &self.dirs {
-            let running: Vec<_> = self.parked.iter().map(|p| accounts::Running { dir: p.root.clone(), picture: p.session.own_avatar(), unread: p.session.sidebar.navigation_entries().first().map_or(0, |e| e.unread) }).collect();
-            let email_row = self.session.as_ref().and_then(|s| s.verification.as_ref()).is_none_or(|v| v.email_available());
-            match accounts::show(ui.ctx(), &mut self.rail, dirs, &self.root, self.session.as_mut(), &running, &mut self.account_form, email_row, t) {
-                Some(accounts::Launch::Open(dir)) => {
-                    // The switch closes every drawer; this one stays as it was, on the new account's card. Not when the account did not start: its error must show.
-                    let drawer = self.rail.accounts;
-                    self.open_account(dir);
-                    self.rail.accounts = drawer && self.start_error.is_none();
-                }
-                Some(accounts::Launch::Add) => {
-                    let next = matrix_desktop::AccountCatalog::load(dirs).next_root(dirs);
-                    let previous = self.root.clone();
-                    self.open_account(next.clone());
-                    // The way back from the sign-in form: only if the new profile really is on screen and the old one runs.
-                    self.add_from = (self.root == next && self.session.is_some()).then_some(previous);
-                }
-                Some(accounts::Launch::SignOut(dir)) => {
-                    let catalog = matrix_desktop::AccountCatalog::load(dirs);
-                    let entry = catalog.id_for_root(dirs, &dir).and_then(|id| catalog.get(id));
-                    let id = entry.and_then(|e| e.user_id.as_deref().or(e.homeserver.as_deref())).unwrap_or_default();
-                    let name = entry.map(|e| e.label.as_str()).filter(|l| !l.is_empty()).unwrap_or(id);
-                    self.sign_out = Some(accounts::SignOut::new(dir, name, id));
-                }
-                None => {}
-            }
+        let running: Vec<_> = self.parked.iter().map(|p| accounts::Running { dir: p.root.clone(), picture: p.session.own_avatar(), unread: p.session.sidebar.navigation_entries().first().map_or(0, |e| e.unread) }).collect();
+        let email_row = self.session.as_ref().and_then(|s| s.verification.as_ref()).is_none_or(|v| v.email_available());
+        // The root first: every page that comes out of it is drawn over it.
+        let launch = {
+            let mut root = settings::Root { dirs: self.dirs.as_ref(), current: &self.root, session: self.session.as_mut(), running: &running, launch: None };
+            settings::show(ui.ctx(), &mut self.rail, &self.prefs, Some(&mut root), t);
+            root.launch
+        };
+        let new = settings::category_page(ui.ctx(), &mut self.rail, &self.prefs, !self.parked.is_empty(), self.session.as_mut(), &mut self.device_fields, self.dirs.as_ref(), t);
+        let launch = accounts::show(ui.ctx(), &mut self.rail, &self.root, self.session.as_mut(), &mut self.account_form, email_row, t).or(launch);
+        if let Some(launch) = launch {
+            self.account_launch(launch);
         }
         self.sign_out_step(ui.ctx());
         #[cfg(feature = "calls")]
         self.sync_call_test();
-        let new = settings::show(ui.ctx(), &mut self.rail, &self.prefs, !self.parked.is_empty(), self.dirs.as_ref(), t)
-            .or_else(|| customize::show(ui.ctx(), &mut self.rail, &self.prefs, self.system_scale, self.dirs.as_ref(), t));
+        let new = new.or_else(|| customize::show(ui.ctx(), &mut self.rail, &self.prefs, self.system_scale, self.dirs.as_ref(), t));
         #[cfg(feature = "calls")]
         let new = new.or_else(|| call_audio::page(ui.ctx(), &mut self.rail, &self.prefs, self.dirs.as_ref(), t));
         #[cfg(feature = "calls")]
@@ -3430,6 +3423,33 @@ impl App {
             matrix_engine::media::set_preview_percent(new.media_preview.percent());
             self.prefs = new;
             self.applied = None;
+        }
+    }
+
+    /// What «Settings» and «Profile» ask about the accounts.
+    fn account_launch(&mut self, launch: accounts::Launch) {
+        let Some(dirs) = self.dirs.clone() else { return };
+        match launch {
+            accounts::Launch::Open(dir) => {
+                // The switch closes every drawer; the settings stay as they were, on the new account. Not when it did not start: its error must show.
+                let drawer = self.rail.settings;
+                self.open_account(dir);
+                self.rail.settings = drawer && self.start_error.is_none();
+            }
+            accounts::Launch::Add => {
+                let next = matrix_desktop::AccountCatalog::load(&dirs).next_root(&dirs);
+                let previous = self.root.clone();
+                self.open_account(next.clone());
+                // The way back from the sign-in form: only if the new profile really is on screen and the old one runs.
+                self.add_from = (self.root == next && self.session.is_some()).then_some(previous);
+            }
+            accounts::Launch::SignOut(dir) => {
+                let catalog = matrix_desktop::AccountCatalog::load(&dirs);
+                let entry = catalog.id_for_root(&dirs, &dir).and_then(|id| catalog.get(id));
+                let id = entry.and_then(|e| e.user_id.as_deref().or(e.homeserver.as_deref())).unwrap_or_default();
+                let name = entry.map(|e| e.label.as_str()).filter(|l| !l.is_empty()).unwrap_or(id);
+                self.sign_out = Some(accounts::SignOut::new(dir, name, id));
+            }
         }
     }
 

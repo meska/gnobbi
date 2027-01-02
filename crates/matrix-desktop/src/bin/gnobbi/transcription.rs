@@ -1087,7 +1087,7 @@ mod tests {
         for _ in 0..40 {
             let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280., 2000.))), ..Default::default() };
             let mut out = ctx.run_ui(input, |ui| {
-                if page { pages(ui.ctx(), &mut rail, &prefs, None, t); } else { crate::settings::show(ui.ctx(), &mut rail, &prefs, false, None, t); }
+                if page { pages(ui.ctx(), &mut rail, &prefs, None, t); } else { crate::settings::show(ui.ctx(), &mut rail, &prefs, None, t); }
             });
             out.textures_delta.clear();
             if let Some(update) = out.platform_output.accesskit_update {

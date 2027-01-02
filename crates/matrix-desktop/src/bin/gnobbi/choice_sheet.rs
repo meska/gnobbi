@@ -121,11 +121,23 @@ fn up(ui: &mut egui::Ui, list: egui::Id, title: &str, reveal: bool, add: impl Fn
 pub fn entry(ui: &mut egui::Ui, on: bool, text: impl Into<String>) -> egui::Response {
     let text = text.into();
     let Some(state) = ui.data(|d| d.get_temp::<Entries>(entries_id())) else { return ui.selectable_label(on, text) };
+    let resp = item(ui, on, &text);
+    if on && state.reveal {
+        resp.scroll_to_me(Some(Align::Center));
+    }
+    if resp.clicked() {
+        ui.data_mut(|d| d.insert_temp(entries_id(), Entries { picked: true, ..state }));
+    }
+    resp
+}
+
+/// A finger-sized line with the check on the chosen one: the sheet's entry, and a page that is one list.
+pub fn item(ui: &mut egui::Ui, on: bool, text: &str) -> egui::Response {
     const SIDE: f32 = 20.;
     let width = ui.available_width();
     let color = ui.visuals().text_color();
     let font = egui::TextStyle::Body.resolve(ui.style());
-    let galley = ui.ctx().fonts_mut(|f| f.layout(text.clone(), font, color, (width - 3. * SIDE - 8.).max(20.)));
+    let galley = ui.ctx().fonts_mut(|f| f.layout(text.to_owned(), font, color, (width - 3. * SIDE - 8.).max(20.)));
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, crate::metrics::button().max(galley.size().y + 16.)), Sense::click());
     if resp.is_pointer_button_down_on() || resp.has_focus() {
         ui.painter().rect_filled(rect, 0., ui.visuals().widgets.hovered.weak_bg_fill);
@@ -135,14 +147,8 @@ pub fn entry(ui: &mut egui::Ui, on: bool, text: impl Into<String>) -> egui::Resp
     if on {
         let mark = crate::dir::flip_pos(rect, egui::pos2(rect.right() - SIDE - 8., rect.center().y));
         crate::icons::paint(ui.painter(), mark, crate::icons::Icon::Check, false, 18., ui.visuals().hyperlink_color);
-        if state.reveal {
-            resp.scroll_to_me(Some(Align::Center));
-        }
     }
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, &text));
-    if resp.clicked() {
-        ui.data_mut(|d| d.insert_temp(entries_id(), Entries { picked: true, ..state }));
-    }
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, text));
     resp
 }
 

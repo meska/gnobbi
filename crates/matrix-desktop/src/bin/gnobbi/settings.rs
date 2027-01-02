@@ -1,5 +1,8 @@
 //! Settings drawer: the saved preferences the GPUI app offers for look and behaviour. Every change is written at once.
+use crate::accounts::Launch;
 use crate::list::rgb;
+use crate::rail::Category;
+use crate::session::Session;
 use eframe::egui::{self, Sense, Vec2};
 use matrix_desktop::i18n::{self, t as tr};
 use matrix_desktop::{AppDirs, DesignTokens, Preferences};
@@ -107,7 +110,23 @@ pub fn section(ui: &mut egui::Ui, title: &str, t: &DesignTokens) {
 
 /// A row that opens another drawer: icon, label, «›» on the right.
 pub fn nav_row(ui: &mut egui::Ui, label: &str, icon: crate::icons::Icon, t: &DesignTokens) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), crate::metrics::button() + 8.), Sense::click());
+    value_row(ui, label, icon, "", t)
+}
+
+/// [`nav_row`] with the current value before the «›».
+fn value_row(ui: &mut egui::Ui, label: &str, icon: crate::icons::Icon, value: &str, t: &DesignTokens) -> egui::Response {
+    row(ui, label, icon, value, true, t.text, t)
+}
+
+/// A row that does something at once: icon and label in `ink`, no «›».
+pub fn action_row(ui: &mut egui::Ui, label: &str, icon: crate::icons::Icon, ink: u32, t: &DesignTokens) -> egui::Response {
+    row(ui, label, icon, "", false, ink, t)
+}
+
+fn row(ui: &mut egui::Ui, label: &str, icon: crate::icons::Icon, value: &str, caret: bool, ink: u32, t: &DesignTokens) -> egui::Response {
+    let width = ui.available_width();
+    let text = ui.painter().layout(label.to_owned(), egui::FontId::proportional(14.), rgb(ink), (width - 68.).max(40.));
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, (crate::metrics::button() + 8.).max(text.size().y + 12.)), Sense::click());
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     if resp.hovered() || resp.has_focus() {
         ui.painter().rect_filled(rect, 8., rgb(t.input));
@@ -116,9 +135,21 @@ pub fn nav_row(ui: &mut egui::Ui, label: &str, icon: crate::icons::Icon, t: &Des
         ui.painter().rect_stroke(rect, 8., egui::Stroke::new(1.5, rgb(t.accent)), egui::StrokeKind::Inside);
     }
     let flip = |p| crate::dir::flip_pos(rect, p);
-    crate::icons::paint(ui.painter(), flip(rect.left_center() + Vec2::new(20., 0.)), icon, false, crate::metrics::get().icon + 4., rgb(t.secondary));
-    ui.painter().text(flip(rect.left_center() + Vec2::new(44., 0.)), crate::dir::align(egui::Align2::LEFT_CENTER), label, egui::FontId::proportional(14.), rgb(t.text));
-    crate::icons::paint(ui.painter(), flip(rect.right_center() - Vec2::new(16., 0.)), crate::icons::Icon::CaretRight, false, crate::metrics::get().icon - 2., rgb(t.secondary));
+    let glyph = if ink == t.text { t.secondary } else { ink };
+    crate::icons::paint(ui.painter(), flip(rect.left_center() + Vec2::new(20., 0.)), icon, false, crate::metrics::get().icon + 4., rgb(glyph));
+    let end = rect.right() - if caret { 32. } else { 8. };
+    // The value gets what the label leaves, and goes when that is nothing.
+    let room = end - (rect.left() + 44. + text.size().x) - 12.;
+    if !value.is_empty() && room > 24. {
+        let value = crate::list::one_line(ui, value, crate::metrics::get().secondary, rgb(t.secondary), room);
+        let at = egui::pos2(end - value.size().x, rect.center().y - value.size().y / 2.);
+        ui.painter().galley(crate::dir::place(rect, at, value.size().x), value, rgb(t.secondary));
+    }
+    let at = egui::pos2(rect.left() + 44., rect.center().y - text.size().y / 2.);
+    ui.painter().galley(crate::dir::place(rect, at, text.size().x), text, rgb(ink));
+    if caret {
+        crate::icons::paint(ui.painter(), flip(rect.right_center() - Vec2::new(16., 0.)), crate::icons::Icon::CaretRight, false, crate::metrics::get().icon - 2., rgb(t.secondary));
+    }
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
     resp
 }
@@ -275,165 +306,403 @@ fn media_cache(ui: &mut egui::Ui, mb: &mut u32, used: Option<u64>) -> (bool, boo
     (changed, clear)
 }
 
-/// Draws the drawer beside the rail; returns the new preferences when something was changed (already saved).
-pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferences, several_accounts: bool, dirs: Option<&AppDirs>, t: &DesignTokens) -> Option<Preferences> {
-    let mut p = prefs.clone();
-    let mut changed = false;
-    let (mut devices, mut accounts, mut customize, mut feedback, mut about) = (false, false, false, false, false);
-    let (mut transcription, mut ignored) = (false, false);
-    #[cfg(feature = "calls")]
-    let (mut call_audio, mut call_test) = (false, false);
+/// What the root shows of the accounts, and what the user asked about them.
+pub struct Root<'a> {
+    pub dirs: Option<&'a AppDirs>,
+    /// The profile folder of the account on screen.
+    pub current: &'a std::path::Path,
+    pub session: Option<&'a mut Session>,
+    pub running: &'a [crate::accounts::Running],
+    pub launch: Option<Launch>,
+}
+
+/// The size of the media cache, read again each time the row comes on screen.
+fn cache_used(ui: &egui::Ui, seen: &str) -> Option<u64> {
+    let (seen, pass) = (egui::Id::new(seen), ui.ctx().cumulative_pass_nr());
+    if ui.ctx().data(|d| d.get_temp::<u64>(seen)).is_none_or(|last| last + 1 < pass) {
+        matrix_engine::media_cache::refresh();
+    }
+    ui.ctx().data_mut(|d| d.insert_temp(seen, pass));
+    matrix_engine::media_cache::used()
+}
+
+/// The updater engine exists on Linux, Windows, the macOS Developer ID app and the Android `direct` build (store builds have no updater).
+fn updates() -> bool {
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "android", target_os = "macos"))]
+    return (cfg!(not(any(target_os = "android", target_os = "macos"))) && !matrix_desktop::update::store_managed()) || matrix_desktop::update::self_updates();
+    #[allow(unreachable_code)]
+    false
+}
+
+/// A phone has no tray: «System» is there only when something is under it.
+fn has_system() -> bool {
+    !Preferences::phone_os(os()) || updates()
+}
+
+/// The account on screen at the top of the root: picture, name, status phrase and id. A tap opens «Profile».
+fn head(ui: &mut egui::Ui, root: Option<&mut Root>, t: &DesignTokens) -> egui::Response {
+    let (mut name, mut id, mut status, mut picture) = (String::new(), String::new(), None, crate::avatar::Avatar::Missing);
+    if let Some(root) = root {
+        if let Some(s) = root.session.as_deref_mut() {
+            if s.read_own_status(std::time::Instant::now()) {
+                ui.ctx().request_repaint();
+            }
+            status = s.own_status.clone().flatten().filter(|_| s.presence_supported);
+            picture = s.own_avatar();
+            if let Some((user, shown)) = s.verification.as_ref().and_then(|v| v.profile()) {
+                (name, id) = (shown.clone().unwrap_or_else(|| user.clone()), user.clone());
+            }
+        }
+        // Until the server answers: what the catalog remembers.
+        if id.is_empty() && let Some(dirs) = root.dirs {
+            let catalog = matrix_desktop::AccountCatalog::load(dirs);
+            if let Some(e) = catalog.id_for_root(dirs, root.current).and_then(|i| catalog.get(i)) {
+                (name, id) = (e.label.clone(), e.user_id.clone().unwrap_or_default());
+            }
+        }
+    }
+    if name.is_empty() {
+        name = tr("Profile").to_owned();
+    }
+    let m = crate::metrics::get();
+    let mut lines = vec![crate::rows::Line::new(&name, m.title, rgb(t.text))];
+    if let Some(status) = &status {
+        lines.push(crate::rows::Line::new(status, m.secondary, rgb(t.secondary)));
+    }
+    if !id.is_empty() && id != name {
+        lines.push(crate::rows::Line::new(&id, m.secondary, rgb(t.secondary)));
+    }
+    let resp = clickable_row(ui, |ui| {
+        crate::rows::lines_row(
+            ui,
+            |ui| {
+                let (r, _) = ui.allocate_exact_size(Vec2::splat(56.), Sense::hover());
+                crate::avatar::paint(ui, r.center(), 56., rgb(crate::AVATAR), &picture, &matrix_desktop::initials(&name), 20., rgb(t.on_accent));
+            },
+            &lines,
+            |ui| {
+                let (r, _) = ui.allocate_exact_size(Vec2::splat(20.), Sense::hover());
+                let caret = if crate::dir::rtl() { crate::icons::Icon::CaretLeft } else { crate::icons::Icon::CaretRight };
+                crate::icons::paint(ui.painter(), r.center(), caret, false, m.icon - 2., rgb(t.secondary));
+            },
+        );
+    })
+    .response
+    .on_hover_cursor(egui::CursorIcon::PointingHand);
+    if resp.has_focus() {
+        ui.painter().rect_stroke(resp.rect, 8., egui::Stroke::new(1.5, rgb(t.accent)), egui::StrokeKind::Inside);
+    }
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("{}: {name}", tr("Profile"))));
+    resp
+}
+
+/// Draws the root of «Settings» beside the rail: the profile, the other accounts and one row per category.
+pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferences, mut root: Option<&mut Root>, t: &DesignTokens) {
+    use crate::icons::Icon;
     // One column: the pages that return here («‹») slide over this one, which stays under them.
-    let under = crate::layout::compact(ctx) && (rail.accounts || rail.devices || rail.customize || rail.call_audio || rail.call_test_open || rail.about || rail.password || rail.speech_page || rail.ignored);
+    let under = crate::layout::compact(ctx) && (rail.accounts || rail.devices || rail.customize || rail.call_audio || rail.call_test_open || rail.about || rail.password || rail.email || rail.speech_page || rail.ignored || rail.category.is_some());
+    let mut open = None;
     let closed = crate::rail::drawer(ctx, rail.panel, "settings-drawer", tr("Settings"), rail.settings || under, t, |ui, rect| {
         ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 egui::Frame::NONE.inner_margin(egui::Margin { left: 20, right: 20, top: 0, bottom: 20 }).show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 6.;
-                    section(ui, tr("Account and security"), t);
-                    accounts = nav_row(ui, tr("Account"), crate::icons::Icon::Users, t).clicked();
-                    devices = nav_row(ui, tr("Devices"), crate::icons::Icon::Desktop, t).clicked();
-                    customize = nav_row(ui, tr("Customize"), crate::icons::Icon::Palette, t).clicked();
-                    section(ui, tr("Privacy"), t);
-                    ignored = nav_row(ui, tr("Ignored users"), crate::icons::Icon::Users, t).clicked();
-                    section(ui, tr("Chat"), t);
-                    changed |= switch(ui, tr("Read receipts"), &mut p.read_receipts, t);
-                    changed |= switch(ui, tr("Hide deleted messages"), &mut p.hide_redacted, t);
-                    changed |= switch(ui, tr("Show status messages"), &mut p.show_status, t);
-                    changed |= switch(ui, tr("Message preview"), &mut p.message_preview, t);
-                    changed |= switch(ui, tr("Link previews"), &mut p.link_previews, t);
-                    if several_accounts {
-                        changed |= switch(ui, tr("One list for all accounts"), &mut p.unified_list, t);
-                        // Only meaningful with the merged list: greyed out (not hidden) while it is off.
-                        ui.add_enabled_ui(p.unified_list, |ui| changed |= switch(ui, tr("Show rooms of all accounts"), &mut p.unified_all, t));
+                    ui.spacing_mut().item_spacing.y = 4.;
+                    if head(ui, root.as_deref_mut(), t).clicked() {
+                        open = Some(Open::Profile);
                     }
-                    #[cfg(feature = "stt-whisper")]
-                    if crate::transcription::support() != matrix_engine::transcribe::Availability::Unsupported {
-                        transcription = nav_row(ui, crate::transcription::title(), crate::icons::Icon::Microphone, t).clicked();
-                    }
-                    section(ui, tr("Automatic download"), t);
-                    changed |= auto_download(ui, &mut p.auto_download);
-                    changed |= switch(ui, tr("Load maps automatically"), &mut p.auto_maps, t);
-                    if os() == "linux" { changed |= switch(ui, tr("System player"), &mut p.system_video, t); }
-                    // The size is read again each time the drawer comes on screen.
-                    let (seen, pass) = (egui::Id::new("media-cache-seen"), ui.ctx().cumulative_pass_nr());
-                    if ui.ctx().data(|d| d.get_temp::<u64>(seen)).is_none_or(|last| last + 1 < pass) {
-                        matrix_engine::media_cache::refresh();
-                    }
-                    ui.ctx().data_mut(|d| d.insert_temp(seen, pass));
-                    let (resized, clear) = media_cache(ui, &mut p.media_cache_mb, matrix_engine::media_cache::used());
-                    changed |= resized;
-                    if clear {
-                        matrix_engine::media_cache::clear();
-                    }
-                    section(ui, tr("Notifications"), t);
-                    changed |= switch(ui, tr("Notifications"), &mut p.notifications, t);
-                    let push = crate::push_choice::providers();
-                    if let Some((_, shown)) = push.items.get(push.current) {
-                        choice(ui, tr("Push"), shown, |ui| {
-                            for (i, (id, label)) in push.items.iter().enumerate() {
-                                if crate::choice_sheet::entry(ui, i == push.current, label).clicked() {
-                                    crate::push_choice::select(id);
-                                }
-                            }
-                        });
-                        if matrix_desktop::push::discovery_failed() {
-                            ui.label(tr("Push not available"));
+                    if let Some(root) = root.as_deref_mut()
+                        && let Some(dirs) = root.dirs
+                    {
+                        if let Some(launch) = crate::accounts::others(ui, dirs, root.current, root.running, t) {
+                            root.launch = Some(launch);
                         }
+                        if action_row(ui, tr("Add account"), Icon::Plus, t.accent, t).clicked() {
+                            root.launch = Some(Launch::Add);
+                        }
+                    }
+                    ui.separator();
+                    let mut category = |ui: &mut egui::Ui, label: &str, icon: Icon, value: &str, category: Category| {
+                        if value_row(ui, label, icon, value, t).clicked() {
+                            open = Some(Open::Category(category));
+                        }
+                    };
+                    category(ui, tr("Notifications"), Icon::Bell, "", Category::Notifications);
+                    category(ui, tr("Privacy and security"), Icon::ShieldCheck, "", Category::Privacy);
+                    category(ui, tr("Chat"), Icon::ChatCircleDots, "", Category::Chat);
+                    let used = cache_used(ui, "media-cache-root").map_or_else(String::new, size_label);
+                    category(ui, tr("Data and storage"), Icon::DownloadSimple, &used, Category::Data);
+                    // Known once the list has been read.
+                    let devices = root.as_deref().and_then(|r| r.session.as_ref()?.verification.as_ref()).filter(|v| v.own().is_some()).map_or_else(String::new, |v| (v.devices().len() + 1).to_string());
+                    if value_row(ui, tr("Devices"), Icon::Desktop, &devices, t).clicked() {
+                        open = Some(Open::Devices);
+                    }
+                    ui.separator();
+                    if value_row(ui, tr("Appearance"), Icon::Palette, prefs.theme.map_or(tr("System"), matrix_desktop::Theme::label), t).clicked() {
+                        open = Some(Open::Appearance);
+                    }
+                    if value_row(ui, tr("Language"), Icon::Globe, prefs.language.name(), t).clicked() {
+                        open = Some(Open::Category(Category::Language));
                     }
                     #[cfg(feature = "calls")]
-                    {
-                        changed |= crate::calls::settings(ui, &mut p, t);
-                        call_audio = nav_row(ui, tr("Audio"), crate::icons::Icon::SpeakerHigh, t).clicked();
-                        call_test = nav_row(ui, tr("Call test"), crate::icons::Icon::Phone, t).clicked();
+                    if nav_row(ui, tr("Calls"), Icon::Phone, t).clicked() {
+                        open = Some(Open::Calls);
                     }
-                    // A phone has no tray: the section is there only when something is under it.
-                    let tray = !Preferences::phone_os(os());
-                    // The updater engine exists on Linux, Windows, the macOS Developer ID app and the Android `direct` build (store builds have no updater).
-                    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "android", target_os = "macos"))]
-                    let updates = (cfg!(not(any(target_os = "android", target_os = "macos"))) && !matrix_desktop::update::store_managed()) || matrix_desktop::update::self_updates();
-                    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "android", target_os = "macos")))]
-                    let updates = false;
-                    if tray || updates {
-                        section(ui, tr("System"), t);
+                    #[cfg(feature = "stt-whisper")]
+                    if crate::transcription::support() != matrix_engine::transcribe::Availability::Unsupported && nav_row(ui, crate::transcription::title(), Icon::Microphone, t).clicked() {
+                        open = Some(Open::Transcription);
                     }
-                    if tray {
-                        changed |= switch(ui, tr("Close to tray"), &mut p.close_to_tray, t);
+                    ui.separator();
+                    if has_system() && nav_row(ui, tr("System"), Icon::GearSix, t).clicked() {
+                        open = Some(Open::Category(Category::System));
                     }
-                    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "android", target_os = "macos"))]
-                    if updates {
-                        changed |= switch(ui, tr("Automatic updates"), &mut p.update_check_enabled, t);
-                        update_row(ui, dirs, t);
+                    if action_row(ui, tr("Send feedback"), Icon::ChatCircleDots, t.text, t).clicked() {
+                        open = Some(Open::Feedback);
                     }
-                    #[cfg(target_os = "linux")]
-                    {
-                        use matrix_desktop::desktop_entry::detect::{Env, needs_menu_entry};
-                        let id = egui::Id::new("desktop-entry-result");
-                        // Filesystem read once, redone after a click, not every frame.
-                        let need_id = egui::Id::new("desktop-entry-needed");
-                        let needed = match ui.ctx().data(|data| data.get_temp::<bool>(need_id)) {
-                            Some(v) => v,
-                            None => {
-                                let v = needs_menu_entry(&Env::from_process());
-                                ui.ctx().data_mut(|data| data.insert_temp(need_id, v));
-                                v
-                            }
-                        };
-                        if needed && ui.button(tr("Add to menu")).clicked() {
-                            let installed = crate::desktop_entry::install(p.icon).is_ok();
-                            let opted_in = installed && (!p.desktop_entry_dont_ask || dirs.is_some_and(|d| { Preferences::update_later(d, |saved| saved.desktop_entry_dont_ask = false, |_| {}); true }));
-                            ui.ctx().data_mut(|data| {
-                                data.insert_temp(id, opted_in);
-                                data.insert_temp(need_id, needs_menu_entry(&Env::from_process()));
-                            });
-                            if opted_in && p.desktop_entry_dont_ask {
-                                p.desktop_entry_dont_ask = false;
-                                changed = true;
-                            }
-                        }
-                        if let Some(ok) = ui.ctx().data(|data| data.get_temp::<bool>(id)) {
-                            ui.label(if ok { tr("Added to menu") } else { tr("Could not add to menu") });
-                        }
+                    if value_row(ui, i18n::t_ctx("menu", "About Gnobbi"), Icon::Info, env!("CARGO_PKG_VERSION"), t).clicked() {
+                        open = Some(Open::About);
                     }
-                    feedback = nav_row(ui, tr("Send feedback"), crate::icons::Icon::ChatCircleDots, t).clicked();
-                    about = nav_row(ui, i18n::t_ctx("menu", "About Gnobbi"), crate::icons::Icon::Info, t).clicked();
                 });
             });
         });
     });
-    rail.feedback |= feedback;
     if closed {
         rail.settings = false;
     }
-    if devices {
-        rail.set_devices(true);
+    match open {
+        None => {}
+        Some(Open::Profile) => rail.set_accounts(true),
+        Some(Open::Category(c)) => rail.set_category(c),
+        Some(Open::Devices) => rail.set_devices(true),
+        Some(Open::Appearance) => rail.set_customize(true),
+        #[cfg(feature = "calls")]
+        Some(Open::Calls) => rail.set_call_audio(true),
+        #[cfg(feature = "stt-whisper")]
+        Some(Open::Transcription) => rail.set_speech_page(true),
+        Some(Open::Feedback) => rail.feedback = true,
+        Some(Open::About) => rail.set_about(true),
     }
-    if accounts {
-        rail.set_accounts(true);
-    }
-    if customize {
-        rail.set_customize(true);
-    }
+}
+
+/// The row of the root that was tapped.
+enum Open {
+    Profile,
+    Category(Category),
+    Devices,
+    Appearance,
     #[cfg(feature = "calls")]
-    if call_audio {
-        rail.set_call_audio(true);
-    } else if call_test {
-        rail.set_call_test(true);
-    }
-    if about {
-        rail.set_about(true);
-    }
-    if transcription {
-        rail.set_speech_page(true);
-    }
-    if ignored {
-        rail.set_ignored(true);
+    Calls,
+    #[cfg(feature = "stt-whisper")]
+    Transcription,
+    Feedback,
+    About,
+}
+
+/// The open category page; returns the new preferences when something was changed (already saved).
+pub fn category_page(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferences, several_accounts: bool, mut session: Option<&mut Session>, keys: &mut crate::devices::Fields, dirs: Option<&AppDirs>, t: &DesignTokens) -> Option<Preferences> {
+    let mut p = prefs.clone();
+    let mut changed = false;
+    for category in Category::ALL {
+        let title = match category {
+            Category::Notifications => tr("Notifications"),
+            Category::Privacy => tr("Privacy and security"),
+            Category::Chat => tr("Chat"),
+            Category::Data => tr("Data and storage"),
+            Category::Language => tr("Language"),
+            Category::System => tr("System"),
+        };
+        // One column: «Privacy and security» stays under the pages that come out of it.
+        let under = category == Category::Privacy && crate::layout::compact(ctx) && (rail.password || rail.ignored || (rail.devices && rail.devices_from_privacy));
+        let shown = rail.category == Some(category) || under;
+        let id = match category {
+            Category::Notifications => "notifications-drawer",
+            Category::Privacy => "privacy-drawer",
+            Category::Chat => "chat-drawer",
+            Category::Data => "data-drawer",
+            Category::Language => "language-drawer",
+            Category::System => "system-drawer",
+        };
+        let (mut back, mut next) = (false, None);
+        let closed = crate::rail::drawer_back(ctx, rail.panel, id, title, shown, t, Some(&mut back), |ui, rect| {
+            ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+                egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                    egui::Frame::NONE.inner_margin(egui::Margin { left: 20, right: 20, top: 0, bottom: 20 }).show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 6.;
+                        match category {
+                            Category::Notifications => changed |= notifications(ui, &mut p, session.as_deref_mut(), t),
+                            Category::Privacy => (changed, next) = privacy(ui, &mut p, session.as_deref_mut(), keys, t),
+                            Category::Chat => changed |= chat(ui, &mut p, several_accounts, t),
+                            Category::Data => changed |= data(ui, &mut p, t),
+                            Category::Language => {
+                                for l in i18n::Preference::choices() {
+                                    if crate::choice_sheet::item(ui, p.language == l, l.name()).clicked() && p.language != l {
+                                        (p.language, changed) = (l, true);
+                                    }
+                                }
+                            }
+                            Category::System => changed |= system(ui, &mut p, dirs, t),
+                        }
+                    });
+                });
+            });
+        });
+        match next {
+            None => {}
+            Some(Next::Ignored) => rail.set_ignored(true),
+            Some(Next::Password) => rail.set_password(true),
+            Some(Next::Devices) => {
+                rail.set_devices(true);
+                rail.devices_from_privacy = true;
+            }
+            Some(Next::Reset) => rail.reset_identity = true,
+        }
+        if back {
+            rail.set_settings(true);
+        } else if closed && rail.category == Some(category) {
+            rail.category = None;
+        }
     }
     if !changed {
         return None;
     }
     persist(dirs, &p);
     Some(p)
+}
+
+fn notifications(ui: &mut egui::Ui, p: &mut Preferences, session: Option<&mut Session>, t: &DesignTokens) -> bool {
+    let mut changed = switch(ui, tr("Notifications"), &mut p.notifications, t);
+    changed |= switch(ui, tr("Message preview"), &mut p.message_preview, t);
+    let push = crate::push_choice::providers();
+    if let Some((_, shown)) = push.items.get(push.current) {
+        choice(ui, tr("Push"), shown, |ui| {
+            for (i, (id, label)) in push.items.iter().enumerate() {
+                if crate::choice_sheet::entry(ui, i == push.current, label).clicked() {
+                    crate::push_choice::select(id);
+                }
+            }
+        });
+        if matrix_desktop::push::discovery_failed() {
+            ui.label(tr("Push not available"));
+        }
+    }
+    // The addresses of the account on screen.
+    if let Some(v) = session.and_then(|s| s.verification.as_mut()) {
+        let rows = v.email_push().rows.clone();
+        if let Some((address, on)) = email_notifications(ui, &rows, t) {
+            v.set_email_push(address, on);
+        }
+    }
+    changed
+}
+
+/// Where a row of «Privacy and security» leads.
+enum Next {
+    Ignored,
+    Password,
+    Devices,
+    Reset,
+}
+
+fn privacy(ui: &mut egui::Ui, p: &mut Preferences, session: Option<&mut Session>, keys: &mut crate::devices::Fields, t: &DesignTokens) -> (bool, Option<Next>) {
+    use crate::icons::Icon;
+    let mut next = None;
+    section(ui, tr("Privacy"), t);
+    let changed = switch(ui, tr("Read receipts"), &mut p.read_receipts, t);
+    if nav_row(ui, tr("Ignored users"), Icon::Users, t).clicked() {
+        next = Some(Next::Ignored);
+    }
+    section(ui, tr("Security"), t);
+    let v = session.and_then(|s| s.verification.as_mut());
+    let profile = v.as_ref().is_some_and(|v| v.profile().is_some());
+    if profile && nav_row(ui, tr("Change password"), Icon::Key, t).clicked() {
+        next = Some(Next::Password);
+    }
+    if nav_row(ui, tr("Devices"), Icon::Desktop, t).clicked() {
+        next = Some(Next::Devices);
+    }
+    if let Some(v) = v {
+        crate::devices::keys_section(ui, v, keys, t);
+    }
+    if profile {
+        ui.separator();
+        // Cannot be undone: last, apart and in the error colour.
+        if action_row(ui, tr("Reset identity"), Icon::ArrowCounterClockwise, t.error, t).clicked() {
+            next = Some(Next::Reset);
+        }
+    }
+    (changed, next)
+}
+
+fn chat(ui: &mut egui::Ui, p: &mut Preferences, several_accounts: bool, t: &DesignTokens) -> bool {
+    let mut changed = switch(ui, tr("Hide deleted messages"), &mut p.hide_redacted, t);
+    changed |= switch(ui, tr("Show status messages"), &mut p.show_status, t);
+    changed |= switch(ui, tr("Link previews"), &mut p.link_previews, t);
+    if several_accounts {
+        changed |= switch(ui, tr("One list for all accounts"), &mut p.unified_list, t);
+        // Only meaningful with the merged list: greyed out (not hidden) while it is off.
+        ui.add_enabled_ui(p.unified_list, |ui| changed |= switch(ui, tr("Show rooms of all accounts"), &mut p.unified_all, t));
+    }
+    changed
+}
+
+fn data(ui: &mut egui::Ui, p: &mut Preferences, t: &DesignTokens) -> bool {
+    section(ui, tr("Automatic download"), t);
+    let mut changed = auto_download(ui, &mut p.auto_download);
+    changed |= switch(ui, tr("Load maps automatically"), &mut p.auto_maps, t);
+    section(ui, tr("Storage"), t);
+    let used = cache_used(ui, "media-cache-seen");
+    let (resized, clear) = media_cache(ui, &mut p.media_cache_mb, used);
+    changed |= resized;
+    if clear {
+        matrix_engine::media_cache::clear();
+    }
+    if os() == "linux" {
+        changed |= switch(ui, tr("System player"), &mut p.system_video, t);
+    }
+    changed
+}
+
+fn system(ui: &mut egui::Ui, p: &mut Preferences, dirs: Option<&AppDirs>, t: &DesignTokens) -> bool {
+    let mut changed = false;
+    if !Preferences::phone_os(os()) {
+        changed |= switch(ui, tr("Close to tray"), &mut p.close_to_tray, t);
+    }
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "android", target_os = "macos"))]
+    if updates() {
+        changed |= switch(ui, tr("Automatic updates"), &mut p.update_check_enabled, t);
+        update_row(ui, dirs, t);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use matrix_desktop::desktop_entry::detect::{Env, needs_menu_entry};
+        let id = egui::Id::new("desktop-entry-result");
+        // Filesystem read once, redone after a click, not every frame.
+        let need_id = egui::Id::new("desktop-entry-needed");
+        let needed = match ui.ctx().data(|data| data.get_temp::<bool>(need_id)) {
+            Some(v) => v,
+            None => {
+                let v = needs_menu_entry(&Env::from_process());
+                ui.ctx().data_mut(|data| data.insert_temp(need_id, v));
+                v
+            }
+        };
+        if needed && ui.button(tr("Add to menu")).clicked() {
+            let installed = crate::desktop_entry::install(p.icon).is_ok();
+            let opted_in = installed && (!p.desktop_entry_dont_ask || dirs.is_some_and(|d| { Preferences::update_later(d, |saved| saved.desktop_entry_dont_ask = false, |_| {}); true }));
+            ui.ctx().data_mut(|data| {
+                data.insert_temp(id, opted_in);
+                data.insert_temp(need_id, needs_menu_entry(&Env::from_process()));
+            });
+            if opted_in && p.desktop_entry_dont_ask {
+                p.desktop_entry_dont_ask = false;
+                changed = true;
+            }
+        }
+        if let Some(ok) = ui.ctx().data(|data| data.get_temp::<bool>(id)) {
+            ui.label(if ok { tr("Added to menu") } else { tr("Could not add to menu") });
+        }
+    }
+    let _ = dirs;
+    changed
 }
 
 /// Saves what the settings drawers change, field by field, so a setting they do not know is never rewritten.
@@ -710,112 +979,233 @@ mod tests {
         out
     }
 
-    /// «Cambia password» lives in Account → Account attivo: the settings list no longer has the row, at any width, with one account or several.
+    /// The root is an index: one row per category, no control of a category on it.
     #[test]
-    fn settings_list_has_no_change_password_row() {
-        for (width, several) in [(436., false), (1280., true)] {
-            let ctx = crate::icons::test_context();
-            let mut rail = crate::rail::State { settings: true, panel: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(crate::rail::WIDTH, 800.))), ..Default::default() };
-            let (mut seen, mut account) = (vec![], false);
-            for _ in 0..40 {
-                let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 800.))), ..Default::default() }, |ui| {
-                    crate::metrics::apply(ui.ctx(), &matrix_desktop::Preferences::default(), 1.);
-                    super::show(ui.ctx(), &mut rail, &matrix_desktop::Preferences::default(), several, None, &matrix_desktop::DARK);
-                });
-                out.textures_delta.clear();
-                seen = texts(&out.shapes);
-            }
-            account |= seen.iter().any(|s| s == matrix_desktop::i18n::t("Account"));
-            assert!(account, "{width}: the drawer was drawn (row «Account» present)");
-            assert!(!seen.iter().any(|s| s == matrix_desktop::i18n::t("Change password")), "{width}: no «Change password» row in the settings");
-            assert!(!seen.iter().any(|s| s == matrix_desktop::i18n::t("Reset identity")), "{width}: «Reset identity» lives in Account, not in the settings list");
-            assert!(!seen.iter().any(|s| s.contains(matrix_desktop::i18n::t("Notifications via email"))), "{width}: the email switches live in Account, not in the settings list");
-            assert!(!seen.iter().any(|s| s == matrix_desktop::i18n::t("Email")), "{width}: the «Email» row lives in Account, not in the settings list");
+    fn the_root_is_an_index_of_categories() {
+        let ctx = crate::icons::test_context();
+        let panel = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(crate::rail::WIDTH, 3000.)));
+        let mut rail = crate::rail::State { settings: true, panel, ..Default::default() };
+        let mut seen = vec![];
+        for _ in 0..40 {
+            let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 3000.))), ..Default::default() }, |ui| {
+                super::show(ui.ctx(), &mut rail, &matrix_desktop::Preferences::default(), None, &matrix_desktop::DARK);
+            });
+            out.textures_delta.clear();
+            seen = texts(&out.shapes);
+        }
+        for row in ["Notifications", "Privacy and security", "Chat", "Data and storage", "Devices", "Appearance", "Language", "Send feedback"] {
+            assert!(seen.iter().any(|s| s == row), "«{row}» missing: {seen:?}");
+        }
+        for control in ["Read receipts", "Link previews", "Media cache", "Account", "Customize"] {
+            assert!(!seen.iter().any(|s| s == control), "«{control}» does not belong to the root: {seen:?}");
         }
     }
 
-    /// Every text of the settings list and of «Customize», drawn as on `os` with every desktop choice saved on.
-    fn rows_on(os: &'static str) -> [Vec<String>; 2] {
+    /// The settings as the shell draws them, on a session with a profile and two accounts.
+    struct Shell { ctx: egui::Context, rail: crate::rail::State, session: crate::session::Session, dirs: matrix_desktop::AppDirs, current: std::path::PathBuf, form: crate::accounts::Form, keys: crate::devices::Fields, width: f32, launch: Option<crate::accounts::Launch>, _base: tempfile::TempDir }
+
+    impl Shell {
+        fn new(width: f32) -> Self {
+            use matrix_engine::verification::VerificationEvent;
+            let base = tempfile::tempdir().unwrap();
+            let dirs = matrix_desktop::AppDirs { config: base.path().join("c"), data: base.path().join("d"), cache: base.path().join("k") };
+            for d in [&dirs.config, &dirs.data, &dirs.cache] { std::fs::create_dir_all(d).unwrap(); }
+            let mut catalog = matrix_desktop::AccountCatalog::load(&dirs);
+            let me = catalog.add("@anna:x.org", "https://x.org", "Anna");
+            catalog.add("@luca:x.org", "https://x.org", "Luca");
+            catalog.save(&dirs).unwrap();
+            let current = catalog.data_dir(&dirs, me).unwrap();
+            let mut session = crate::session::Session::start(&dirs, base.path().join("root"), None).expect("session");
+            let id = matrix_domain::AccountId::new(1);
+            let mut v = matrix_desktop::DeviceVerification::new(id);
+            v.apply(VerificationEvent::Profile { account_id: id, user_id: "@anna:x.org".into(), display_name: Some("Anna Rossi".into()), device_id: None, avatar: None });
+            v.apply(VerificationEvent::EmailPush { account_id: id, view: matrix_engine::email_push::EmailPushView { rows: vec![("anna@x.org".to_owned(), false)] } });
+            session.verification = Some(v);
+            let rail = crate::rail::State { settings: true, panel: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(crate::rail::WIDTH, 3000.))), ..Default::default() };
+            let ctx = crate::icons::test_context();
+            ctx.enable_accesskit();
+            ctx.keep_accesskit_update();
+            Shell { ctx, rail, session, dirs, current, form: Default::default(), keys: Default::default(), width, launch: None, _base: base }
+        }
+
+        /// One frame; every painted text with its centre.
+        fn frame(&mut self, events: Vec<egui::Event>) -> Vec<(String, egui::Pos2)> {
+            fn placed(s: &egui::Shape, out: &mut Vec<(String, egui::Pos2)>) {
+                match s {
+                    egui::Shape::Vec(v) => v.iter().for_each(|s| placed(s, out)),
+                    egui::Shape::Text(t) => out.push((t.galley.text().to_owned(), t.pos + t.galley.rect.center().to_vec2())),
+                    _ => {}
+                }
+            }
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(self.width, 3000.))), events, ..Default::default() };
+            let prefs = matrix_desktop::Preferences::default();
+            let t = &matrix_desktop::DARK;
+            let Shell { ctx, rail, session, dirs, current, form, keys, launch, .. } = self;
+            let mut out = ctx.run_ui(input, |ui| {
+                crate::metrics::apply(ui.ctx(), &prefs, 1.);
+                let ctx = ui.ctx().clone();
+                let mut root = super::Root { dirs: Some(dirs), current, session: Some(session), running: &[], launch: None };
+                super::show(&ctx, rail, &prefs, Some(&mut root), t);
+                let asked = root.launch.take();
+                super::category_page(&ctx, rail, &prefs, true, Some(session), keys, None, t);
+                let asked = crate::accounts::show(&ctx, rail, current, Some(session), form, true, t).or(asked);
+                if asked.is_some() { *launch = asked; }
+                crate::customize::show(&ctx, rail, &prefs, 1., None, t);
+                #[cfg(feature = "calls")]
+                {
+                    crate::call_audio::page(&ctx, rail, &prefs, None, t);
+                    crate::call_test::page(&ctx, rail, &prefs.call_audio, t);
+                }
+                crate::ignored::show(&ctx, rail, Some(session), t);
+                if let Some(v) = &mut session.verification {
+                    crate::devices::show(&ctx, v, &crate::avatar::Avatar::Missing, rail, t);
+                }
+            });
+            out.textures_delta.clear();
+            let mut seen = vec![];
+            out.shapes.iter().for_each(|c| placed(&c.shape, &mut seen));
+            seen
+        }
+
+        fn settle(&mut self) -> Vec<(String, egui::Pos2)> {
+            let mut seen = vec![];
+            for _ in 0..40 { seen = self.frame(vec![]); }
+            seen
+        }
+
+        fn click(&mut self, at: egui::Pos2) {
+            let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            for events in [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)]] { self.frame(events); }
+        }
+
+        /// A tap on the last painted «name»: the page on top is painted last.
+        fn tap(&mut self, name: &str) {
+            let seen = self.settle();
+            let at = seen.iter().rev().find(|(s, _)| s == name).unwrap_or_else(|| panic!("no «{name}» to tap: {seen:?}")).1;
+            self.click(at);
+        }
+
+        /// «‹» of the page on top: every page draws it at the start of its title bar, beside the rail.
+        fn tap_back(&mut self) {
+            self.settle();
+            let left = if self.width > 600. { crate::rail::WIDTH } else { 0. };
+            self.click(egui::pos2(left + 30., 28.));
+        }
+
+        fn expect(&mut self, page: &str, entries: &[&'static str]) {
+            let seen = self.settle();
+            for key in entries {
+                assert!(seen.iter().any(|(s, _)| s == tr_(key)), "{} {page}: «{key}» missing: {seen:?}", self.width);
+            }
+        }
+    }
+
+    /// Every entry the settings had is on the page it moved to, and the page is reached by tapping.
+    #[test]
+    fn every_entry_is_reachable_from_the_root() {
+        super::FORCE_OS.set(Some("linux"));
+        for width in [436., 1280.] {
+            let mut s = Shell::new(width);
+            s.expect("root", &["Notifications", "Privacy and security", "Chat", "Data and storage", "Devices", "Appearance", "Language", "System", "Send feedback", "Add account"]);
+            let seen = s.settle();
+            assert!(seen.iter().any(|(t, _)| t == "Anna Rossi") && seen.iter().any(|(t, _)| t == "@anna:x.org"), "{width}: the head: {seen:?}");
+            assert!(seen.iter().any(|(t, _)| t == "Luca"), "{width}: the other account: {seen:?}");
+            let pages: [(&'static str, &[&'static str]); 6] = [
+                ("Notifications", &["Notifications", "Message preview", "Notifications via email"]),
+                ("Privacy and security", &["Read receipts", "Ignored users", "Change password", "Devices", "Keys", "Export keys", "Regenerate recovery key", "Reset identity"]),
+                ("Chat", &["Hide deleted messages", "Show status messages", "Link previews", "One list for all accounts", "Show rooms of all accounts"]),
+                ("Data and storage", &["Photo", "Video", "File", "Load maps automatically", "Media cache", "Clear", "System player"]),
+                ("Appearance", &["Theme", "Automatic night", "Accent", "Chat background", "Icon", "Text size", "Buttons and icons size", "Media preview size", "Restore defaults"]),
+                ("System", &["Close to tray"]),
+            ];
+            for (page, entries) in pages {
+                s.rail.set_settings(true);
+                s.tap(tr_(page));
+                s.expect(page, entries);
+            }
+            s.rail.set_settings(true);
+            s.tap(tr_("Language"));
+            s.expect("Language", &["Auto"]);
+            s.rail.set_settings(true);
+            s.tap("Anna Rossi");
+            assert!(s.rail.accounts, "{width}: the head opens «Profile»");
+            s.expect("Profile", &["Profile", "Email", "Log out"]);
+            s.tap(tr_("Log out"));
+            assert!(matches!(s.launch.take(), Some(crate::accounts::Launch::SignOut(d)) if d == s.current), "{width}: «Log out» signs out the account on screen");
+            s.rail.set_settings(true);
+            s.tap(tr_("Add account"));
+            assert!(matches!(s.launch.take(), Some(crate::accounts::Launch::Add)), "{width}");
+            s.tap("Luca");
+            assert!(matches!(s.launch.take(), Some(crate::accounts::Launch::Open(_))), "{width}: a tap on the row switches");
+            #[cfg(feature = "calls")]
+            {
+                s.rail.set_settings(true);
+                s.tap(tr_("Calls"));
+                s.expect("Calls", &["Receive calls", "Microphone", "Audio quality", "Call test"]);
+                s.tap(tr_("Call test"));
+                s.expect("Call test", &["Call server"]);
+                s.tap_back();
+                assert!(s.rail.call_audio, "{width}: «‹» of the test returns to «Calls»");
+            }
+        }
+        super::FORCE_OS.set(None);
+    }
+
+    /// The pages that moved under «Privacy and security» return there.
+    #[test]
+    fn the_security_pages_go_back_to_privacy_and_security() {
+        use crate::rail::Category;
+        for width in [436., 1280.] {
+            let mut s = Shell::new(width);
+            for row in ["Ignored users", "Devices"] {
+                s.rail.set_category(Category::Privacy);
+                s.tap(tr_(row));
+                assert_eq!(s.rail.category, None, "{width}: «{row}» opens its page");
+                s.tap_back();
+                assert_eq!(s.rail.category, Some(Category::Privacy), "{width}: «‹» of «{row}»");
+            }
+            s.tap(tr_("Change password"));
+            assert!(s.rail.password, "{width}");
+            s.rail.set_category(Category::Privacy);
+            s.tap(tr_("Reset identity"));
+            assert!(s.rail.reset_identity, "{width}: the shell is asked to open the confirmation");
+            // «Devices» from the root still returns to the root.
+            s.rail.set_settings(true);
+            s.tap(tr_("Devices"));
+            s.tap_back();
+            assert!(s.rail.settings && s.rail.category.is_none(), "{width}");
+        }
+    }
+
+    /// Every text of the root, of its pages and of «Appearance», drawn as on `os` with every desktop choice saved on: [root, System, all].
+    fn rows_on(os: &'static str) -> [Vec<String>; 3] {
+        use crate::rail::Category;
         super::FORCE_OS.set(Some(os));
         let saved = matrix_desktop::Preferences { close_to_tray: true, system_video: true, ..Default::default() };
-        let pages = [false, true].map(|custom| {
+        let pages = [None, Some(Category::System), Some(Category::Notifications), Some(Category::Data), Some(Category::Privacy), None];
+        let mut all: Vec<Vec<String>> = pages.iter().enumerate().map(|(i, category)| {
             let ctx = crate::icons::test_context();
             let panel = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(crate::rail::WIDTH, 3000.)));
-            let mut rail = crate::rail::State { settings: !custom, customize: custom, panel, ..Default::default() };
-            let mut seen = vec![];
+            let custom = i == pages.len() - 1;
+            let mut rail = crate::rail::State { settings: i == 0, customize: custom, category: *category, panel, ..Default::default() };
+            let (mut seen, mut keys) = (vec![], Default::default());
             for _ in 0..40 {
                 let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 3000.))), ..Default::default() };
                 let mut out = ctx.run_ui(input, |ui| {
                     crate::metrics::apply(ui.ctx(), &saved, 1.);
-                    if custom {
-                        crate::customize::show(ui.ctx(), &mut rail, &saved, 1., None, &matrix_desktop::DARK);
-                    } else {
-                        super::show(ui.ctx(), &mut rail, &saved, false, None, &matrix_desktop::DARK);
-                    }
+                    super::show(ui.ctx(), &mut rail, &saved, None, &matrix_desktop::DARK);
+                    super::category_page(ui.ctx(), &mut rail, &saved, false, None, &mut keys, None, &matrix_desktop::DARK);
+                    crate::customize::show(ui.ctx(), &mut rail, &saved, 1., None, &matrix_desktop::DARK);
                 });
                 out.textures_delta.clear();
                 seen = texts(&out.shapes);
             }
             seen
-        });
+        }).collect();
         super::FORCE_OS.set(None);
-        pages
-    }
-
-    /// «Calls» keeps what is received; the sound and the test are pages of their own, opened by their rows.
-    #[cfg(feature = "calls")]
-    #[test]
-    fn calls_open_audio_and_the_test_as_pages() {
-        use egui::{Event, Modifiers, PointerButton};
-        fn placed(s: &egui::Shape, out: &mut Vec<(String, egui::Pos2)>) {
-            match s {
-                egui::Shape::Vec(v) => v.iter().for_each(|s| placed(s, out)),
-                egui::Shape::Text(t) => out.push((t.galley.text().to_owned(), t.pos + t.galley.rect.center().to_vec2())),
-                _ => {}
-            }
-        }
-        for width in [436., 1280.] {
-            for (row, page, kept) in [("Audio", "Audio quality", "Call server"), ("Call test", "Call server", "Audio quality")] {
-                let ctx = crate::icons::test_context();
-                let saved = matrix_desktop::Preferences::default();
-                let panel = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(crate::rail::WIDTH, 3000.)));
-                let mut rail = crate::rail::State { settings: true, panel, ..Default::default() };
-                let mut frame = |rail: &mut crate::rail::State, events| {
-                    let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 3000.))), events, ..Default::default() };
-                    let mut out = ctx.run_ui(input, |ui| {
-                        crate::metrics::apply(ui.ctx(), &saved, 1.);
-                        super::show(ui.ctx(), rail, &saved, false, None, &matrix_desktop::DARK);
-                        crate::call_audio::page(ui.ctx(), rail, &saved, None, &matrix_desktop::DARK);
-                        crate::call_test::page(ui.ctx(), rail, &saved.call_audio, &matrix_desktop::DARK);
-                    });
-                    out.textures_delta.clear();
-                    let mut seen = vec![];
-                    out.shapes.iter().for_each(|c| placed(&c.shape, &mut seen));
-                    seen
-                };
-                let mut seen = vec![];
-                for _ in 0..40 { seen = frame(&mut rail, vec![]); }
-                let has = |seen: &[(String, egui::Pos2)], key: &'static str| seen.iter().any(|(s, _)| s == tr_(key));
-                for key in ["Calls", "Receive calls", "Audio", "Call test"] {
-                    assert!(has(&seen, key), "{width}: «{key}» missing from the settings");
-                }
-                for key in ["Calls from", "Contacts only", "Everyone"] {
-                    assert!(!has(&seen, key), "{width}: «{key}» is gone");
-                }
-                for key in ["Microphone", "Speaker", "Audio quality", "Echo cancellation", "Call server"] {
-                    assert!(!has(&seen, key), "{width}: «{key}» belongs to a page");
-                }
-                let at = seen.iter().find(|(s, _)| s == tr_(row)).unwrap().1;
-                let button = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
-                for events in [vec![Event::PointerMoved(at)], vec![button(true)], vec![button(false)]] { frame(&mut rail, events); }
-                assert_eq!((rail.call_audio, rail.call_test_open), (row == "Audio", row == "Call test"), "{width}: «{row}» opens its page");
-                assert!(!rail.settings, "{width}: one drawer at a time");
-                for _ in 0..40 { seen = frame(&mut rail, vec![]); }
-                assert!(has(&seen, page) && !has(&seen, kept), "{width} «{row}»: {seen:?}");
-                rail.set_settings(true); // «‹»
-                assert!(!rail.call_audio && !rail.call_test_open);
-            }
-        }
+        let (root, system) = (all.remove(0), all.remove(0));
+        let all = [root.clone(), system.clone(), all.concat()].concat();
+        [root, system, all]
     }
 
     /// Desktop-only rows: none on a phone, each one still on the desktop systems that have it.
@@ -823,17 +1213,16 @@ mod tests {
     fn desktop_only_rows_follow_the_platform() {
         let mut wrong = Vec::new();
         for os in ["linux", "macos", "windows", "android", "ios"] {
-            let [drawer, custom] = rows_on(os);
-            let seen = [drawer.clone(), custom].concat();
+            let [root, system, seen] = rows_on(os);
             let desktop = !matches!(os, "android" | "ios");
-            // «System» is also a value on «Customize»: the heading is looked for in the settings list only, and it needs a row under it.
+            // The «System» row is there only with something under it.
             // («Automatic updates» follows the build the test runs as, not the forced system.)
-            let under = drawer.iter().any(|s| s == tr_("Close to tray") || s == tr_("Automatic updates"));
-            if drawer.iter().any(|s| s == tr_("System")) != under {
-                wrong.push(format!("{os}: «System» section shown = {}", !under));
+            let under = system.iter().any(|s| s == tr_("Close to tray") || s == tr_("Automatic updates"));
+            if root.iter().any(|s| s == tr_("System")) != under {
+                wrong.push(format!("{os}: «System» row shown = {}", !under));
             }
-            // The control rows: both pages were really drawn.
-            for row in ["Read receipts", "Notifications", "Send feedback", "Theme", "Automatic night"] {
+            // The control rows: the pages were really drawn.
+            for row in ["Read receipts", "Message preview", "Send feedback", "Theme", "Automatic night"] {
                 assert!(seen.iter().any(|s| s == tr_(row)), "{os}: «{row}» missing: {seen:?}");
             }
             for (row, expected) in [("Close to tray", desktop), ("System player", os == "linux"), ("Icon", os != "android")] {

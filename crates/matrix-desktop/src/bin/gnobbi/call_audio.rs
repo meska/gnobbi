@@ -1,4 +1,4 @@
-//! The «Audio» page of the «Calls» settings. Only what really does something is shown: a phone
+//! The «Calls» page of the settings. Only what really does something is shown: a phone
 //! picks the devices and processes the sound itself (iOS does it in hardware, and Android is not
 //! verified), so there only the bitrate is chosen.
 use crate::settings::{choice, choice_cut, switch};
@@ -11,10 +11,19 @@ use matrix_domain::call::{CALL_KBPS, CALL_VOLUME_MAX};
 pub fn page(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferences, dirs: Option<&AppDirs>, t: &DesignTokens) -> Option<Preferences> {
     let mut p = prefs.clone();
     let (mut changed, mut back) = (false, false);
-    let closed = crate::rail::drawer_back(ctx, rail.panel, "call-audio-drawer", i18n::t("Audio"), rail.call_audio, t, Some(&mut back), |ui, rect| {
-        crate::settings::page_body(ui, rect, |ui| changed = show(ui, &mut p, t));
+    let mut test = false;
+    // On a phone this page stays under the test that slides over it.
+    let shown = rail.call_audio || (crate::layout::compact(ctx) && rail.call_test_open);
+    let closed = crate::rail::drawer_back(ctx, rail.panel, "call-audio-drawer", i18n::t("Calls"), shown, t, Some(&mut back), |ui, rect| {
+        crate::settings::page_body(ui, rect, |ui| {
+            changed = crate::calls::settings(ui, &mut p, t);
+            changed |= show(ui, &mut p, t);
+            test = crate::settings::nav_row(ui, i18n::t("Call test"), crate::icons::Icon::Phone, t).clicked();
+        });
     });
-    if back {
+    if test {
+        rail.set_call_test(true);
+    } else if back {
         rail.set_settings(true);
     } else if closed {
         rail.call_audio = false;

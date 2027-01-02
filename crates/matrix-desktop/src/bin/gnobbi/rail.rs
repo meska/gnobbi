@@ -33,8 +33,20 @@ pub struct Move {
     done: Option<Instant>,
 }
 
+/// A category of «Settings» that is only rows: one page each, opened from the root.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Category { Notifications, Privacy, Chat, Data, Language, System }
+
+impl Category {
+    pub const ALL: [Category; 6] = [Category::Notifications, Category::Privacy, Category::Chat, Category::Data, Category::Language, Category::System];
+}
+
 #[derive(Default)]
 pub struct State {
+    /// The open category page.
+    pub category: Option<Category>,
+    /// «Devices» was opened from «Privacy and security»: «‹» goes back there.
+    pub devices_from_privacy: bool,
     #[cfg(feature = "stt-whisper")]
     pub transcription: crate::transcription::Settings,
     #[cfg(feature = "calls")]
@@ -53,7 +65,7 @@ pub struct State {
     pub edit_status: bool,
     /// «Personalizza»: look and size drawer, opened from the settings.
     pub customize: bool,
-    /// «Audio» and «Call test» of the calls: opened from the settings.
+    /// «Calls» (`call_audio`), opened from the settings, and its «Call test».
     pub call_audio: bool,
     pub call_test_open: bool,
     /// «Informazioni su Gnobbi»: opened from the settings.
@@ -89,13 +101,22 @@ impl State {
         for (name, flag) in [("edit", &mut self.edit), ("settings", &mut self.settings), ("devices", &mut self.devices), ("accounts", &mut self.accounts), ("customize", &mut self.customize), ("call-audio", &mut self.call_audio), ("call-test", &mut self.call_test_open), ("about", &mut self.about), ("password", &mut self.password), ("email", &mut self.email), ("speech", &mut self.speech_page), ("ignored", &mut self.ignored)] {
             if name == keep { *flag = on } else { *flag &= !on }
         }
+        if on { self.category = None; }
     }
 
     pub fn set_edit(&mut self, on: bool) { self.only("edit", on) }
 
     pub fn set_settings(&mut self, on: bool) { self.only("settings", on) }
 
+    pub fn set_category(&mut self, category: Category) {
+        // «Privacy and security» shows the keys, which are read when the page opens, as «Devices» does.
+        self.refresh_devices |= category == Category::Privacy && self.category != Some(category);
+        self.only("", true);
+        self.category = Some(category);
+    }
+
     pub fn set_devices(&mut self, on: bool) {
+        if on { self.devices_from_privacy = false; }
         self.refresh_devices |= on && !self.devices;
         self.only("devices", on)
     }
@@ -125,7 +146,7 @@ impl State {
 
     pub fn close_drawers(&mut self) { self.only("", true) }
 
-    pub fn any_drawer(&self) -> bool { self.edit || self.settings || self.devices || self.accounts || self.customize || self.call_audio || self.call_test_open || self.about || self.password || self.email || self.speech_page }
+    pub fn any_drawer(&self) -> bool { self.edit || self.settings || self.devices || self.accounts || self.customize || self.call_audio || self.call_test_open || self.about || self.password || self.email || self.speech_page || self.ignored || self.category.is_some() }
 }
 
 /// One space of the rail tree.

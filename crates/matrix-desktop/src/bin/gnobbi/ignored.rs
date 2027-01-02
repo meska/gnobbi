@@ -1,4 +1,4 @@
-//! «Ignored users», opened from «Settings» › «Privacy»: the shown account's `m.ignored_user_list`.
+//! «Ignored users», opened from «Settings» › «Privacy and security»: the shown account's `m.ignored_user_list`.
 use crate::list::{clean_single_line, rgb};
 use eframe::egui::{self, RichText};
 use matrix_desktop::{DesignTokens, i18n};
@@ -113,7 +113,7 @@ pub fn body(ui: &mut egui::Ui, state: &State, avatars: &crate::avatar::Avatars, 
     act
 }
 
-/// The page over the settings; «‹» goes back there.
+/// The page over «Privacy and security»; «‹» goes back there.
 pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, session: Option<&mut crate::session::Session>, t: &DesignTokens) {
     let (mut back, mut act) = (false, None);
     let (empty, no_avatars) = (State::default(), Default::default());
@@ -137,7 +137,7 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, session: Option<
         }
     }
     if back {
-        rail.set_settings(true);
+        rail.set_category(crate::rail::Category::Privacy);
     } else if closed {
         rail.ignored = false;
     }
