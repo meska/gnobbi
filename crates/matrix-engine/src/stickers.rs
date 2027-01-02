@@ -771,13 +771,20 @@ mod sdk {
         Some((Sticker { body: shortcode.clone(), shortcode, url, mimetype: Some(mimetype), width: number("w"), height: number("h"), size: number("size") }, file))
     }
 
-    /// On a pack image saved as a copy (silenced, shrunk, decrypted): the mxc of the file it was made from.
+    /// On a pack image saved as a copy (silenced, shrunk, decrypted): the [`source_hash`] of the file it was made from.
+    /// Hashed because a pack can be shared: the mxc would hand out the original, with what the copy left out.
     const SOURCE: &str = "chat.gnobbi.source";
+
+    fn source_hash(mxc: &str) -> String {
+        use sha2::Digest as _;
+        sha2::Sha256::digest(mxc).iter().map(|b| format!("{b:02x}")).collect()
+    }
 
     /// The pack already has the file at `source`, as it is or as a copy of it.
     // shortcut: told by the mxc, so the same bytes uploaded twice by their sender are two GIFs; hash the file if that is ever seen.
     fn holds(content: &Value, source: &str) -> bool {
-        content["images"].as_object().is_some_and(|images| images.values().any(|i| i["url"] == source || i[SOURCE] == source))
+        let hash = source_hash(source);
+        content["images"].as_object().is_some_and(|images| images.values().any(|i| i["url"] == source || i[SOURCE] == hash.as_str()))
     }
 
     /// The own enabled GIF pack, else a new one.
@@ -913,7 +920,7 @@ mod sdk {
                     sticker.shortcode = free_shortcode(&content, &sticker.shortcode);
                     let mut content = with_sticker(content, &sticker)?;
                     if gif && sticker.url != source {
-                        content["images"][&sticker.shortcode][SOURCE] = source.into();
+                        content["images"][&sticker.shortcode][SOURCE] = source_hash(&source).into();
                     }
                     Ok(content)
                 })
@@ -1601,6 +1608,9 @@ mod sdk {
             // A clip with sound goes up again without it.
             assert_eq!(super::edit(&client, add("clip")).await, Ok(()));
             assert_eq!(seen(), ["download", "upload", "write"]);
+            // The pack can be shared: the original's address must not be in it.
+            let written = super::read_pack(&client, &ROOM.try_into().unwrap(), GIF_KEY).await.unwrap().to_string();
+            assert!(written.contains("mxc://fake.test/copy") && !written.contains("mxc://fake.test/clip"), "{written}");
             assert_eq!(super::edit(&client, add("clip")).await, Ok(()));
             assert_eq!(seen(), Vec::<String>::new(), "already there: nothing read, sent or written");
             // A small GIF keeps its mxc.
