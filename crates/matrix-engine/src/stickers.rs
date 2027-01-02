@@ -771,14 +771,30 @@ mod sdk {
         Some((Sticker { body: shortcode.clone(), shortcode, url, mimetype: Some(mimetype), width: number("w"), height: number("h"), size: number("size") }, file))
     }
 
+    /// On a pack image saved as a copy (silenced, shrunk, decrypted): the mxc of the file it was made from.
+    const SOURCE: &str = "chat.gnobbi.source";
+
+    /// The pack already has the file at `source`, as it is or as a copy of it.
+    // shortcut: told by the mxc, so the same bytes uploaded twice by their sender are two GIFs; hash the file if that is ever seen.
+    fn holds(content: &Value, source: &str) -> bool {
+        content["images"].as_object().is_some_and(|images| images.values().any(|i| i["url"] == source || i[SOURCE] == source))
+    }
+
     /// The own enabled GIF pack, else a new one.
     async fn gif_pack(client: &matrix_sdk::Client) -> Result<String, OperationError> {
+        match find_gif_pack(client).await? {
+            Some(pack) => Ok(pack),
+            None => create_keyed(client, GIF_NAME, GIF_KEY).await,
+        }
+    }
+
+    async fn find_gif_pack(client: &matrix_sdk::Client) -> Result<Option<String>, OperationError> {
         for (room, key) in enabled_pairs(&read_rooms(client, crate::operations::classify).await?) {
             if key == GIF_KEY && let Ok(id) = OwnedRoomId::try_from(room.as_str()) && can_edit(client, &id).await {
-                return Ok(format!("{room}/{key}"));
+                return Ok(Some(format!("{room}/{key}")));
             }
         }
-        create_keyed(client, GIF_NAME, GIF_KEY).await
+        Ok(None)
     }
 
     /// The given pack, else the first own enabled one (never the GIF pack), else a new one called `default_name`.
@@ -850,6 +866,15 @@ mod sdk {
                 if video && declared.is_some_and(|n| n > crate::clip::MAX_BYTES) {
                     return Err(OperationError::TooLarge);
                 }
+                let gif = gif || video;
+                let source = sticker.url.clone();
+                // Asked before the file is read: a GIF already saved costs nothing and makes no second entry.
+                if gif && let Some(pack) = find_gif_pack(client).await? {
+                    let (room, key) = split(&pack)?;
+                    if holds(&read_pack(client, &room, key).await?, &source) {
+                        return Ok(());
+                    }
+                }
                 if needs_download(declared, encrypted.is_some())? || video {
                     let source = match &encrypted {
                         Some(file) => matrix_sdk::ruma::events::room::MediaSource::Encrypted(Box::new(file.clone())),
@@ -882,11 +907,15 @@ mod sdk {
                         sticker.url = timed(async { client.media().upload(&mime, up.bytes, None).await }).await?.content_uri.to_string();
                     }
                 }
-                let pack = if gif || crate::clip::is_video_mime(sticker.mimetype.as_deref()) { Some(gif_pack(client).await?) } else { pack };
+                let pack = if gif { Some(gif_pack(client).await?) } else { pack };
                 let pack = own_pack(client, pack, &default_name).await?;
                 change_pack(client, &pack, |content| {
                     sticker.shortcode = free_shortcode(&content, &sticker.shortcode);
-                    with_sticker(content, &sticker)
+                    let mut content = with_sticker(content, &sticker)?;
+                    if gif && sticker.url != source {
+                        content["images"][&sticker.shortcode][SOURCE] = source.into();
+                    }
+                    Ok(content)
                 })
                 .await
             }
@@ -1471,6 +1500,132 @@ mod sdk {
             long[at + 16..at + 20].copy_from_slice(&11_000u32.to_be_bytes());
             let error = silenced(&long, false).err().expect("refused");
             assert_ne!(error, OperationError::TooLarge);
+        }
+
+        /// A room with the account's GIF pack and three video/GIF messages; every request is noted, the pack write sticks
+        /// (unless `refuse` is set).
+        async fn gif_library(log: std::sync::Arc<std::sync::Mutex<Vec<String>>>, refuse: std::sync::Arc<std::sync::atomic::AtomicBool>) -> matrix_sdk::Client {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            let pack = std::sync::Arc::new(std::sync::Mutex::new(json!({})));
+            tokio::spawn(async move {
+                while let Ok((mut s, _)) = listener.accept().await {
+                    let (log, refuse, pack) = (log.clone(), refuse.clone(), pack.clone());
+                    tokio::spawn(async move {
+                        let mut req = Vec::new();
+                        let mut buf = [0u8; 65536];
+                        let (head_len, body_len) = loop {
+                            let n = s.read(&mut buf).await.unwrap_or(0);
+                            if n == 0 { return; }
+                            req.extend_from_slice(&buf[..n]);
+                            let Some(at) = req.windows(4).position(|w| w == b"\r\n\r\n") else { continue };
+                            let head = String::from_utf8_lossy(&req[..at]).to_lowercase();
+                            let len = head.lines().find_map(|l| l.strip_prefix("content-length:")).and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+                            if req.len() >= at + 4 + len { break (at + 4, len); }
+                        };
+                        let head = String::from_utf8_lossy(&req[..head_len]).into_owned();
+                        let (method, path) = (head.split(' ').next().unwrap_or("").to_owned(), head.split(' ').nth(1).unwrap_or("").split('?').next().unwrap_or("").to_owned());
+                        let message = |msgtype: &str, name: &str, mime: &str, size: usize| json!({"type": "m.room.message", "event_id": format!("${name}"), "sender": "@b:fake.test", "origin_server_ts": 1, "room_id": ROOM,
+                            "content": {"msgtype": msgtype, "body": name, "url": format!("mxc://fake.test/{name}"), "info": {"mimetype": mime, "size": size}}}).to_string().into_bytes();
+                        let ok = |v: Value| (200, v.to_string().into_bytes());
+                        let (status, body) = if path.ends_with("/login") {
+                            ok(json!({"user_id": "@a:fake.test", "access_token": "t", "device_id": "D"}))
+                        } else if path.ends_with("/versions") {
+                            ok(json!({"versions": ["v1.11"], "unstable_features": {}}))
+                        } else if path.ends_with("/sync") {
+                            let state = |kind: &str, key: &str, content: Value| json!({"type": kind, "state_key": key, "content": content, "sender": "@a:fake.test", "event_id": format!("${kind}"), "origin_server_ts": 1});
+                            ok(json!({"next_batch": "1", "rooms": {"join": {ROOM: {"state": {"events": [
+                                state("m.room.create", "", json!({"creator": "@a:fake.test", "room_version": "10"})),
+                                state("m.room.member", "@a:fake.test", json!({"membership": "join"})),
+                                state("m.room.power_levels", "", json!({"users": {"@a:fake.test": 100}}))]}}}}}))
+                        } else if path.contains("/account_data/") && path.ends_with(ROOMS) {
+                            ok(json!({"rooms": {ROOM: {GIF_KEY: {}}}}))
+                        } else if path.contains("/event/") {
+                            let (kind, name, mime, size) = match path.rsplit('/').next().unwrap_or("") {
+                                p if p.ends_with("clip") => ("m.video", "clip", "video/mp4", 12_483),
+                                p if p.ends_with("anim") => ("m.image", "anim", "image/gif", 1_000),
+                                p if p.ends_with("huge") => ("m.video", "huge", "video/mp4", 50 << 20),
+                                _ => ("m.video", "junk", "video/mp4", 5),
+                            };
+                            (200, message(kind, name, mime, size))
+                        } else if path.contains("/media/") && path.contains("/download/") {
+                            log.lock().unwrap().push("download".into());
+                            if path.ends_with("junk") { (200, b"junk!".to_vec()) } else { (200, include_bytes!("../tests/fixtures/gif_sound.mp4").to_vec()) }
+                        } else if path.ends_with("/media/config") {
+                            ok(json!({"m.upload.size": 100_000_000}))
+                        } else if path.contains("/media/") && path.ends_with("/upload") {
+                            log.lock().unwrap().push("upload".into());
+                            ok(json!({"content_uri": "mxc://fake.test/copy"}))
+                        } else if path.contains("/state/") && method == "PUT" {
+                            if refuse.load(std::sync::atomic::Ordering::SeqCst) {
+                                (500, br#"{"errcode":"M_UNKNOWN","error":"x"}"#.to_vec())
+                            } else {
+                                log.lock().unwrap().push("write".into());
+                                *pack.lock().unwrap() = serde_json::from_slice(&req[head_len..head_len + body_len]).unwrap();
+                                ok(json!({"event_id": "$w"}))
+                            }
+                        } else if path.contains("/state/") {
+                            ok(pack.lock().unwrap().clone())
+                        } else {
+                            (404, br#"{"errcode":"M_NOT_FOUND","error":"x"}"#.to_vec())
+                        };
+                        let reply = format!("HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                        let _ = s.write_all(reply.as_bytes()).await;
+                        let _ = s.write_all(&body).await;
+                        let _ = s.shutdown().await;
+                    });
+                }
+            });
+            let client = matrix_sdk::Client::builder()
+                .homeserver_url(url)
+                .sliding_sync_version_builder(matrix_sdk::sliding_sync::VersionBuilder::None)
+                .request_config(matrix_sdk::config::RequestConfig::new().retry_limit(0))
+                .build()
+                .await
+                .unwrap();
+            client.matrix_auth().login_username("@a:fake.test", "x").send().await.unwrap();
+            client.sync_once(Default::default()).await.unwrap();
+            client
+        }
+
+        fn add(event: &str) -> PackEdit {
+            PackEdit::AddMessage { pack: None, default_name: "Stickers".into(), room: ROOM.into(), event: format!("${event}"), gif: true }
+        }
+
+        #[tokio::test]
+        async fn a_video_or_gif_added_twice_is_in_the_pack_once() {
+            let log: std::sync::Arc<std::sync::Mutex<Vec<String>>> = Default::default();
+            let refuse: std::sync::Arc<std::sync::atomic::AtomicBool> = Default::default();
+            let client = gif_library(log.clone(), refuse.clone()).await;
+            let seen = || std::mem::take(&mut *log.lock().unwrap());
+            // A clip with sound goes up again without it.
+            assert_eq!(super::edit(&client, add("clip")).await, Ok(()));
+            assert_eq!(seen(), ["download", "upload", "write"]);
+            assert_eq!(super::edit(&client, add("clip")).await, Ok(()));
+            assert_eq!(seen(), Vec::<String>::new(), "already there: nothing read, sent or written");
+            // A small GIF keeps its mxc.
+            assert_eq!(super::edit(&client, add("anim")).await, Ok(()));
+            assert_eq!(seen(), ["write"]);
+            assert_eq!(super::edit(&client, add("anim")).await, Ok(()));
+            assert_eq!(seen(), Vec::<String>::new());
+        }
+
+        #[tokio::test]
+        async fn a_clip_over_the_limit_unreadable_or_refused_leaves_the_pack_as_it_was() {
+            use std::sync::atomic::Ordering::SeqCst;
+            let log: std::sync::Arc<std::sync::Mutex<Vec<String>>> = Default::default();
+            let refuse: std::sync::Arc<std::sync::atomic::AtomicBool> = Default::default();
+            let client = gif_library(log.clone(), refuse.clone()).await;
+            let seen = || std::mem::take(&mut *log.lock().unwrap());
+            assert_eq!(super::edit(&client, add("huge")).await, Err(OperationError::TooLarge));
+            assert_eq!(seen(), Vec::<String>::new());
+            assert_eq!(super::edit(&client, add("junk")).await, Err(OperationError::Unsupported));
+            assert_eq!(seen(), ["download"]);
+            refuse.store(true, SeqCst);
+            assert!(super::edit(&client, add("anim")).await.is_err(), "the server refused the write");
+            refuse.store(false, SeqCst);
+            assert_eq!(super::edit(&client, add("anim")).await, Ok(()), "a failed save is not remembered as done");
+            assert_eq!(seen(), ["write"]);
         }
 
         #[test]

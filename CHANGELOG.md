@@ -1,6 +1,7 @@
 # Changelog
 
 ## Non ancora rilasciato
+- GIF: aggiungere due volte la stessa GIF o lo stesso video da un messaggio non crea più doppioni, e l'aggiunta riuscita è confermata da una riga sopra la chat.
 - Pannello sticker e GIF: un errore non spinge più fuori schermo la barra dei pacchetti. Una GIF video appena inviata in un thread si muove subito.
 - GIF: i video brevi (MP4/MOV, fino a 10 secondi e 10 MB) si aggiungono alle GIF dalla galleria («Aggiungi GIF») o dal menu di un messaggio e restano video, senza audio né dati di posizione; nel pannello GIF e in chat girano in loop, muti, e si inviano come video marcati come GIF.
 - Video nella chat: la bolla è larga quanto l'anteprima, come per le foto, anche durante la riproduzione e prima dello scaricamento; prima con un video verticale restava un grande spazio vuoto.

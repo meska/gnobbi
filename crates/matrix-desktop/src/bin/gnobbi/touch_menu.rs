@@ -1514,6 +1514,35 @@ mod tests {
         }
     }
 
+    /// The menu itself, on a received MP4: the entry is there under the limit (and saves to the GIF pack), absent over it.
+    #[test]
+    fn the_menu_of_a_short_mp4_saves_it_to_the_gifs() {
+        use matrix_engine::operations::{MessageDetails, OperationResult};
+        let dir = std::env::temp_dir().join(format!("gnobbi-mp4-menu-{}", std::process::id()));
+        let dirs = matrix_desktop::AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") };
+        let mut s = Session::start(&dirs, dir.join("root"), None).expect("session");
+        let _ = std::fs::remove_dir_all(&dir);
+        for (size, offered) in [(1000, true), (50 << 20, false)] {
+            let mut e = crate::timeline::test_media("$v", matrix_engine::history::MediaKind::Video, "Video", Some(size));
+            e.video = Some(matrix_desktop::VideoFacts { duration: Some("0:04".into()), size: None });
+            let matrix_domain::TimelineId::Server(target) = e.id.id.clone() else { unreachable!() };
+            let id = e.id.clone();
+            s.draft_scope = Some(id.scope.clone());
+            s.messages = Some(matrix_desktop::DemoHistory::seeded(id.scope.clone(), e));
+            assert!(s.ops.select(id));
+            let tag = s.ops.selection_tag().unwrap().clone();
+            assert!(s.ops.apply(OperationResult::Inspected { tag, target, details: Ok(MessageDetails { body: String::new(), permissions: Default::default() }) }));
+            let (_, rows) = entries(&s).unwrap();
+            assert_eq!(rows.iter().any(|(a, _)| *a == Action::Gif), offered, "{size}");
+            if offered {
+                apply(&egui::Context::default(), &mut s, Action::Gif);
+                assert!(matches!(s.stickers.edits.last(), Some(matrix_engine::stickers::PackEdit::AddMessage { gif: true, .. })));
+            } else {
+                s.close_menu();
+            }
+        }
+    }
+
     #[test]
     #[cfg(not(target_os = "android"))]
     fn copy_image_is_offered_only_on_a_shown_picture() {
