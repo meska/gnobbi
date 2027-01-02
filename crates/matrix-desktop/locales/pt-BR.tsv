@@ -27,6 +27,8 @@
 	Add to a space	Adicionar a um espaço
 	Add	Adicionar
 	Cancel	Cancelar
+	Discard changes?	Descartar as alterações?
+	Discard	Descartar
 	Unpin	Desafixar
 	Pin to top	Fixar no topo
 	Remove from low priority	Remover da baixa prioridade
@@ -549,7 +551,6 @@ menu	Bring All to Front	Trazer tudo para a frente
 	This device does not have the account's recovery keys: enter the key to read old encrypted messages	Este dispositivo não tem as chaves de recuperação da conta: informe a chave para ler as mensagens criptografadas antigas
 	This account has no recovery key: without one, encrypted messages are lost with the devices	Esta conta não tem chave de recuperação: sem ela, as mensagens criptografadas se perdem com os dispositivos
 	Restoring…	Restaurando…
-	Restore	Restaurar
 	Not now	Agora não
 	Don't ask again for this account	Não perguntar de novo para esta conta
 	Copy recovery key	Copiar chave de recuperação
@@ -809,16 +810,6 @@ emoji	Pin	Alfinete
 	Download speech model	Baixar modelo de voz
 	Download translation model ({n} MB)	Baixar modelo de tradução ({n} MB)
 	Download translation models ({n} MB)	Baixar modelos de tradução ({n} MB)
-	Speech recognition model.	Modelo de reconhecimento de fala.
-	Apple speech recognition model, downloaded by the system.	Modelo de reconhecimento de fala da Apple, baixado pelo sistema.
-	Translation model.	Modelo de tradução.
-	Translation models.	Modelos de tradução.
-	Downloaded only once: it stays on this device.	Baixado uma única vez: fica neste dispositivo.
-	Downloaded only once: they stay on this device.	Baixados só uma vez: ficam neste dispositivo.
-	Transcription happens on this device: the audio does not leave it.	A transcrição é feita neste dispositivo: o áudio não sai dele.
-	Translation happens on this device: the text is not sent out to be translated.	A tradução é feita neste dispositivo: o texto não é enviado para fora para ser traduzido.
-	Size: {n} MB	Tamanho: {n} MB
-	License: {name}	Licença: {name}
 	Installed · {n} MB	Instalado · {n} MB
 	Translation	Tradução
 	Transcription and translation	Transcrição e tradução
@@ -831,7 +822,6 @@ emoji	Pin	Alfinete
 	Model	Modelo
 	From file	De arquivo
 	Load from file	Carregar do arquivo
-	Instructions	Instruções
 	From language	Idioma de origem
 	To language	Idioma de destino
 	Invalid model	Modelo inválido

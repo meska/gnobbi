@@ -28,6 +28,8 @@
 	Add to a space	Thêm vào không gian
 	Add	Thêm
 	Cancel	Hủy
+	Discard changes?	Bỏ các thay đổi?
+	Discard	Bỏ
 	Unpin	Bỏ ghim
 	Pin to top	Ghim lên đầu
 	Remove from low priority	Bỏ ưu tiên thấp
@@ -600,7 +602,6 @@ menu	Bring All to Front	Đưa tất cả lên trước
 	This device does not have the account's recovery keys: enter the key to read old encrypted messages	Thiết bị này không có khóa khôi phục của tài khoản: hãy nhập khóa để đọc tin nhắn mã hóa cũ
 	This account has no recovery key: without one, encrypted messages are lost with the devices	Tài khoản này không có khóa khôi phục: nếu không có, tin nhắn mã hóa sẽ mất cùng các thiết bị
 	Restoring…	Đang khôi phục…
-	Restore	Khôi phục
 	Not now	Để sau
 	Don't ask again for this account	Không hỏi lại cho tài khoản này
 	Copy recovery key	Sao chép khóa khôi phục
@@ -895,16 +896,6 @@ emoji	Pin	Ghim
 	Download speech model	Tải mô hình giọng nói
 	Download translation model ({n} MB)	Tải mô hình dịch ({n} MB)
 	Download translation models ({n} MB)	Tải các mô hình dịch ({n} MB)
-	Speech recognition model.	Mô hình nhận dạng giọng nói.
-	Apple speech recognition model, downloaded by the system.	Mô hình nhận dạng giọng nói của Apple, do hệ thống tải xuống.
-	Translation model.	Mô hình dịch.
-	Translation models.	Các mô hình dịch.
-	Downloaded only once: it stays on this device.	Chỉ tải một lần và được giữ trên thiết bị này.
-	Downloaded only once: they stay on this device.	Chỉ tải một lần: chúng ở lại trên thiết bị này.
-	Transcription happens on this device: the audio does not leave it.	Việc chép lời diễn ra trên thiết bị này: âm thanh không rời khỏi thiết bị.
-	Translation happens on this device: the text is not sent out to be translated.	Việc dịch diễn ra trên thiết bị này: văn bản không được gửi ra ngoài để dịch.
-	Size: {n} MB	Kích thước: {n} MB
-	License: {name}	Giấy phép: {name}
 	Installed · {n} MB	Đã cài đặt · {n} MB
 	Translation	Bản dịch
 	Transcription and translation	Phiên âm và dịch
@@ -917,7 +908,6 @@ emoji	Pin	Ghim
 	Model	Mô hình
 	From file	Từ tệp
 	Load from file	Tải từ tệp
-	Instructions	Hướng dẫn
 	From language	Ngôn ngữ nguồn
 	To language	Ngôn ngữ đích
 	Invalid model	Mô hình không hợp lệ

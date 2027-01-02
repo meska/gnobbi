@@ -28,6 +28,8 @@
 	Add to a space	Προσθήκη σε χώρο
 	Add	Προσθήκη
 	Cancel	Ακύρωση
+	Discard changes?	Απόρριψη αλλαγών;
+	Discard	Απόρριψη
 	Unpin	Ξεκαρφίτσωμα
 	Pin to top	Καρφίτσωμα στην κορυφή
 	Remove from low priority	Αφαίρεση από τη χαμηλή προτεραιότητα
@@ -600,7 +602,6 @@ menu	Bring All to Front	Όλα μπροστά
 	This device does not have the account's recovery keys: enter the key to read old encrypted messages	Αυτή η συσκευή δεν έχει τα κλειδιά ανάκτησης του λογαριασμού: εισαγάγετε το κλειδί για να διαβάσετε παλιά κρυπτογραφημένα μηνύματα
 	This account has no recovery key: without one, encrypted messages are lost with the devices	Αυτός ο λογαριασμός δεν έχει κλειδί ανάκτησης: χωρίς αυτό, τα κρυπτογραφημένα μηνύματα χάνονται μαζί με τις συσκευές
 	Restoring…	Επαναφορά…
-	Restore	Επαναφορά
 	Not now	Όχι τώρα
 	Don't ask again for this account	Να μην ερωτηθώ ξανά για αυτόν τον λογαριασμό
 	Copy recovery key	Αντιγραφή κλειδιού ανάκτησης
@@ -894,16 +895,6 @@ emoji	Pin	Πινέζα
 	Download speech model	Λήψη μοντέλου ομιλίας
 	Download translation model ({n} MB)	Λήψη μοντέλου μετάφρασης ({n} MB)
 	Download translation models ({n} MB)	Λήψη μοντέλων μετάφρασης ({n} MB)
-	Speech recognition model.	Μοντέλο αναγνώρισης ομιλίας.
-	Apple speech recognition model, downloaded by the system.	Μοντέλο αναγνώρισης ομιλίας της Apple, με λήψη από το σύστημα.
-	Translation model.	Μοντέλο μετάφρασης.
-	Translation models.	Μοντέλα μετάφρασης.
-	Downloaded only once: it stays on this device.	Κατεβαίνει μόνο μία φορά και παραμένει σε αυτή τη συσκευή.
-	Downloaded only once: they stay on this device.	Η λήψη γίνεται μόνο μία φορά: μένουν σε αυτήν τη συσκευή.
-	Transcription happens on this device: the audio does not leave it.	Η απομαγνητοφώνηση γίνεται σε αυτή τη συσκευή: ο ήχος δεν βγαίνει από αυτήν.
-	Translation happens on this device: the text is not sent out to be translated.	Η μετάφραση γίνεται σε αυτή τη συσκευή: το κείμενο δεν αποστέλλεται αλλού για μετάφραση.
-	Size: {n} MB	Μέγεθος: {n} MB
-	License: {name}	Άδεια: {name}
 	Installed · {n} MB	Εγκαταστάθηκε · {n} MB
 	Translation	Μετάφραση
 	Transcription and translation	Μεταγραφή και μετάφραση
@@ -916,7 +907,6 @@ emoji	Pin	Πινέζα
 	Model	Μοντέλο
 	From file	Από αρχείο
 	Load from file	Φόρτωση από αρχείο
-	Instructions	Οδηγίες
 	From language	Γλώσσα προέλευσης
 	To language	Γλώσσα προορισμού
 	Invalid model	Μη έγκυρο μοντέλο

@@ -29,6 +29,8 @@
 	Add to a space	Aggiungi a uno spazio
 	Add	Aggiungi
 	Cancel	Annulla
+	Discard changes?	Scartare le modifiche?
+	Discard	Scarta
 	Unpin	Stacca
 	Pin to top	Fissa in alto
 	Remove from low priority	Togli dalla bassa priorità
@@ -717,7 +719,6 @@ message	Unpin	Sgancia
 	This device does not have the account's recovery keys: enter the key to read old encrypted messages	Questo dispositivo non ha le chiavi di recupero dell'account: inserisci la chiave per leggere i messaggi cifrati vecchi
 	This account has no recovery key: without one, encrypted messages are lost with the devices	Questo account non ha una chiave di recupero: senza, i messaggi cifrati si perdono con i dispositivi
 	Restoring…	Ripristino…
-	Restore	Ripristina
 	Not now	Non ora
 	Don't ask again for this account	Non chiedere più per questo account
 	Copy recovery key	Copia chiave di recupero
@@ -1091,7 +1092,6 @@ room_access	Invite only	Solo su invito
 	Model	Modello
 	From file	Da file
 	Load from file	Carica da file
-	Instructions	Istruzioni
 	From language	Lingua di partenza
 	To language	Lingua di arrivo
 	Invalid model	Modello non valido
@@ -1234,16 +1234,6 @@ emoji	Pin	Puntina
 	Download speech model	Scarica modello vocale
 	Download translation model ({n} MB)	Scarica modello di traduzione ({n} MB)
 	Download translation models ({n} MB)	Scarica modelli di traduzione ({n} MB)
-	Speech recognition model.	Modello di riconoscimento vocale.
-	Apple speech recognition model, downloaded by the system.	Modello di riconoscimento vocale di Apple, scaricato dal sistema.
-	Translation model.	Modello di traduzione.
-	Translation models.	Modelli di traduzione.
-	Downloaded only once: it stays on this device.	Si scarica solo la prima volta: resta su questo dispositivo.
-	Downloaded only once: they stay on this device.	Si scaricano solo la prima volta: restano su questo dispositivo.
-	Transcription happens on this device: the audio does not leave it.	La trascrizione avviene su questo dispositivo: l'audio non esce.
-	Translation happens on this device: the text is not sent out to be translated.	La traduzione avviene su questo dispositivo: il testo non viene inviato fuori per essere tradotto.
-	Size: {n} MB	Dimensione: {n} MB
-	License: {name}	Licenza: {name}
 	Only {from} → {to}	Solo {from} → {to}
 	Status phrase	Frase di stato
 	Calls	Chiamate

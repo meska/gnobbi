@@ -28,6 +28,8 @@
 	Add to a space	Zu einem Space hinzufügen
 	Add	Hinzufügen
 	Cancel	Abbrechen
+	Discard changes?	Änderungen verwerfen?
+	Discard	Verwerfen
 	Unpin	Lösen
 	Pin to top	Oben anheften
 	Remove from low priority	Aus „Niedrige Priorität“ entfernen
@@ -600,7 +602,6 @@ menu	Bring All to Front	Alle nach vorne bringen
 	This device does not have the account's recovery keys: enter the key to read old encrypted messages	Dieses Gerät hat die Wiederherstellungsschlüssel des Kontos nicht: gib den Schlüssel ein, um alte verschlüsselte Nachrichten zu lesen
 	This account has no recovery key: without one, encrypted messages are lost with the devices	Dieses Konto hat keinen Wiederherstellungsschlüssel: ohne ihn gehen verschlüsselte Nachrichten mit den Geräten verloren
 	Restoring…	Wird wiederhergestellt …
-	Restore	Wiederherstellen
 	Not now	Nicht jetzt
 	Don't ask again for this account	Für dieses Konto nicht mehr fragen
 	Copy recovery key	Wiederherstellungsschlüssel kopieren
@@ -1083,7 +1084,6 @@ message	Unpin	Lösen
 	Model	Modell
 	From file	Aus Datei
 	Load from file	Aus Datei laden
-	Instructions	Anleitung
 	From language	Ausgangssprache
 	To language	Zielsprache
 	Invalid model	Ungültiges Modell
@@ -1227,16 +1227,6 @@ emoji	Pin	Stecknadel
 	Download speech model	Sprachmodell herunterladen
 	Download translation model ({n} MB)	Übersetzungsmodell herunterladen ({n} MB)
 	Download translation models ({n} MB)	Übersetzungsmodelle herunterladen ({n} MB)
-	Speech recognition model.	Spracherkennungsmodell.
-	Apple speech recognition model, downloaded by the system.	Spracherkennungsmodell von Apple, vom System heruntergeladen.
-	Translation model.	Übersetzungsmodell.
-	Translation models.	Übersetzungsmodelle.
-	Downloaded only once: it stays on this device.	Wird nur einmal heruntergeladen und bleibt auf diesem Gerät.
-	Downloaded only once: they stay on this device.	Wird nur einmal heruntergeladen: Die Modelle bleiben auf diesem Gerät.
-	Transcription happens on this device: the audio does not leave it.	Die Transkription läuft auf diesem Gerät: Der Ton verlässt es nicht.
-	Translation happens on this device: the text is not sent out to be translated.	Die Übersetzung läuft auf diesem Gerät: Der Text wird zum Übersetzen nirgendwohin gesendet.
-	Size: {n} MB	Größe: {n} MB
-	License: {name}	Lizenz: {name}
 	Only {from} → {to}	Nur {from} → {to}
 	Status phrase	Statusnachricht
 	Calls	Anrufe

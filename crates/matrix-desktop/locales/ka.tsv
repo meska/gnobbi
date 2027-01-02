@@ -28,6 +28,8 @@
 	Add to a space	სივრცეში დამატება
 	Add	დამატება
 	Cancel	გაუქმება
+	Discard changes?	გაუქმდეს ცვლილებები?
+	Discard	გაუქმება
 	Unpin	მოხსნა
 	Pin to top	ზემოთ მიმაგრება
 	Remove from low priority	დაბალი პრიორიტეტიდან მოხსნა
@@ -600,7 +602,6 @@ menu	Bring All to Front	ყველა წინ
 	This device does not have the account's recovery keys: enter the key to read old encrypted messages	ამ მოწყობილობას არ აქვს ანგარიშის აღდგენის გასაღებები: შეიყვანეთ გასაღები ძველი დაშიფრული შეტყობინებების წასაკითხად
 	This account has no recovery key: without one, encrypted messages are lost with the devices	ამ ანგარიშს არ აქვს აღდგენის გასაღები: მის გარეშე დაშიფრული შეტყობინებები მოწყობილობებთან ერთად იკარგება
 	Restoring…	აღდგება…
-	Restore	აღდგენა
 	Not now	ახლა არა
 	Don't ask again for this account	ამ ანგარიშისთვის აღარ მკითხო
 	Copy recovery key	აღდგენის გასაღების კოპირება
@@ -828,16 +829,6 @@ tab	Join	შესვლა
 	Download speech model	მეტყველების მოდელის ჩამოტვირთვა
 	Download translation model ({n} MB)	თარგმნის მოდელის ჩამოტვირთვა ({n} MB)
 	Download translation models ({n} MB)	თარგმნის მოდელების ჩამოტვირთვა ({n} MB)
-	Speech recognition model.	მეტყველების ამოცნობის მოდელი.
-	Apple speech recognition model, downloaded by the system.	Apple-ის საუბრის ამოცნობის მოდელი, ჩამოტვირთულია სისტემის მიერ.
-	Translation model.	თარგმნის მოდელი.
-	Translation models.	თარგმნის მოდელები.
-	Downloaded only once: it stays on this device.	მხოლოდ ერთხელ ჩამოიტვირთება და ამ მოწყობილობაზე რჩება.
-	Downloaded only once: they stay on this device.	ჩამოიტვირთება მხოლოდ ერთხელ: ისინი ამ მოწყობილობაზე რჩება.
-	Transcription happens on this device: the audio does not leave it.	ტრანსკრიფცია ამ მოწყობილობაზე სრულდება: აუდიო მას არ ტოვებს.
-	Translation happens on this device: the text is not sent out to be translated.	თარგმნა ამ მოწყობილობაზე სრულდება: ტექსტი სათარგმნად არსად იგზავნება.
-	Size: {n} MB	ზომა: {n} MB
-	License: {name}	ლიცენზია: {name}
 	Installed · {n} MB	დაყენებულია · {n} MB
 	Translation	თარგმანი
 	Transcription and translation	ტრანსკრიფცია და თარგმანი
@@ -850,7 +841,6 @@ tab	Join	შესვლა
 	Model	მოდელი
 	From file	ფაილიდან
 	Load from file	ფაილიდან ჩატვირთვა
-	Instructions	ინსტრუქცია
 	From language	საწყისი ენა
 	To language	სამიზნე ენა
 	Invalid model	არასწორი მოდელი

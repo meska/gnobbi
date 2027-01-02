@@ -26,6 +26,8 @@
 	Add to a space	Dodaj do przestrzeni
 	Add	Dodaj
 	Cancel	Anuluj
+	Discard changes?	Odrzucić zmiany?
+	Discard	Odrzuć
 	Unpin	Odepnij
 	Pin to top	Przypnij na górze
 	Remove from low priority	Usuń z niskiego priorytetu
@@ -548,7 +550,6 @@ menu	Bring All to Front	Przesuń wszystko na wierzch
 	This device does not have the account's recovery keys: enter the key to read old encrypted messages	To urządzenie nie ma kluczy odzyskiwania konta: wpisz klucz, aby czytać stare zaszyfrowane wiadomości
 	This account has no recovery key: without one, encrypted messages are lost with the devices	To konto nie ma klucza odzyskiwania: bez niego zaszyfrowane wiadomości przepadają wraz z urządzeniami
 	Restoring…	Przywracanie…
-	Restore	Przywróć
 	Not now	Nie teraz
 	Don't ask again for this account	Nie pytaj ponownie dla tego konta
 	Copy recovery key	Kopiuj klucz odzyskiwania
@@ -808,16 +809,6 @@ emoji	Pin	Pinezka
 	Download speech model	Pobierz model mowy
 	Download translation model ({n} MB)	Pobierz model tłumaczenia ({n} MB)
 	Download translation models ({n} MB)	Pobierz modele tłumaczenia ({n} MB)
-	Speech recognition model.	Model rozpoznawania mowy.
-	Apple speech recognition model, downloaded by the system.	Model rozpoznawania mowy Apple, pobierany przez system.
-	Translation model.	Model tłumaczenia.
-	Translation models.	Modele tłumaczenia.
-	Downloaded only once: it stays on this device.	Pobierany tylko raz: zostaje na tym urządzeniu.
-	Downloaded only once: they stay on this device.	Pobierane tylko raz: zostają na tym urządzeniu.
-	Transcription happens on this device: the audio does not leave it.	Transkrypcja odbywa się na tym urządzeniu: dźwięk go nie opuszcza.
-	Translation happens on this device: the text is not sent out to be translated.	Tłumaczenie odbywa się na tym urządzeniu: tekst nie jest nigdzie wysyłany do przetłumaczenia.
-	Size: {n} MB	Rozmiar: {n} MB
-	License: {name}	Licencja: {name}
 	Installed · {n} MB	Zainstalowano · {n} MB
 	Translation	Tłumaczenie
 	Transcription and translation	Transkrypcja i tłumaczenie
@@ -830,7 +821,6 @@ emoji	Pin	Pinezka
 	Model	Model
 	From file	Z pliku
 	Load from file	Wczytaj z pliku
-	Instructions	Instrukcja
 	From language	Język źródłowy
 	To language	Język docelowy
 	Invalid model	Nieprawidłowy model

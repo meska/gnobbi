@@ -26,6 +26,8 @@
 	Add to a space	スペースに追加
 	Add	追加
 	Cancel	キャンセル
+	Discard changes?	変更を破棄しますか？
+	Discard	破棄
 	Unpin	ピン留めを解除
 	Pin to top	先頭にピン留め
 	Remove from low priority	低優先度を解除
@@ -548,7 +550,6 @@ menu	Bring All to Front	すべてを手前に移動
 	This device does not have the account's recovery keys: enter the key to read old encrypted messages	このデバイスにはアカウントのリカバリーキーがありません: 過去の暗号化メッセージを読むにはキーを入力してください
 	This account has no recovery key: without one, encrypted messages are lost with the devices	このアカウントにはリカバリーキーがありません: キーがないと、デバイスとともに暗号化メッセージも失われます
 	Restoring…	復元中…
-	Restore	復元
 	Not now	今はしない
 	Don't ask again for this account	このアカウントでは今後確認しない
 	Copy recovery key	リカバリーキーをコピー
@@ -808,16 +809,6 @@ emoji	Pin	ピン
 	Download speech model	音声モデルをダウンロード
 	Download translation model ({n} MB)	翻訳モデルをダウンロード（{n} MB）
 	Download translation models ({n} MB)	翻訳モデルをダウンロード（{n} MB）
-	Speech recognition model.	音声認識モデルです。
-	Apple speech recognition model, downloaded by the system.	Apple の音声認識モデル。システムがダウンロードします。
-	Translation model.	翻訳モデルです。
-	Translation models.	翻訳モデルです。
-	Downloaded only once: it stays on this device.	ダウンロードは初回のみで、この端末に保存されます。
-	Downloaded only once: they stay on this device.	ダウンロードは一度だけです。モデルはこのデバイスに残ります。
-	Transcription happens on this device: the audio does not leave it.	文字起こしはこの端末で行われ、音声は端末の外に出ません。
-	Translation happens on this device: the text is not sent out to be translated.	翻訳はこの端末で行われ、翻訳のためにテキストが外部に送られることはありません。
-	Size: {n} MB	サイズ：{n} MB
-	License: {name}	ライセンス：{name}
 	Installed · {n} MB	インストール済み · {n} MB
 	Translation	翻訳
 	Transcription and translation	文字起こしと翻訳
@@ -830,7 +821,6 @@ emoji	Pin	ピン
 	Model	モデル
 	From file	ファイル
 	Load from file	ファイルから読み込む
-	Instructions	手順
 	From language	翻訳元の言語
 	To language	翻訳先の言語
 	Invalid model	無効なモデル

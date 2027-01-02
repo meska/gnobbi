@@ -10830,9 +10830,9 @@ mod restore_tests {
         for via in 0..3 {
             let (mut app, dirs) = two_accounts_one_in_a_space(&format!("unified-{via}"), true);
             match via {
-                0 => app.switch_to(0),
+                0 => { app.switch_to(0); }
                 1 => { let root = app.parked[0].root.clone(); app.open_account(root) }
-                _ => app.switch_keeping_view(0),
+                _ => { app.switch_keeping_view(0); }
             }
             assert!(!in_space(&app), "via {via}: the space left over from before narrows the unified list");
             for d in dirs { let _ = std::fs::remove_dir_all(&d); }

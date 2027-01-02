@@ -229,7 +229,6 @@ menu	Window	Qorwagh
 	Scan the code	ngoq yIHotlh
 	Show the code	ngoq yI'ang
 	Camera	mIllogh chenmoHwI'
-	Restore	yIcheghmoH
 	Not now	DaH Qo'
 	Save to file	'a'baqa'Daq yIpol
 	Searching	nejlI'
@@ -309,6 +308,8 @@ room_access	Invite only	rItlu'DI' neH
 	Brightness	wov
 	Can't write to this location	naDev ghItlhlu'laHbe'
 	Cancel	yIqIl
+	Discard changes?	choHmey DaQaw'?
+	Discard	yIQaw'
 	Cancel reply	jang yIqIl
 	Cancel request	tlhob yIqIl
 	Cancel the verification?	'olmeH DaqIl'a'?
@@ -993,7 +994,6 @@ room_access	Public	HochvaD
 	Model	mIw
 	From file	teywI'vo'
 	Load from file	teywI'vo' yIlI'
-	Instructions	ra'meH mu'mey
 	From language	Hol mung
 	To language	Hol ghoch
 	Invalid model	mIw lughbe'
@@ -1070,16 +1070,6 @@ tab	Join	yI'el
 	Download speech model	ghogh mIw yIlI'
 	Download translation model ({n} MB)	mughwI' mIw yIlI' ({n} MB)
 	Download translation models ({n} MB)	mughwI' mIwmey yIlI' ({n} MB)
-	Speech recognition model.	ghogh yajmeH mIw.
-	Apple speech recognition model, downloaded by the system.	Apple QIch ngu'meH mIw, De'wI' ghom Sup.
-	Translation model.	mughmeH mIw.
-	Translation models.	mughmeH mIwmey.
-	Downloaded only once: it stays on this device.	wa'logh neH lI'lu', 'ej janvam DachtaH.
-	Downloaded only once: they stay on this device.	wa'logh neH Suplu': jan'e'Daq ratlh bIH.
-	Transcription happens on this device: the audio does not leave it.	janvamDaq ghItlh chenmoHlu': janvo' mejbe' ghogh.
-	Translation happens on this device: the text is not sent out to be translated.	janvamDaq mughlu': mughmeH ghItlh ngeHbe'lu'.
-	Size: {n} MB	'a': {n} MB
-	License: {name}	chaw': {name}
 	Only {from} → {to}	{from} → {to} neH
 	Status phrase	Dotlh mu'tlhegh
 	Calls	ghogh HablI'

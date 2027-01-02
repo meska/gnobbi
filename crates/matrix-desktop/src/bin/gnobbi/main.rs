@@ -465,8 +465,8 @@ impl App {
     }
 
     /// Brings parked account `i` on screen; the shown one takes its place in the list.
-    fn switch_to(&mut self, i: usize) {
-        if i >= self.parked.len() { return; }
+    fn switch_to(&mut self, i: usize) -> bool {
+        if i >= self.parked.len() || self.account_form.hold_switch(&self.parked[i].root, self.rail.accounts) { return false; }
         #[cfg(feature = "stt-whisper")]
         {
             if let Some(session) = self.session.as_mut() { session.clear_transcripts(); }
@@ -497,20 +497,26 @@ impl App {
             s.query = query;
         }
         self.remember_current();
+        true
     }
 
     /// `switch_to` for a row of the merged list: the account that comes forward keeps the view and the search term of the one shown.
-    fn switch_keeping_view(&mut self, parked: usize) {
+    fn switch_keeping_view(&mut self, parked: usize) -> bool {
         let (unread_view, query) = self.session.as_ref().map(|s| (s.sidebar.unread_view(), s.query.clone())).unwrap_or_default();
-        self.switch_to(parked);
-        let Some(s) = &mut self.session else { return };
+        if !self.switch_to(parked) {
+            return false;
+        }
+        let Some(s) = &mut self.session else { return true };
         matrix_desktop::carry_view(&mut s.sidebar, unread_view, &query);
         s.query = query;
+        true
     }
 
     /// A row of another account in the merged list: that account comes forward with the same view and search, and the room opens in it.
     fn open_merged_room(&mut self, parked: usize, scope: matrix_domain::RoomScope) {
-        self.switch_keeping_view(parked);
+        if !self.switch_keeping_view(parked) {
+            return;
+        }
         let Some(s) = &mut self.session else { return };
         s.open_room(&scope);
     }
@@ -519,10 +525,9 @@ impl App {
     /// (`switch_to`, the one switch there is) and its room opens on the message. An account that is gone, or a room that is,
     /// does nothing and says nothing. True when the room is opening.
     pub(crate) fn open_account_hit(&mut self, parked: usize, hit: &matrix_engine::operations::MessageHit) -> bool {
-        if parked >= self.parked.len() {
+        if !self.switch_keeping_view(parked) {
             return false;
         }
-        self.switch_keeping_view(parked);
         let Some(s) = self.session.as_mut() else { return false };
         // The account's room list may still be filling: the jump starts when the room is there.
         if !s.open_message_hit(hit) {
@@ -858,7 +863,8 @@ impl App {
             return;
         }
         if let Some(i) = self.parked.iter().position(|p| p.root == dir) {
-            return self.switch_to(i);
+            self.switch_to(i);
+            return;
         }
         if crate::suspend::is_suspended() {
             matrix_domain::qeprintln!("Gnobbi: account switch request result=suspended");
@@ -1554,11 +1560,6 @@ impl App {
                 self.pending_web = None;
             }
         }
-        // The source of a model, from the (i) box: our own catalogue, so no question first.
-        #[cfg(feature = "stt-whisper")]
-        if let Some(url) = transcription::take_source_link(&ctx) {
-            self.opening_web = Some((url.clone(), matrix_desktop::open_url(&url)));
-        }
         if let Some((url, rx)) = &self.opening_web {
             match rx.try_recv() {
                 Ok(true) => self.opening_web = None,
@@ -1638,8 +1639,9 @@ impl App {
                 match route {
                     link_route::Route::Shown => self.select_link_room(target, event.as_deref()),
                     link_route::Route::Other(n) => {
-                        self.switch_to(order[n]);
-                        self.select_link_room(target, event.as_deref());
+                        if self.switch_to(order[n]) {
+                            self.select_link_room(target, event.as_deref());
+                        }
                     }
                     // The form resolves the alias itself and says so when it cannot.
                     link_route::Route::None => {
@@ -2220,8 +2222,7 @@ impl App {
             self.open_merged_room(i, scope);
         }
         if let Some((i, scope)) = self.rail.foreign.take() {
-            self.switch_to(i);
-            if let Some(s) = &mut self.session { s.sidebar.set_space(Some(scope)); }
+            if self.switch_to(i) && let Some(s) = &mut self.session { s.sidebar.set_space(Some(scope)); }
         }
         if let Some((i, hit)) = self.merged_hit.take() {
             self.open_account_hit(i, &hit);

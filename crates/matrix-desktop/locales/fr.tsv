@@ -27,6 +27,8 @@
 	Add to a space	Ajouter à un espace
 	Add	Ajouter
 	Cancel	Annuler
+	Discard changes?	Abandonner les modifications ?
+	Discard	Abandonner
 	Unpin	Désépingler
 	Pin to top	Épingler en haut
 	Remove from low priority	Retirer de la priorité basse
@@ -549,7 +551,6 @@ menu	Bring All to Front	Tout ramener au premier plan
 	This device does not have the account's recovery keys: enter the key to read old encrypted messages	Cet appareil n’a pas les clés de récupération du compte : saisissez la clé pour lire les anciens messages chiffrés
 	This account has no recovery key: without one, encrypted messages are lost with the devices	Ce compte n’a pas de clé de récupération : sans elle, les messages chiffrés sont perdus avec les appareils
 	Restoring…	Restauration…
-	Restore	Restaurer
 	Not now	Pas maintenant
 	Don't ask again for this account	Ne plus demander pour ce compte
 	Copy recovery key	Copier la clé de récupération
@@ -872,16 +873,6 @@ emoji	Pin	Punaise
 	Download speech model	Télécharger le modèle vocal
 	Download translation model ({n} MB)	Télécharger le modèle de traduction ({n} Mo)
 	Download translation models ({n} MB)	Télécharger les modèles de traduction ({n} Mo)
-	Speech recognition model.	Modèle de reconnaissance vocale.
-	Apple speech recognition model, downloaded by the system.	Modèle de reconnaissance vocale d’Apple, téléchargé par le système.
-	Translation model.	Modèle de traduction.
-	Translation models.	Modèles de traduction.
-	Downloaded only once: it stays on this device.	Téléchargé une seule fois : il reste sur cet appareil.
-	Downloaded only once: they stay on this device.	Téléchargés une seule fois : ils restent sur cet appareil.
-	Transcription happens on this device: the audio does not leave it.	La transcription se fait sur cet appareil : l'audio n'en sort pas.
-	Translation happens on this device: the text is not sent out to be translated.	La traduction se fait sur cet appareil : le texte n'est pas envoyé ailleurs pour être traduit.
-	Size: {n} MB	Taille : {n} Mo
-	License: {name}	Licence : {name}
 	Transcription	Transcription
 	Only {from} → {to}	{from} → {to} uniquement
 	Status phrase	Message de statut
@@ -891,7 +882,6 @@ emoji	Pin	Punaise
 	Model	Modèle
 	From file	Depuis un fichier
 	Load from file	Charger un fichier
-	Instructions	Instructions
 	From language	Langue source
 	To language	Langue cible
 	Invalid model	Modèle non valide

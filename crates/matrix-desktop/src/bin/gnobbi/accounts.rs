@@ -36,6 +36,16 @@ pub struct Form {
     gnomes: [u32; 2],
     /// A «Salva» is on its way: a good answer drops the chosen picture (the server's one is shown again).
     sent: bool,
+    /// As of the last frame of the card: something «Salva» can write, anything edited at all, a save in progress.
+    dirty: bool,
+    unsaved: bool,
+    busy: bool,
+    /// «Salva» was pressed in the title bar: the card writes on its next frame.
+    save_asked: bool,
+    /// The phrase sent and not yet read back, so it does not count as a change meanwhile.
+    status_sent: Option<Option<String>>,
+    /// Where the user was going with unsaved edits: the question is on screen.
+    leaving: Option<Leave>,
     /// Test hook state (see `card`).
     hooked: bool,
     hook_save: bool,
@@ -43,7 +53,30 @@ pub struct Form {
     profile: PathBuf,
 }
 
+/// A way out of «Profile».
+enum Leave {
+    Page(crate::rail::Place),
+    Account(PathBuf),
+}
+
 impl Form {
+    /// Another account was asked to come on screen while «Profile» is `open`: true when unsaved edits must be asked about first.
+    pub fn hold_switch(&mut self, to: &std::path::Path, open: bool) -> bool {
+        let held = open && self.unsaved && !self.sent && to != self.profile;
+        if held {
+            self.leaving = Some(Leave::Account(to.to_owned()));
+        }
+        held
+    }
+
+    /// «Profile» of `current` was left, by whatever way, with unsaved edits: it comes back and asks.
+    fn hold(&mut self, rail: &mut crate::rail::State, current: &std::path::Path) {
+        if !rail.accounts && self.unsaved && !self.sent && self.profile == current {
+            self.leaving = Some(Leave::Page(rail.place()));
+            rail.set_accounts(true);
+        }
+    }
+
     /// The counter for the next gnome of this gender: each gender counts on its own, so the other one's first (the account's own) stays reachable.
     fn next_gnome(&mut self, female: bool) -> u32 {
         let n = &mut self.gnomes[usize::from(female)];
@@ -65,6 +98,7 @@ impl Form {
             return;
         }
         let clean = matrix_engine::presence::clean_status;
+        self.status_sent = None;
         let seeded = self.status_seed.take().flatten();
         if clean(&self.status) == seeded {
             self.status = server.clone().unwrap_or_default();
@@ -106,9 +140,9 @@ impl Form {
         }
     }
 
-    /// The retouch window is on screen (Esc belongs to it).
+    /// The retouch window or the discard question is on screen (Esc belongs to it).
     pub fn editing(&self) -> bool {
-        self.editor.as_ref().is_some_and(|e| e.open)
+        self.leaving.is_some() || self.editor.as_ref().is_some_and(|e| e.open)
     }
 }
 
@@ -122,44 +156,21 @@ fn save_offered(f: &Form, dirty: bool) -> bool {
     dirty && !f.editor.as_ref().is_some_and(Editor::busy)
 }
 
-/// «Salva» and «Ripristina», both off while a picture is on its way. «Salva» wants something it can write (`dirty`), «Ripristina» any unsaved edit (`edited`, also an emptied name). «Ripristina» drops the edits on the spot; returns whether «Salva» was pressed.
-fn save_buttons(ui: &mut egui::Ui, f: &mut Form, dirty: bool, edited: bool) -> bool {
-    let save = ui.add_enabled(save_offered(f, dirty), egui::Button::new(i18n::t("Save"))).clicked();
-    if ui.add_enabled(save_offered(f, edited), egui::Button::new(i18n::t("Restore"))).clicked() {
-        f.discard();
+/// The photo row («Scegli foto…», «Rimuovi foto»); returns whether «choose» was pressed.
+fn photo_buttons(ui: &mut egui::Ui, f: &mut Form, on_server: bool) -> bool {
+    let has_photo = match f.photo {
+        Photo::Keep => on_server,
+        Photo::Set(..) => true,
+        Photo::Remove => false,
+    };
+    let labels = [i18n::t("Choose photo…"), i18n::t("Remove photo")];
+    let pressed = button_row(ui, "photo-buttons", &labels[..if has_photo { 2 } else { 1 }]);
+    if pressed == Some(1) {
+        // Nothing to remove on the server: dropping the choice is enough.
+        f.photo = if on_server { Photo::Remove } else { Photo::Keep };
+        f.editor = None;
     }
-    save
-}
-
-/// The card's buttons: the photo row («Scegli foto…», «Rimuovi foto»), then «Salva» / «Ripristina» on a row of their own, so no catalog can push one over another.
-/// Returns (choose pressed, save pressed).
-fn profile_buttons(ui: &mut egui::Ui, f: &mut Form, can_photo: bool, on_server: bool, busy: bool, dirty: bool, edited: bool) -> (bool, bool) {
-    let (mut choose, mut save) = (false, false);
-    if can_photo {
-        let has_photo = match f.photo {
-            Photo::Keep => on_server,
-            Photo::Set(..) => true,
-            Photo::Remove => false,
-        };
-        let labels = [i18n::t("Choose photo…"), i18n::t("Remove photo")];
-        let pressed = button_row(ui, "photo-buttons", &labels[..if has_photo { 2 } else { 1 }]);
-        choose = pressed == Some(0);
-        if pressed == Some(1) {
-            // Nothing to remove on the server: dropping the choice is enough.
-            f.photo = if on_server { Photo::Remove } else { Photo::Keep };
-            f.editor = None;
-        }
-    }
-    ui.horizontal(|ui| {
-        ui.with_layout(crate::dir::row_rev(egui::Align::Center), |ui| {
-            if busy {
-                ui.spinner();
-            } else {
-                save = save_buttons(ui, f, dirty, edited);
-            }
-        });
-    });
-    (choose, save)
+    pressed == Some(0)
 }
 
 /// Buttons side by side; on touch they share the row equally when they fit and each takes a whole one when not. The pressed one.
@@ -218,7 +229,11 @@ fn card(ui: &mut egui::Ui, s: &mut Session, f: &mut Form, profile: &std::path::P
     }
     // For the next read, or the next «is there presence?».
     ui.ctx().request_repaint_after(std::time::Duration::from_secs(15));
-    let status_changed = status.as_ref().is_some_and(|server| matrix_engine::presence::clean_status(&f.status) != *server);
+    if s.status_failed {
+        f.status_sent = None;
+    }
+    let cleaned = matrix_engine::presence::clean_status(&f.status);
+    let status_changed = status.as_ref().is_some_and(|server| cleaned != *server) && f.status_sent.as_ref() != Some(&cleaned);
     let Some(v) = &mut s.verification else { return false };
     // Until the server's answer arrives nothing is editable, so no control appears and then vanishes.
     let (can_name, can_photo) = s.profile_caps.unwrap_or((false, false));
@@ -269,7 +284,8 @@ fn card(ui: &mut egui::Ui, s: &mut Session, f: &mut Form, profile: &std::path::P
     let profile_dirty = name_changed || !matches!(f.photo, Photo::Keep);
     let dirty = profile_dirty || status_changed;
     let edited = (can_name && f.name.trim() != name.as_deref().unwrap_or("")) || !matches!(f.photo, Photo::Keep) || status_changed;
-    let (mut save, mut choose, mut retouch) = (false, false, false);
+    (f.dirty, f.unsaved, f.busy) = (dirty, edited, busy);
+    let (mut save, mut choose, mut retouch) = (std::mem::take(&mut f.save_asked), false, false);
     ui.add_enabled_ui(!busy, |ui| {
         // Avatar and the name/id block share one axis: the block has a known height, so the row centres both.
         let block = crate::metrics::button() + 2. + ui.painter().layout_no_wrap(id.clone(), egui::FontId::proportional(12.), egui::Color32::WHITE).size().y;
@@ -315,13 +331,12 @@ fn card(ui: &mut egui::Ui, s: &mut Session, f: &mut Form, profile: &std::path::P
         if can_photo {
             gnome = gnome_buttons(ui, f).or(gnome);
         }
-        if can_name || can_photo || status.is_some() {
+        if can_photo {
             // On touch the stacked buttons keep one gap all the way down.
             if !crate::mobile::touch() {
                 ui.add_space(4.);
             }
-            let (c, sv) = profile_buttons(ui, f, can_photo, current.is_some(), busy, dirty, edited);
-            (choose, save) = (choose | c, save | sv);
+            choose |= photo_buttons(ui, f, current.is_some());
         }
     });
     if let Some(female) = gnome {
@@ -362,6 +377,7 @@ fn card(ui: &mut egui::Ui, s: &mut Session, f: &mut Form, profile: &std::path::P
             f.sent = true;
         }
         if status_changed {
+            f.status_sent = Some(matrix_engine::presence::clean_status(&f.status));
             s.set_status(f.status.clone());
             ui.ctx().request_repaint();
         }
@@ -476,6 +492,8 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, current: &std::p
     if std::mem::take(&mut rail.edit_status) {
         form.focus_status = true;
     }
+    // A way out taken elsewhere since the last frame.
+    form.hold(rail, current);
     let mut out = None;
     let mut back = false;
     let mut em = false;
@@ -499,13 +517,25 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, current: &std::p
                     }
                 });
             });
+            // «Salva» in the title bar, before the X, only while there is something to write.
+            if form.dirty || form.busy {
+                let label = i18n::t("Save");
+                let head = egui::Rect::from_min_max(egui::pos2(rect.left(), rect.top() - crate::rail::HEAD), rect.right_top());
+                let end = if crate::layout::compact(ui.ctx()) { 12. } else { 30. + crate::metrics::button() / 2. + 2. + crate::metrics::get().gap };
+                let size = egui::vec2(crate::metrics::button_width(ui, label), crate::metrics::button());
+                let at = crate::dir::flip(head, egui::Rect::from_min_size(egui::pos2(head.right() - end - size.x, head.center().y - size.y / 2.), size));
+                if form.busy {
+                    ui.put(at, egui::Spinner::new());
+                } else {
+                    let offered = save_offered(form, true);
+                    if ui.add_enabled_ui(offered, |ui| ui.put(at, egui::Button::new(label))).inner.clicked() {
+                        form.save_asked = true;
+                        ui.ctx().request_repaint();
+                    }
+                }
+            }
         });
     });
-    // Closed (Settings, the drawer) or another account on screen, without «Salva»: the next opening shows the saved profile.
-    // Not while a «Salva» is on its way: the worker has yet to read the draft file.
-    if (!rail.accounts || (!form.profile.as_os_str().is_empty() && form.profile != current)) && !form.sent {
-        form.discard();
-    }
     if em {
         rail.set_email(true);
     }
@@ -513,6 +543,32 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, current: &std::p
         rail.set_settings(true);
     } else if closed {
         rail.accounts = false;
+    }
+    form.hold(rail, current);
+    // Closed (Settings, the drawer) or another account on screen: the next opening shows the saved profile.
+    // Not while a «Salva» is on its way: the worker has yet to read the draft file.
+    if (!rail.accounts || (!form.profile.as_os_str().is_empty() && form.profile != current)) && !form.sent {
+        form.discard();
+    }
+    if form.leaving.is_some() {
+        let modal = egui::Modal::new(egui::Id::new("discard-profile")).show(ctx, |ui| crate::dir::scope(ui, |ui| {
+            ui.set_max_width(crate::dir::fit(ui, 320.));
+            ui.label(i18n::t("Discard changes?"));
+            let (no, yes) = crate::dialog::actions(ui, i18n::t("Cancel"), i18n::t("Discard"), (true, true), false, crate::dialog::Tone::Danger);
+            (no, yes.clicked())
+        }));
+        let (no, yes) = modal.inner;
+        if yes {
+            let leave = form.leaving.take();
+            form.discard();
+            match leave {
+                Some(Leave::Page(place)) => rail.reopen(place),
+                Some(Leave::Account(dir)) => out = Some(Launch::Open(dir)),
+                None => {}
+            }
+        } else if no || modal.should_close() {
+            form.leaving = None;
+        }
     }
     out
 }
@@ -770,60 +826,13 @@ mod tests {
     }
 
     #[test]
-    fn restore_returns_the_card_to_the_saved_state_and_deletes_the_draft() {
-        let (mut f, dir) = edited("restore");
+    fn discard_returns_the_card_to_the_saved_state_and_deletes_the_draft() {
+        let (mut f, dir) = edited("discard");
         assert!(!saved_state(&f));
         f.discard();
         assert!(saved_state(&f), "the next frame refills the name from the server's profile");
         assert!(!super::draft(&dir).exists());
         assert_eq!(f.profile, dir, "the folder is kept for the next draft");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// One frame of «Salva» / «Ripristina»: (save pressed, enabled [save, restore], x of each).
-    fn buttons(ctx: &egui::Context, f: &mut super::Form, dirty: bool, edited: bool, events: Vec<egui::Event>) -> (bool, [bool; 2], [f32; 2]) {
-        let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600., 100.))), events, ..Default::default() };
-        let mut save = false;
-        let mut out = ctx.run_ui(raw, |ui| { ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| save = super::save_buttons(ui, f, dirty, edited)); });
-        out.textures_delta.clear();
-        let nodes: Vec<_> = out.platform_output.accesskit_update.into_iter().flat_map(|u| u.nodes).map(|(_, n)| n).collect();
-        let node = |label: &str| nodes.iter().find(|n| n.label() == Some(label)).map(|n| (!n.is_disabled(), n.bounds().map_or(0., |b| (b.x0 + b.x1) as f32 / 2.))).unwrap_or_else(|| panic!("no button «{label}»"));
-        let (s, r) = (node("Save"), node("Restore"));
-        (save, [s.0, r.0], [s.1, r.1])
-    }
-
-    /// A real click (move, press, release) at `x`; returns the last frame.
-    fn press(ctx: &egui::Context, f: &mut super::Form, dirty: bool, edited: bool, x: f32) -> (bool, [bool; 2], [f32; 2]) {
-        let pos = egui::pos2(x, 10.);
-        let btn = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
-        buttons(ctx, f, dirty, edited, vec![egui::Event::PointerMoved(pos)]);
-        buttons(ctx, f, dirty, edited, vec![btn(true)]);
-        buttons(ctx, f, dirty, edited, vec![btn(false)])
-    }
-
-    #[test]
-    fn restore_button_follows_unsaved_edits_and_drops_them_on_click() {
-        let ctx = crate::icons::test_context();
-        ctx.enable_accesskit();
-        let (mut f, dir) = edited("button");
-        let mut enabled = |f: &mut super::Form, dirty, edited| { buttons(&ctx, f, dirty, edited, vec![]); buttons(&ctx, f, dirty, edited, vec![]) };
-        let (_, _, xs) = enabled(&mut f, true, true);
-        assert_eq!(enabled(&mut f, false, false).1, [false, false], "nothing edited: both off");
-        assert_eq!(enabled(&mut f, true, true).1, [true, true], "an edit: both on");
-        // The name emptied: nothing to save, but the field differs from the saved name.
-        assert_eq!(enabled(&mut f, false, true).1, [false, true], "emptied name: only «Ripristina»");
-        // Off «Ripristina» ignores the click.
-        press(&ctx, &mut f, false, false, xs[1]);
-        assert!(!saved_state(&f) && super::draft(&dir).exists());
-        // «Salva» reports itself and keeps the edits.
-        assert!(press(&ctx, &mut f, true, true, xs[0]).0);
-        assert!(!saved_state(&f));
-        // «Ripristina» drops the edits and the draft file, and does not save.
-        assert!(!press(&ctx, &mut f, false, true, xs[1]).0);
-        assert!(saved_state(&f) && !super::draft(&dir).exists());
-        // A gnome being drawn: both off.
-        let mut busy = super::Form { editor: Some(crate::avatar_editor::Editor::from_file(std::env::temp_dir().join("none.png"), std::env::temp_dir().join("d.png"), &ctx)), ..Default::default() };
-        assert_eq!(enabled(&mut busy, true, true).1, [false, false]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1007,6 +1016,158 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// «Profile» on a session with a known profile, drawn as the shell draws it.
+    struct Card { ctx: egui::Context, rail: crate::rail::State, session: crate::session::Session, form: super::Form, width: f32, time: f64, launch: Option<super::Launch>, _base: tempfile::TempDir }
+
+    impl Card {
+        fn new(width: f32) -> Self {
+            use matrix_desktop::DeviceVerification;
+            use matrix_domain::AccountId;
+            use matrix_engine::verification::VerificationEvent;
+            let base = tempfile::tempdir().unwrap();
+            let dirs = matrix_desktop::AppDirs { config: base.path().join("c"), data: base.path().join("d"), cache: base.path().join("k") };
+            let mut session = crate::session::Session::start(&dirs, base.path().join("root"), None).expect("session");
+            let mut v = DeviceVerification::new(AccountId::new(1));
+            v.apply(VerificationEvent::Profile { account_id: AccountId::new(1), user_id: "@a:x".into(), display_name: Some("Anna".into()), device_id: None, avatar: None });
+            session.verification = Some(v);
+            session.profile_caps = Some((true, false));
+            let rail = crate::rail::State { accounts: true, panel: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(crate::rail::WIDTH, 900.))), ..Default::default() };
+            Card { ctx: crate::icons::test_context(), rail, session, form: Default::default(), width, time: 0., launch: None, _base: base }
+        }
+
+        fn frame(&mut self, events: Vec<egui::Event>) -> Vec<(String, egui::Pos2)> {
+            fn placed(s: &egui::Shape, out: &mut Vec<(String, egui::Pos2)>) {
+                match s {
+                    egui::Shape::Vec(v) => v.iter().for_each(|s| placed(s, out)),
+                    egui::Shape::Text(t) => out.push((t.galley.text().to_owned(), t.pos + t.galley.rect.center().to_vec2())),
+                    _ => {}
+                }
+            }
+            self.time += 0.1;
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(self.width, 900.))), time: Some(self.time), events, ..Default::default() };
+            let Card { ctx, rail, session, form, launch, .. } = self;
+            let mut out = ctx.run_ui(input, |ui| {
+                crate::metrics::apply(ui.ctx(), &matrix_desktop::Preferences::default(), 1.);
+                if let Some(l) = super::show(ui.ctx(), rail, std::path::Path::new("/x"), Some(session), form, true, &matrix_desktop::DARK) {
+                    *launch = Some(l);
+                }
+            });
+            out.textures_delta.clear();
+            let mut seen = vec![];
+            out.shapes.iter().for_each(|c| placed(&c.shape, &mut seen));
+            seen
+        }
+
+        fn settle(&mut self) -> Vec<(String, egui::Pos2)> {
+            let mut seen = vec![];
+            for _ in 0..12 { seen = self.frame(vec![]); }
+            seen
+        }
+
+        fn shows(&mut self, text: &str) -> bool {
+            self.settle().iter().any(|(s, _)| s == text)
+        }
+
+        fn click(&mut self, at: egui::Pos2) {
+            let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            for events in [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)]] { self.frame(events); }
+        }
+
+        fn tap(&mut self, name: &str) {
+            let seen = self.settle();
+            let at = seen.iter().rev().find(|(s, _)| s == name).unwrap_or_else(|| panic!("{}: no «{name}» to tap: {seen:?}", self.width)).1;
+            self.click(at);
+        }
+
+        /// «‹» or, on a desktop, the X of the title bar.
+        fn title_button(&mut self, close: bool) {
+            self.settle();
+            let left = if self.width > 600. { crate::rail::WIDTH } else { 0. };
+            let (span, width) = crate::rail::drawer_span(left, egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(self.width, 900.)), self.width <= 600.);
+            self.click(egui::pos2(if close { span + width - 30. } else { span + 30. }, 28.));
+        }
+    }
+
+    #[test]
+    fn save_is_there_only_while_something_differs_from_the_profile() {
+        let t = matrix_desktop::i18n::t;
+        for width in [436., 1280.] {
+            let mut c = Card::new(width);
+            assert!(!c.shows(t("Save")), "{width}: nothing changed");
+            assert!(!c.shows("Restore"), "{width}: «Restore» is gone");
+            c.form.name = "Anna B".into();
+            let seen = c.settle();
+            let save = seen.iter().find(|(s, _)| s == t("Save")).unwrap_or_else(|| panic!("{width}: a changed name offers «Save»: {seen:?}")).1;
+            assert!(save.y < crate::rail::HEAD, "{width}: «Save» is in the title bar: {save:?}");
+            c.form.name = "Anna".into();
+            assert!(!c.shows(t("Save")), "{width}: back to the saved name");
+            c.form.name = "Anna B".into();
+            c.tap(t("Save"));
+            c.settle();
+            assert!(c.form.sent, "{width}: «Save» writes the name");
+        }
+    }
+
+    #[test]
+    fn leaving_with_unsaved_changes_asks_first_by_every_way_out() {
+        use crate::rail::State;
+        let t = matrix_desktop::i18n::t;
+        type Way = (&'static str, fn(&mut Card), fn(&State) -> bool);
+        let ways: [Way; 7] = [
+            ("back", |c| c.title_button(false), |r| r.settings),
+            ("close", |c| c.title_button(true), |r| !r.any_drawer()),
+            // As in the app: the shell closes the drawers while the key is still down.
+            ("escape", |c| { c.rail.close_drawers(); c.frame(vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]); }, |r| !r.any_drawer()),
+            ("settings", |c| c.rail.set_settings(true), |r| r.settings),
+            ("spaces", |c| c.rail.set_edit(true), |r| r.edit),
+            ("category", |c| c.rail.set_category(crate::rail::Category::Chat), |r| r.category == Some(crate::rail::Category::Chat)),
+            ("email row", |c| c.tap(matrix_desktop::i18n::t("Email")), |r| r.email),
+        ];
+        for width in [436., 1280.] {
+            for (way, go, there) in &ways {
+                // A phone has no X: «‹» is its only button.
+                if *way == "close" && width < 600. { continue; }
+                // Nothing changed: out at once.
+                let mut c = Card::new(width);
+                c.settle();
+                go(&mut c);
+                assert!(!c.shows(t("Discard changes?")) && there(&c.rail), "{width} {way}: nothing to ask");
+
+                let mut c = Card::new(width);
+                c.settle();
+                c.form.name = "Anna B".into();
+                c.settle();
+                go(&mut c);
+                assert!(c.shows(t("Discard changes?")), "{width} {way}: asks");
+                assert!(c.rail.accounts && c.form.name == "Anna B", "{width} {way}: still on «Profile», edit kept");
+                c.tap(t("Cancel"));
+                assert!(!c.shows(t("Discard changes?")) && c.rail.accounts && c.form.name == "Anna B", "{width} {way}: «Cancel» stays");
+                go(&mut c);
+                c.tap(t("Discard"));
+                c.settle();
+                assert!(there(&c.rail) && !c.rail.accounts, "{width} {way}: «Discard» goes where asked");
+                assert!(c.form.name != "Anna B", "{width} {way}: the edit is dropped");
+            }
+        }
+    }
+
+    #[test]
+    fn another_account_waits_for_the_answer_on_unsaved_changes() {
+        let t = matrix_desktop::i18n::t;
+        let other = std::path::Path::new("/y");
+        let mut c = Card::new(1280.);
+        c.settle();
+        assert!(!c.form.hold_switch(other, true), "nothing changed: switch at once");
+        c.form.name = "Anna B".into();
+        c.settle();
+        assert!(!c.form.hold_switch(other, false), "«Profile» is not open");
+        assert!(c.form.hold_switch(other, true));
+        c.tap(t("Discard"));
+        c.settle();
+        assert!(matches!(c.launch.take(), Some(super::Launch::Open(d)) if d == other), "«Discard» switches");
+        assert!(!c.form.hold_switch(other, true));
+    }
+
     #[test]
     fn other_account_rows_hand_out_the_account_and_leave_the_drawer_open() {
         use eframe::egui::{self, Event, Modifiers, PointerButton};
@@ -1170,12 +1331,12 @@ mod tests {
                 let mut nodes = Vec::new();
                 // The row was wider for a while, and «Rimuovi foto» arrives with the profile: no button may keep the old width.
                 for (step, width) in [w + 40., w + 40., w, w, w].into_iter().enumerate() {
-                    let mut out = ctx.run_ui(raw(width), |ui| { super::profile_buttons(ui, &mut f, true, step >= 2, false, true, true); });
+                    let mut out = ctx.run_ui(raw(width), |ui| { super::photo_buttons(ui, &mut f, step >= 2); });
                     out.textures_delta.clear();
                     nodes = out.platform_output.accesskit_update.into_iter().flat_map(|u| u.nodes).map(|(_, n)| n).collect();
                 }
                 let rects: Vec<_> = nodes.iter().filter(|n| n.role() == egui::accesskit::Role::Button).filter_map(|n| n.bounds().map(|b| (n.label().unwrap_or("").to_owned(), b))).collect();
-                assert_eq!(rects.len(), 4, "{pref:?} {w}: choose, remove, save, restore: {rects:?}");
+                assert_eq!(rects.len(), 2, "{pref:?} {w}: choose, remove: {rects:?}");
                 for (i, (name, b)) in rects.iter().enumerate() {
                     assert!(b.x0 >= -0.5 && b.x1 <= w as f64 + 0.5, "{pref:?} at {w}: «{name}» leaves the row: {b:?}");
                     for (other, c) in &rects[i + 1..] {

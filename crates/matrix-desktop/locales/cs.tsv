@@ -26,6 +26,8 @@
 	Add to a space	Přidat do prostoru
 	Add	Přidat
 	Cancel	Zrušit
+	Discard changes?	Zahodit změny?
+	Discard	Zahodit
 	Unpin	Odepnout
 	Pin to top	Připnout nahoru
 	Remove from low priority	Odebrat z nízké priority
@@ -548,7 +550,6 @@ menu	Bring All to Front	Všechna okna do popředí
 	This device does not have the account's recovery keys: enter the key to read old encrypted messages	Toto zařízení nemá klíče pro obnovení účtu: zadejte klíč, abyste mohli číst staré zašifrované zprávy
 	This account has no recovery key: without one, encrypted messages are lost with the devices	Tento účet nemá klíč pro obnovení: bez něj se zašifrované zprávy ztratí spolu se zařízeními
 	Restoring…	Obnovování…
-	Restore	Obnovit
 	Not now	Teď ne
 	Don't ask again for this account	Pro tento účet se už neptat
 	Copy recovery key	Kopírovat klíč pro obnovení
@@ -808,16 +809,6 @@ emoji	Pin	Špendlík
 	Download speech model	Stáhnout hlasový model
 	Download translation model ({n} MB)	Stáhnout překladový model ({n} MB)
 	Download translation models ({n} MB)	Stáhnout překladové modely ({n} MB)
-	Speech recognition model.	Model rozpoznávání řeči.
-	Apple speech recognition model, downloaded by the system.	Model Apple pro rozpoznávání řeči, stahuje ho systém.
-	Translation model.	Překladový model.
-	Translation models.	Překladové modely.
-	Downloaded only once: it stays on this device.	Stahuje se jen jednou a zůstává v tomto zařízení.
-	Downloaded only once: they stay on this device.	Stahují se jen jednou: zůstávají v tomto zařízení.
-	Transcription happens on this device: the audio does not leave it.	Přepis probíhá v tomto zařízení: zvuk ho neopouští.
-	Translation happens on this device: the text is not sent out to be translated.	Překlad probíhá v tomto zařízení: text se nikam neodesílá k překladu.
-	Size: {n} MB	Velikost: {n} MB
-	License: {name}	Licence: {name}
 	Installed · {n} MB	Nainstalováno · {n} MB
 	Translation	Překlad
 	Transcription and translation	Přepis a překlad
@@ -830,7 +821,6 @@ emoji	Pin	Špendlík
 	Model	Model
 	From file	Ze souboru
 	Load from file	Načíst ze souboru
-	Instructions	Návod
 	From language	Zdrojový jazyk
 	To language	Cílový jazyk
 	Invalid model	Neplatný model

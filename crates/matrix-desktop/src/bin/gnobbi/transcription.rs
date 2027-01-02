@@ -118,12 +118,11 @@ fn button(ui: &mut Ui, label: &str) -> bool {
     crate::metrics::clickable(ui.add(egui::Button::new(label).min_size(egui::vec2(h, h)))).clicked()
 }
 
-/// What a download button offers: its label, and the box behind «Info». The box is the one place where the app explains
-/// something (asked by the owner); every sentence in it must stay true of the code.
+/// What a download button offers: its label, with the size where the app knows it.
 pub enum Download<'a> {
     Speech(&'static Catalogued),
-    /// The user's own file, by its size: never downloaded, and the app knows neither its source nor its licence.
-    Own(u64),
+    /// The user's own file: never downloaded, so it has no button.
+    Own,
     /// The system's own model (Apple 26): the app knows neither its size nor its licence, and the system updates it.
     SystemSpeech,
     /// The pairs spoken of: those to fetch, or those on disk.
@@ -135,24 +134,13 @@ fn mb(bytes: u64) -> u64 { (bytes + 500_000) / 1_000_000 }
 
 fn total_mb(models: &[&Catalogued]) -> u64 { mb(models.iter().map(|m| m.size).sum()) }
 
-/// Where the (i) leaves the link to open, for the app to pick up.
-fn source_link() -> egui::Id { egui::Id::new("model-source-link") }
-
-pub fn take_source_link(ctx: &egui::Context) -> Option<matrix_desktop::SafeWebUrl> {
-    ctx.data_mut(|d| {
-        let url = d.get_temp(source_link());
-        d.remove::<matrix_desktop::SafeWebUrl>(source_link());
-        url
-    })
-}
-
 impl<'a> Download<'a> {
     pub fn speech(model: &'static Catalogued) -> Self { if transcribe::backend() == Backend::Apple { Self::SystemSpeech } else { Self::Speech(model) } }
 
     pub fn label(&self) -> String {
         match self {
             Self::Speech(model) => i18n::t("Download speech model ({n} MB)").replace("{n}", &mb(model.size).to_string()),
-            Self::Own(_) => String::new(),
+            Self::Own => String::new(),
             Self::SystemSpeech => i18n::t("Download speech model").to_owned(),
             Self::Translation(models) => {
                 let label = if models.len() == 1 { i18n::t("Download translation model ({n} MB)") } else { i18n::t("Download translation models ({n} MB)") };
@@ -160,55 +148,13 @@ impl<'a> Download<'a> {
             }
         }
     }
-
-    fn lines(&self) -> Vec<String> {
-        let size = |mb: u64| i18n::t("Size: {n} MB").replace("{n}", &mb.to_string());
-        let license = |names: &str| i18n::t("License: {name}").replace("{name}", names);
-        let once = || i18n::t("Downloaded only once: it stays on this device.").to_owned();
-        let heard = || i18n::t("Transcription happens on this device: the audio does not leave it.").to_owned();
-        match self {
-            Self::Speech(model) => vec![i18n::t("Speech recognition model.").to_owned(), once(), heard(), size(mb(model.size)), license(model.license)],
-            Self::Own(bytes) => vec![heard(), size(mb(*bytes))],
-            Self::SystemSpeech => vec![i18n::t("Apple speech recognition model, downloaded by the system.").to_owned(), heard()],
-            Self::Translation(models) => {
-                let pairs: Vec<(&str, &str)> = models.iter().filter_map(|m| m.id.strip_prefix("opus-mt-")?.split_once('-')).collect();
-                // One or two models: the directions. All of them: just the languages.
-                let languages: Vec<String> = if pairs.len() <= 2 {
-                    pairs.iter().map(|(from, to)| format!("{} → {}", language_name(from), language_name(to))).collect()
-                } else {
-                    LANGS.iter().filter(|c| pairs.iter().any(|(from, to)| from == *c || to == *c)).map(|c| language_name(c).to_owned()).collect()
-                };
-                let mut licenses: Vec<&str> = models.iter().map(|m| m.license).collect();
-                licenses.sort_unstable();
-                licenses.dedup();
-                vec![
-                    if models.len() == 1 { i18n::t("Translation model.") } else { i18n::t("Translation models.") }.to_owned(),
-                    languages.join(", "),
-                    if models.len() == 1 { once() } else { i18n::t("Downloaded only once: they stay on this device.").to_owned() },
-                    i18n::t("Translation happens on this device: the text is not sent out to be translated.").to_owned(),
-                    size(total_mb(models)),
-                    license(&licenses.join(", ")),
-                ]
-            }
-        }
-    }
-
-    /// The catalogued files the box names as sources. None for the system's model: the app does not know them.
-    fn sources(&self) -> Vec<&'static Catalogued> {
-        match self {
-            Self::Speech(model) => vec![model],
-            Self::SystemSpeech | Self::Own(_) => vec![],
-            Self::Translation(models) => models.to_vec(),
-        }
-    }
 }
 
-/// The width of a button labelled `label` and of its «i» on one line.
+/// The width of a button labelled `label`.
 fn width(ui: &Ui, label: &str) -> f32 {
     let font = egui::TextStyle::Button.resolve(ui.style());
     let text = ui.painter().layout_no_wrap(label.to_owned(), font, egui::Color32::PLACEHOLDER).size().x;
-    let h = crate::metrics::button();
-    (text + 2. * ui.spacing().button_padding.x).max(h) + crate::metrics::get().gap + h
+    (text + 2. * ui.spacing().button_padding.x).max(crate::metrics::button())
 }
 
 /// What `offer` takes on one line.
@@ -216,55 +162,17 @@ pub fn offer_width(ui: &Ui, what: &Download) -> f32 {
     width(ui, &what.label())
 }
 
-/// The download button and, beside it, the «i» that opens the box. True when the download was asked.
+/// The download button. True when the download was asked.
 pub fn offer(ui: &mut Ui, what: &Download) -> bool {
     let h = crate::metrics::button();
     let button = egui::Button::new(what.label()).min_size(egui::vec2(h, h));
-    // A label longer than the line wraps inside the button and leaves room for the «i».
+    // A label longer than the line wraps inside the button.
     let response = if width(ui, &what.label()) > ui.available_width() {
-        ui.add_sized(egui::vec2((ui.available_width() - h - crate::metrics::get().gap).max(h), h), button.wrap())
+        ui.add_sized(egui::vec2(ui.available_width().max(h), h), button.wrap())
     } else {
         ui.add(button)
     };
-    let pressed = crate::metrics::clickable(response).clicked();
-    info(ui, what);
-    pressed
-}
-
-/// The «i» and its box: what the model is, then where each file comes from, as a link.
-pub fn info(ui: &mut Ui, what: &Download) {
-    // Not `icons::button`: its id is the same in twin rows, which would share one box.
-    let (rect, slot) = ui.allocate_exact_size(egui::Vec2::splat(crate::metrics::button()), egui::Sense::hover());
-    let info = crate::icons::button_at(ui, rect, slot.id.with("info"), crate::icons::Icon::Info, false, crate::metrics::get().icon, i18n::t("Info"), None, true, 1.);
-    egui::Popup::from_toggle_button_response(&info).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-        crate::dir::scope(ui, |ui| {
-            ui.set_width(crate::dir::fit(ui, 260.));
-            // Eight links on a phone can be taller than the screen.
-            egui::ScrollArea::vertical().max_height(ui.ctx().content_rect().height() * 0.6).show(ui, |ui| {
-                for line in what.lines() { ui.add(egui::Label::new(line).wrap()); }
-                for model in what.sources() { source(ui, model); }
-                if matches!(what, Download::Translation(_)) { link(ui, i18n::t("Instructions"), GUIDE); }
-            });
-        });
-    });
-}
-
-/// How to make and load one's own translation models.
-const GUIDE: &str = "https://github.com/meska/gnobbi/blob/main/TRANSLATION_MODELS.md";
-
-fn source(ui: &mut Ui, model: &Catalogued) {
-    let host = model.url.split('/').nth(2).unwrap_or_default();
-    link(ui, &format!("{} · {host}", model.id), model.url);
-}
-
-fn link(ui: &mut Ui, label: &str, url: &str) {
-    let Some(url) = matrix_desktop::SafeWebUrl::parse(url) else { return };
-    let text = RichText::new(label).color(ui.visuals().hyperlink_color);
-    let link = egui::Button::new(text).frame_when_inactive(false).wrap().min_size(egui::vec2(0., crate::metrics::button()));
-    if crate::metrics::clickable(ui.add(link)).clicked() {
-        ui.data_mut(|d| d.insert_temp(source_link(), url));
-        ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
-    }
+    crate::metrics::clickable(response).clicked()
 }
 
 fn progress(percent: u8, downloading: bool) -> String {
@@ -542,7 +450,7 @@ fn speech_row(ui: &mut Ui, state: &mut Settings, t: &DesignTokens) {
     }));
     if chosen != selected { (state.selected, state.picked) = (Some(chosen), true); }
     let (bytes, what) = match &state.custom {
-        Some((id, bytes)) if *id == selected => (*bytes, Download::Own(*bytes)),
+        Some((id, bytes)) if *id == selected => (*bytes, Download::Own),
         _ => (speech_models::model(&selected).size, Download::Speech(speech_models::model(&selected))),
     };
     if let Some(press) = model_row(ui, state.model, &installed_label(mb(bytes)), None, &what) { state.action = Some(press); }
@@ -562,17 +470,17 @@ fn model_row(ui: &mut Ui, model: Model, installed: &str, part: Option<String>, w
         Model::Download(n) => (progress(n, true), Some(i18n::t("Cancel")), Press::Cancel),
         Model::Installed => (installed.to_owned(), Some(i18n::t("Delete")), Press::Delete),
     };
-    let need = width(ui, &label.map_or_else(|| what.label(), str::to_owned)) + delete.map_or(0., |d| width(ui, d) - crate::metrics::button());
+    let need = width(ui, &label.map_or_else(|| what.label(), str::to_owned)) + delete.map_or(0., |d| width(ui, d) + crate::metrics::get().gap);
     let mut pressed = None;
     let mut row = |ui: &mut Ui, status: Option<&str>| {
         ui.horizontal(|ui| {
             ui.with_layout(crate::dir::row_rev(egui::Align::Center), |ui| {
-                // At the end of the row, but in reading order: the button, then its «i», as in the bubble.
+                // At the end of the row, but in reading order.
                 let size = egui::vec2((need.ceil() + 1.).min(ui.available_width()), crate::metrics::button());
                 ui.allocate_ui_with_layout(size, crate::dir::row(egui::Align::Center), |ui| match label {
                     // A download is cancelled by an X, the last control of the row.
-                    Some(_) if matches!(model, Model::Download(_)) => { info(ui, what); if crate::info::close_icon(ui, i18n::t("Cancel")).clicked() { pressed = Some(press); } }
-                    Some(label) => { if button(ui, label) { pressed = Some(press); } info(ui, what); }
+                    Some(_) if matches!(model, Model::Download(_)) => { if crate::info::close_icon(ui, i18n::t("Cancel")).clicked() { pressed = Some(press); } }
+                    Some(label) => { if button(ui, label) { pressed = Some(press); } }
                     None => {
                         if delete.is_some_and(|d| button(ui, d)) { pressed = Some(Press::Delete); }
                         if offer(ui, what) { pressed = Some(press); }
@@ -750,52 +658,23 @@ mod tests {
         assert!(bad.is_empty(), "{bad:#?}");
     }
 
-    /// The labels on screen before and after a tap on the «i» beside the download button.
-    fn info(draw: &mut dyn FnMut(&mut Ui)) -> (Vec<String>, Vec<String>) {
-        let ctx = context();
-        let mut nodes = Vec::new();
-        for _ in 0..3 { nodes = frame(&ctx, vec![], draw); }
-        let before: Vec<String> = nodes.iter().map(|n| n.0.clone()).collect();
-        let at = nodes.iter().find(|(l, _)| l == "Info").unwrap_or_else(|| panic!("no «Info» in {before:?}")).1.center();
-        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
-        for events in [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)], vec![], vec![]] { nodes = frame(&ctx, events, draw); }
-        (before, nodes.into_iter().map(|n| n.0).collect())
-    }
-
     #[test]
-    fn the_download_button_names_the_model_and_the_box_opens_only_on_info() {
+    fn a_download_names_its_size_and_has_no_info_box() {
         let t = &matrix_desktop::LIGHT;
-        if support() == Availability::Unsupported { return; }
-        let (before, after) = info(&mut |ui| { bubble(ui, &Row::Consent(speech_model()), t); });
-        assert!(before.iter().any(|l| l == "Download speech model (60 MB)"), "{before:?}");
-        let box_lines = ["Speech recognition model.", "Downloaded only once: it stays on this device.",
-            "Transcription happens on this device: the audio does not leave it.", "Size: 60 MB", "License: MIT"];
-        for line in box_lines {
-            assert!(!before.iter().any(|l| l == line), "shown under the button: {line}");
-            assert!(after.iter().any(|l| l == line), "missing {line:?} in {after:?}");
-        }
-    }
-
-    #[test]
-    fn the_translation_box_names_the_languages_and_the_licences_of_what_it_downloads() {
-        let t = &matrix_desktop::LIGHT;
-        let row = Row::ConsentPair(pair(&["it-en", "en-de"]));
-        let (before, after) = info(&mut |ui| { bubble(ui, &row, t); });
-        assert!(before.iter().any(|l| l == "Download translation models (132 MB)"), "{before:?}");
-        for line in ["Translation models.", "Italian → English, English → German", "Downloaded only once: they stay on this device.", "Translation happens on this device: the text is not sent out to be translated.",
-            "Size: 132 MB", "License: Apache-2.0, CC-BY-4.0"] {
-            assert!(after.iter().any(|l| l == line), "missing {line:?} in {after:?}");
-        }
         assert_eq!(Download::Translation(&pair(&["it-en"])).label(), "Download translation model (70 MB)");
-        let all: Vec<_> = translation_models().collect();
-        assert_eq!(Download::Translation(&all).lines()[1], "Italian, English, French, German, Spanish");
-    }
-
-    #[test]
-    fn the_system_model_box_claims_neither_size_nor_licence_nor_a_single_download() {
         assert_eq!(Download::SystemSpeech.label(), "Download speech model");
-        assert_eq!(Download::SystemSpeech.lines(), ["Apple speech recognition model, downloaded by the system.",
-            "Transcription happens on this device: the audio does not leave it."]);
+        if support() == Availability::Unsupported { return; }
+        let ctx = context();
+        let installed = Settings { model: Model::Installed, translation: Some(rows(&ALL, None)), ..Default::default() };
+        for mut state in [Settings::default(), installed] {
+            let nodes = (0..3).map(|_| frame(&ctx, vec![], &mut |ui| {
+                bubble(ui, &Row::Consent(speech_model()), t);
+                bubble(ui, &Row::ConsentPair(pair(&["it-en", "en-de"])), t);
+                both(ui, &mut state);
+            })).last().unwrap();
+            assert!(nodes.iter().any(|(l, _)| l == "Download translation models (132 MB)"), "{nodes:?}");
+            assert!(nodes.iter().all(|(l, _)| l != "Info"), "{nodes:?}");
+        }
     }
 
     #[test]
@@ -836,19 +715,6 @@ mod tests {
                     let Some(x) = nodes.iter().find(|(l, _)| l == i18n::t("Cancel")).map(|n| n.1) else { panic!("no cancel in {nodes:?}") };
                     let edge = if lang == "ar" { x.left() - (480. - width) } else { width - x.right() };
                     if edge.abs() > 1. || (x.width() - side).abs() > 0.5 { wrong.push(format!("{lang} {width} state {n}: {x:?} {edge}")); }
-                }
-            }
-            if support() != Availability::Unsupported {
-                // A settings row downloading a model, on either page: the cancel is the last control, after its «i».
-                for page in [(|ui, state| speech_page(ui, state, &matrix_desktop::LIGHT)) as fn(&mut Ui, &mut Settings), translation_rows] {
-                    let (ctx, mut state) = (context(), Settings { model: Model::Download(10), translation: Some(rows(&[], Some("it"))), ..Default::default() });
-                    let mut draw = |ui: &mut Ui| crate::dir::scope(ui, |ui| page(ui, &mut state));
-                    let mut nodes = Vec::new();
-                    for _ in 0..3 { nodes = frame(&ctx, vec![], &mut draw); }
-                    let Some(x) = nodes.iter().find(|(l, _)| l == i18n::t("Cancel")).map(|n| n.1) else { panic!("no cancel in {nodes:?}") };
-                    let Some(info) = nodes.iter().find(|(l, r)| l == i18n::t("Info") && (r.center().y - x.center().y).abs() < 1.).map(|n| n.1) else { panic!("no «i» beside {x:?} in {nodes:?}") };
-                    let after = if lang == "ar" { x.right() <= info.left() } else { x.left() >= info.right() };
-                    if !after || (x.width() - crate::metrics::button()).abs() > 0.5 { wrong.push(format!("{lang} settings: {x:?} info {info:?}")); }
                 }
             }
         }
@@ -925,79 +791,6 @@ mod tests {
     fn both(ui: &mut Ui, state: &mut Settings) {
         speech_page(ui, state, &matrix_desktop::LIGHT);
         translation_rows(ui, state);
-    }
-
-    /// The labels of the two pages, then those after a tap on the `n`th «i» from the top, and where the controls are.
-    fn settings_info(state: &mut Settings, n: usize, ctx: &egui::Context) -> (Vec<(String, egui::Rect)>, Vec<String>) {
-        let mut draw = |ui: &mut Ui| both(ui, state);
-        let mut before = Vec::new();
-        for _ in 0..3 { before = frame(ctx, vec![], &mut draw); }
-        let mut buttons: Vec<egui::Rect> = before.iter().filter(|(l, _)| l == "Info").map(|n| n.1).collect();
-        buttons.sort_by(|a, b| a.top().total_cmp(&b.top()));
-        let at = buttons.get(n).unwrap_or_else(|| panic!("no «Info» {n} in {before:?}")).center();
-        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
-        let mut nodes = Vec::new();
-        for events in [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)], vec![], vec![]] { nodes = frame(ctx, events, &mut draw); }
-        (before, nodes.into_iter().map(|n| n.0).collect())
-    }
-
-    /// Taps `name` in a context already drawn and returns the link left for the app.
-    fn tap_on(ctx: &egui::Context, name: &str, draw: &mut dyn FnMut(&mut Ui)) -> Option<matrix_desktop::SafeWebUrl> {
-        let mut nodes = Vec::new();
-        for _ in 0..2 { nodes = frame(ctx, vec![], draw); }
-        let at = nodes.iter().find(|(l, _)| l == name).unwrap_or_else(|| panic!("no «{name}» in {nodes:?}")).1.center();
-        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
-        for events in [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)]] { frame(ctx, events, draw); }
-        take_source_link(ctx)
-    }
-
-    #[test]
-    fn what_is_installed_has_its_info_with_the_source_of_each_file() {
-        if support() == Availability::Unsupported { return; }
-        let installed = || Settings { model: Model::Installed, translation: Some(rows(&ALL, None)), ..Default::default() };
-        let (before, speech) = settings_info(&mut installed(), 0, &context());
-        assert_eq!(before.iter().filter(|(l, _)| l == "Info").count(), 5, "{before:?}");
-        // The «i» comes after its button, as in the bubble.
-        let x = |name: &str| before.iter().filter(|(l, _)| l == name).map(|n| n.1.center()).min_by(|a, b| a.y.total_cmp(&b.y)).unwrap().x;
-        assert!(x("Info") > x("Delete"), "{before:?}");
-        let source = format!("{} · huggingface.co", speech_models::DEFAULT);
-        assert!(speech.iter().any(|l| *l == source), "{speech:?}");
-        let (ctx, mut state) = (context(), installed());
-        settings_info(&mut state, 0, &ctx);
-        let link = tap_on(&ctx, &source, &mut |ui| both(ui, &mut state));
-        assert_eq!(link.map(|url| url.as_str().to_owned()).as_deref(), Some(speech_models::model(speech_models::DEFAULT).url));
-        // The second «i» is the Italian row's: its two files and no other.
-        let (_, translation) = settings_info(&mut installed(), 1, &context());
-        assert!(!translation.iter().any(|l| l.contains("opus-mt-fr")), "{translation:?}");
-        for name in ["it-en", "en-it"] {
-            let line = format!("opus-mt-{name} · github.com");
-            assert!(translation.iter().any(|l| *l == line), "missing {line:?} in {translation:?}");
-        }
-    }
-
-    #[test]
-    fn only_the_translation_box_links_the_instructions() {
-        if support() == Availability::Unsupported { return; }
-        let installed = || Settings { model: Model::Installed, translation: Some(rows(&ALL, None)), ..Default::default() };
-        let (_, speech) = settings_info(&mut installed(), 0, &context());
-        assert!(!speech.iter().any(|l| l == "Instructions"), "{speech:?}");
-        let (ctx, mut state) = (context(), installed());
-        settings_info(&mut state, 1, &ctx);
-        let link = tap_on(&ctx, "Instructions", &mut |ui| both(ui, &mut state));
-        assert_eq!(link.map(|url| url.as_str().to_owned()).as_deref(), Some("https://github.com/meska/gnobbi/blob/main/TRANSLATION_MODELS.md"));
-    }
-
-    #[test]
-    fn with_one_pair_missing_the_button_and_the_box_speak_of_that_pair_only() {
-        if support() == Availability::Unsupported { return; }
-        let mut state = Settings { model: Model::Installed, translation: Some(rows(&ALL[1..], None)), ..Default::default() };
-        // Speech, then the Italian row.
-        let (before, after) = settings_info(&mut state, 1, &context());
-        assert!(before.iter().any(|(l, _)| l == "Download translation model (70 MB)"), "{before:?}");
-        for line in ["Translation model.", "Italian → English", "Size: 70 MB", "License: Apache-2.0", "opus-mt-it-en · github.com"] {
-            assert!(after.iter().any(|l| l == line), "missing {line:?} in {after:?}");
-        }
-        assert!(!after.iter().any(|l| l.contains("CC-BY") || l.starts_with("opus-mt-en")), "{after:?}");
     }
 
     /// The translation page with these pairs on disk, as the app reads them from the folders.

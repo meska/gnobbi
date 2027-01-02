@@ -64,7 +64,6 @@ pub fn show(ui: &mut egui::Ui, bar: &TopBar, t: &DesignTokens) -> Option<Action>
     let font = egui::FontId::proportional(m.body);
     let retry = (bar.phase == Phase::Failed).then(|| ui.painter().layout_no_wrap(i18n::t("Retry").to_owned(), font.clone(), rgb(t.accent)));
     let end = match &bar.phase {
-        Phase::Missing(_) => 2. * side,
         Phase::Failed => side + retry.as_ref().map_or(0., |g| g.size().x + 2. * m.pad_x),
         _ => side,
     };
@@ -110,9 +109,6 @@ pub fn show(ui: &mut egui::Ui, bar: &TopBar, t: &DesignTokens) -> Option<Action>
             Phase::Missing(_) | Phase::Downloading(_) => {
                 if crate::icons::button_at(ui, slot(0.), egui::Id::unique(CANCEL_ID), Icon::X, false, m.icon, i18n::t("Cancel"), None, true, 1.).clicked() {
                     action = Some(Action::Cancel);
-                }
-                if let Phase::Missing(models) = &bar.phase {
-                    crate::transcription::info(&mut ui.new_child(egui::UiBuilder::new().max_rect(slot(1.))), &Download::Translation(models));
                 }
             }
             _ => {

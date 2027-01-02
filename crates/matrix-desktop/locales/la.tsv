@@ -20,6 +20,8 @@
 	Leave	Exi
 	Add	Adde
 	Cancel	Abroga
+	Discard changes?	Mutationes abicere?
+	Discard	Abice
 	Unpin	Solve
 	Pin to top	In summo fige
 	Remove from {name}	Ex {name} amove
@@ -354,7 +356,6 @@ message	Unpin	Solve
 	Camera	Camera photographica
 @plural	{n} key exported	{n} clavis exportata|{n} claves exportatae
 	Restoring…	Restituitur…
-	Restore	Restitue
 	Not now	Non nunc
 	Copy recovery key	Clavem recuperationis exscribe
 	Save to file	In documento serva
@@ -995,7 +996,6 @@ room_access	Public	Publicum
 	Model	Exemplar
 	From file	E tabella
 	Load from file	E tabella onerare
-	Instructions	Praecepta
 	From language	Lingua fontis
 	To language	Lingua metae
 	Invalid model	Exemplar invalidum
@@ -1072,16 +1072,6 @@ tab	Join	Intra
 	Download speech model	Depone exemplar vocis
 	Download translation model ({n} MB)	Depone exemplar translationis ({n} MB)
 	Download translation models ({n} MB)	Depone exemplaria translationis ({n} MB)
-	Speech recognition model.	Exemplar ad vocem agnoscendam.
-	Apple speech recognition model, downloaded by the system.	Exemplar Applianum vocis agnoscendae, a systemate depromptum.
-	Translation model.	Exemplar translationis.
-	Translation models.	Exemplaria translationis.
-	Downloaded only once: it stays on this device.	Semel tantum deponitur et in hoc instrumento manet.
-	Downloaded only once: they stay on this device.	Semel tantum depromuntur: in hoc instrumento manent.
-	Transcription happens on this device: the audio does not leave it.	Transcriptio in hoc instrumento fit: sonus inde non exit.
-	Translation happens on this device: the text is not sent out to be translated.	Translatio in hoc instrumento fit: textus transferendus foras non mittitur.
-	Size: {n} MB	Magnitudo: {n} MB
-	License: {name}	Licentia: {name}
 	Only {from} → {to}	Tantum {from} → {to}
 	Status phrase	Sententia status
 	Calls	Vocationes

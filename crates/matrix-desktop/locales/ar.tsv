@@ -27,6 +27,8 @@
 	Add to a space	إضافة إلى مساحة
 	Add	إضافة
 	Cancel	إلغاء
+	Discard changes?	تجاهل التغييرات؟
+	Discard	تجاهل
 	Unpin	إلغاء التثبيت
 	Pin to top	تثبيت في الأعلى
 	Remove from low priority	إزالة من الأولوية المنخفضة
@@ -543,7 +545,6 @@ menu	Bring All to Front	إحضار الكل إلى المقدمة
 	This device does not have the account's recovery keys: enter the key to read old encrypted messages	لا يملك هذا الجهاز مفاتيح استرداد الحساب: أدخل المفتاح لقراءة الرسائل المشفرة القديمة
 	This account has no recovery key: without one, encrypted messages are lost with the devices	ليس لهذا الحساب مفتاح استرداد: بدونه تضيع الرسائل المشفرة عند فقدان الأجهزة
 	Restoring…	جارٍ الاستعادة…
-	Restore	استعادة
 	Not now	ليس الآن
 	Don't ask again for this account	لا تسأل مجددًا لهذا الحساب
 	Copy recovery key	نسخ مفتاح الاسترداد
@@ -809,16 +810,6 @@ emoji	Pin	دَبُّوس
 	Download speech model	تنزيل نموذج الصوت
 	Download translation model ({n} MB)	تنزيل نموذج الترجمة ({n} م.ب)
 	Download translation models ({n} MB)	تنزيل نماذج الترجمة ({n} م.ب)
-	Speech recognition model.	نموذج للتعرف على الكلام.
-	Apple speech recognition model, downloaded by the system.	نموذج Apple للتعرّف على الكلام، ينزّله النظام.
-	Translation model.	نموذج ترجمة.
-	Translation models.	نماذج ترجمة.
-	Downloaded only once: it stays on this device.	يُنزَّل مرة واحدة فقط ويبقى على هذا الجهاز.
-	Downloaded only once: they stay on this device.	تُنزَّل مرة واحدة فقط: وتبقى على هذا الجهاز.
-	Transcription happens on this device: the audio does not leave it.	يتم تحويل الصوت إلى نص على هذا الجهاز: الصوت لا يغادره.
-	Translation happens on this device: the text is not sent out to be translated.	تتم الترجمة على هذا الجهاز: لا يُرسل النص إلى الخارج لترجمته.
-	Size: {n} MB	الحجم: {n} م.ب
-	License: {name}	الترخيص: {name}
 	Installed · {n} MB	مثبَّت · {n} م.ب
 	Translation	الترجمة
 	Transcription and translation	النسخ والترجمة
@@ -831,7 +822,6 @@ emoji	Pin	دَبُّوس
 	Model	النموذج
 	From file	من ملف
 	Load from file	تحميل من ملف
-	Instructions	التعليمات
 	From language	لغة المصدر
 	To language	لغة الهدف
 	Invalid model	نموذج غير صالح

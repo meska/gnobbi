@@ -27,6 +27,8 @@
 	Add to a space	הוספה למרחב
 	Add	הוספה
 	Cancel	ביטול
+	Discard changes?	לבטל את השינויים?
+	Discard	ביטול השינויים
 	Unpin	ביטול נעיצה
 	Pin to top	נעיצה למעלה
 	Remove from low priority	הסרה מעדיפות נמוכה
@@ -543,7 +545,6 @@ menu	Bring All to Front	העברת הכול לחזית
 	This device does not have the account's recovery keys: enter the key to read old encrypted messages	למכשיר הזה אין מפתחות שחזור לחשבון: יש להזין את המפתח לקריאת הודעות מוצפנות ישנות
 	This account has no recovery key: without one, encrypted messages are lost with the devices	לחשבון הזה אין מפתח שחזור: בלעדיו הודעות מוצפנות יאבדו עם המכשירים
 	Restoring…	משחזר…
-	Restore	שחזור
 	Not now	לא עכשיו
 	Don't ask again for this account	לא לשאול שוב בחשבון הזה
 	Copy recovery key	העתקת מפתח שחזור
@@ -743,16 +744,6 @@ tab	Join	הצטרפות
 	Download speech model	הורדת מודל דיבור
 	Download translation model ({n} MB)	הורדת מודל תרגום ({n} MB)
 	Download translation models ({n} MB)	הורדת מודלי תרגום ({n} MB)
-	Speech recognition model.	מודל לזיהוי דיבור.
-	Apple speech recognition model, downloaded by the system.	מודל זיהוי הדיבור של Apple, המערכת מורידה אותו.
-	Translation model.	מודל תרגום.
-	Translation models.	מודלי תרגום.
-	Downloaded only once: it stays on this device.	ההורדה מתבצעת פעם אחת בלבד, והמודל נשאר במכשיר.
-	Downloaded only once: they stay on this device.	ההורדה נעשית פעם אחת בלבד: הם נשארים במכשיר הזה.
-	Transcription happens on this device: the audio does not leave it.	התמלול מתבצע במכשיר הזה: השמע לא יוצא ממנו.
-	Translation happens on this device: the text is not sent out to be translated.	התרגום מתבצע במכשיר הזה: הטקסט לא נשלח החוצה לצורך תרגום.
-	Size: {n} MB	גודל: {n} MB
-	License: {name}	רישיון: {name}
 	Installed · {n} MB	מותקן · {n} MB
 	Translation	תרגום
 	Transcription and translation	תמלול ותרגום
@@ -765,7 +756,6 @@ tab	Join	הצטרפות
 	Model	מודל
 	From file	מקובץ
 	Load from file	טעינה מקובץ
-	Instructions	הוראות
 	From language	שפת מקור
 	To language	שפת יעד
 	Invalid model	מודל לא תקין

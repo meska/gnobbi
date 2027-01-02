@@ -28,6 +28,8 @@
 	Add to a space	Додати до простору
 	Add	Додати
 	Cancel	Скасувати
+	Discard changes?	Відхилити зміни?
+	Discard	Відхилити
 	Unpin	Відкріпити
 	Pin to top	Закріпити нагорі
 	Remove from low priority	Прибрати з низького пріоритету
@@ -600,7 +602,6 @@ menu	Bring All to Front	Усі вікна на передній план
 	This device does not have the account's recovery keys: enter the key to read old encrypted messages	На цьому пристрої немає ключів відновлення облікового запису: введіть ключ, щоб читати старі зашифровані повідомлення
 	This account has no recovery key: without one, encrypted messages are lost with the devices	У цього облікового запису немає ключа відновлення: без нього зашифровані повідомлення втрачаються разом із пристроями
 	Restoring…	Відновлення…
-	Restore	Відновити
 	Not now	Не зараз
 	Don't ask again for this account	Більше не питати для цього облікового запису
 	Copy recovery key	Копіювати ключ відновлення
@@ -894,16 +895,6 @@ emoji	Pin	Кнопка
 	Download speech model	Завантажити мовну модель
 	Download translation model ({n} MB)	Завантажити модель перекладу ({n} МБ)
 	Download translation models ({n} MB)	Завантажити моделі перекладу ({n} МБ)
-	Speech recognition model.	Модель розпізнавання мовлення.
-	Apple speech recognition model, downloaded by the system.	Модель розпізнавання мовлення Apple, її завантажує система.
-	Translation model.	Модель перекладу.
-	Translation models.	Моделі перекладу.
-	Downloaded only once: it stays on this device.	Завантажується лише раз і залишається на цьому пристрої.
-	Downloaded only once: they stay on this device.	Завантажуються лише один раз: залишаються на цьому пристрої.
-	Transcription happens on this device: the audio does not leave it.	Розшифрування виконується на цьому пристрої: аудіо його не залишає.
-	Translation happens on this device: the text is not sent out to be translated.	Переклад виконується на цьому пристрої: текст нікуди не надсилається для перекладу.
-	Size: {n} MB	Розмір: {n} МБ
-	License: {name}	Ліцензія: {name}
 	Installed · {n} MB	Встановлено · {n} МБ
 	Translation	Переклад
 	Transcription and translation	Транскрипція та переклад
@@ -916,7 +907,6 @@ emoji	Pin	Кнопка
 	Model	Модель
 	From file	З файлу
 	Load from file	Завантажити з файлу
-	Instructions	Інструкція
 	From language	Мова оригіналу
 	To language	Мова перекладу
 	Invalid model	Недійсна модель

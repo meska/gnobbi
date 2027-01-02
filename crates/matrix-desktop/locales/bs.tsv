@@ -27,6 +27,8 @@
 	Add to a space	Dodaj u prostor
 	Add	Dodaj
 	Cancel	Otkaži
+	Discard changes?	Odbaciti izmjene?
+	Discard	Odbaci
 	Unpin	Otkvači
 	Pin to top	Prikvači na vrh
 	Remove from low priority	Ukloni iz niskog prioriteta
@@ -549,7 +551,6 @@ menu	Bring All to Front	Prebaci sve naprijed
 	This device does not have the account's recovery keys: enter the key to read old encrypted messages	Ovaj uređaj nema ključeve za oporavak računa: unesi ključ da pročitaš stare šifrirane poruke
 	This account has no recovery key: without one, encrypted messages are lost with the devices	Ovaj račun nema ključ za oporavak: bez njega se šifrirane poruke gube zajedno s uređajima
 	Restoring…	Vraćanje…
-	Restore	Vrati
 	Not now	Ne sada
 	Don't ask again for this account	Ne pitaj ponovo za ovaj račun
 	Copy recovery key	Kopiraj ključ za oporavak
@@ -743,16 +744,6 @@ tab	Join	Pridruži
 	Download speech model	Preuzmi govorni model
 	Download translation model ({n} MB)	Preuzmi model za prevođenje ({n} MB)
 	Download translation models ({n} MB)	Preuzmi modele za prevođenje ({n} MB)
-	Speech recognition model.	Model za prepoznavanje govora.
-	Apple speech recognition model, downloaded by the system.	Appleov model za prepoznavanje govora, preuzima ga sistem.
-	Translation model.	Model za prevođenje.
-	Translation models.	Modeli za prevođenje.
-	Downloaded only once: it stays on this device.	Preuzima se samo jednom i ostaje na ovom uređaju.
-	Downloaded only once: they stay on this device.	Preuzimaju se samo jednom: ostaju na ovom uređaju.
-	Transcription happens on this device: the audio does not leave it.	Transkripcija se obavlja na ovom uređaju: zvuk ga ne napušta.
-	Translation happens on this device: the text is not sent out to be translated.	Prevođenje se obavlja na ovom uređaju: tekst se nigdje ne šalje na prevođenje.
-	Size: {n} MB	Veličina: {n} MB
-	License: {name}	Licenca: {name}
 	Installed · {n} MB	Instalirano · {n} MB
 	Translation	Prijevod
 	Transcription and translation	Transkripcija i prijevod
@@ -765,7 +756,6 @@ tab	Join	Pridruži
 	Model	Model
 	From file	Iz datoteke
 	Load from file	Učitaj iz datoteke
-	Instructions	Uputstva
 	From language	Izvorni jezik
 	To language	Ciljni jezik
 	Invalid model	Neispravan model

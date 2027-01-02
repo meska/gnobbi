@@ -27,6 +27,8 @@
 	Add to a space	Añadir a un espacio
 	Add	Añadir
 	Cancel	Cancelar
+	Discard changes?	¿Descartar los cambios?
+	Discard	Descartar
 	Unpin	Desfijar
 	Pin to top	Fijar arriba
 	Remove from low priority	Quitar de prioridad baja
@@ -549,7 +551,6 @@ menu	Bring All to Front	Traer todo al frente
 	This device does not have the account's recovery keys: enter the key to read old encrypted messages	Este dispositivo no tiene las claves de recuperación de la cuenta: introduce la clave para leer los mensajes cifrados antiguos
 	This account has no recovery key: without one, encrypted messages are lost with the devices	Esta cuenta no tiene clave de recuperación: sin ella, los mensajes cifrados se pierden con los dispositivos
 	Restoring…	Restaurando…
-	Restore	Restaurar
 	Not now	Ahora no
 	Don't ask again for this account	No volver a preguntar para esta cuenta
 	Copy recovery key	Copiar clave de recuperación
@@ -872,16 +873,6 @@ emoji	Pin	Alfiler
 	Download speech model	Descargar modelo de voz
 	Download translation model ({n} MB)	Descargar modelo de traducción ({n} MB)
 	Download translation models ({n} MB)	Descargar modelos de traducción ({n} MB)
-	Speech recognition model.	Modelo de reconocimiento de voz.
-	Apple speech recognition model, downloaded by the system.	Modelo de reconocimiento de voz de Apple, descargado por el sistema.
-	Translation model.	Modelo de traducción.
-	Translation models.	Modelos de traducción.
-	Downloaded only once: it stays on this device.	Se descarga una sola vez: se queda en este dispositivo.
-	Downloaded only once: they stay on this device.	Se descargan una sola vez: se quedan en este dispositivo.
-	Transcription happens on this device: the audio does not leave it.	La transcripción se hace en este dispositivo: el audio no sale de él.
-	Translation happens on this device: the text is not sent out to be translated.	La traducción se hace en este dispositivo: el texto no se envía fuera para traducirlo.
-	Size: {n} MB	Tamaño: {n} MB
-	License: {name}	Licencia: {name}
 	Transcription	Transcripción
 	Only {from} → {to}	Solo {from} → {to}
 	Status phrase	Frase de estado
@@ -891,7 +882,6 @@ emoji	Pin	Alfiler
 	Model	Modelo
 	From file	De archivo
 	Load from file	Cargar desde archivo
-	Instructions	Instrucciones
 	From language	Idioma de origen
 	To language	Idioma de destino
 	Invalid model	Modelo no válido

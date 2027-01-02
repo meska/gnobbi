@@ -27,6 +27,8 @@
 	Add to a space	Hozzáadás térhez
 	Add	Hozzáadás
 	Cancel	Mégse
+	Discard changes?	Elveti a módosításokat?
+	Discard	Elvetés
 	Unpin	Kitűzés megszüntetése
 	Pin to top	Kitűzés felülre
 	Remove from low priority	Eltávolítás az alacsony prioritásból
@@ -549,7 +551,6 @@ menu	Bring All to Front	Összes előtérbe hozása
 	This device does not have the account's recovery keys: enter the key to read old encrypted messages	Ezen az eszközön nincsenek meg a fiók helyreállítási kulcsai: add meg a kulcsot a régi titkosított üzenetek olvasásához
 	This account has no recovery key: without one, encrypted messages are lost with the devices	Ennek a fióknak nincs helyreállítási kulcsa: anélkül a titkosított üzenetek az eszközökkel együtt elvesznek
 	Restoring…	Visszaállítás…
-	Restore	Visszaállítás
 	Not now	Most nem
 	Don't ask again for this account	Ne kérdezd újra ennél a fióknál
 	Copy recovery key	Helyreállítási kulcs másolása
@@ -809,16 +810,6 @@ emoji	Pin	Rajszeg
 	Download speech model	Beszédmodell letöltése
 	Download translation model ({n} MB)	Fordítási modell letöltése ({n} MB)
 	Download translation models ({n} MB)	Fordítási modellek letöltése ({n} MB)
-	Speech recognition model.	Beszédfelismerő modell.
-	Apple speech recognition model, downloaded by the system.	Az Apple beszédfelismerő modellje, a rendszer tölti le.
-	Translation model.	Fordítási modell.
-	Translation models.	Fordítási modellek.
-	Downloaded only once: it stays on this device.	Csak egyszer töltődik le, és ezen az eszközön marad.
-	Downloaded only once: they stay on this device.	Csak egyszer kell letölteni: ezen az eszközön maradnak.
-	Transcription happens on this device: the audio does not leave it.	Az átirat ezen az eszközön készül: a hang nem hagyja el.
-	Translation happens on this device: the text is not sent out to be translated.	A fordítás ezen az eszközön történik: a szöveg nem kerül elküldésre fordításhoz.
-	Size: {n} MB	Méret: {n} MB
-	License: {name}	Licenc: {name}
 	Installed · {n} MB	Telepítve · {n} MB
 	Translation	Fordítás
 	Transcription and translation	Átirat és fordítás
@@ -831,7 +822,6 @@ emoji	Pin	Rajszeg
 	Model	Modell
 	From file	Fájlból
 	Load from file	Betöltés fájlból
-	Instructions	Útmutató
 	From language	Forrásnyelv
 	To language	Célnyelv
 	Invalid model	Érvénytelen modell

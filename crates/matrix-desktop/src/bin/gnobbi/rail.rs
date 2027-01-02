@@ -95,13 +95,37 @@ pub struct State {
     pub panel: Option<egui::Rect>,
 }
 
+/// Which drawer is out ("" = none) and which category page.
+pub type Place = (&'static str, Option<Category>);
+
 impl State {
-    /// Closes every drawer but the one being opened (`keep`: "edit", "settings", "devices", "accounts", "customize", "about" or "password").
+    fn flags(&mut self) -> [(&'static str, &mut bool); 12] {
+        [("edit", &mut self.edit), ("settings", &mut self.settings), ("devices", &mut self.devices), ("accounts", &mut self.accounts), ("customize", &mut self.customize), ("call-audio", &mut self.call_audio), ("call-test", &mut self.call_test_open), ("about", &mut self.about), ("password", &mut self.password), ("email", &mut self.email), ("speech", &mut self.speech_page), ("ignored", &mut self.ignored)]
+    }
+
+    /// Closes every drawer but the one being opened (`keep`: a name of [`State::flags`]).
     fn only(&mut self, keep: &str, on: bool) {
-        for (name, flag) in [("edit", &mut self.edit), ("settings", &mut self.settings), ("devices", &mut self.devices), ("accounts", &mut self.accounts), ("customize", &mut self.customize), ("call-audio", &mut self.call_audio), ("call-test", &mut self.call_test_open), ("about", &mut self.about), ("password", &mut self.password), ("email", &mut self.email), ("speech", &mut self.speech_page), ("ignored", &mut self.ignored)] {
+        for (name, flag) in self.flags() {
             if name == keep { *flag = on } else { *flag &= !on }
         }
         if on { self.category = None; }
+    }
+
+    /// The drawer that is out, for [`State::reopen`].
+    pub fn place(&mut self) -> Place {
+        let name = self.flags().into_iter().find(|(_, on)| **on).map_or("", |(name, _)| name);
+        (name, self.category)
+    }
+
+    pub fn reopen(&mut self, (name, category): Place) {
+        match category {
+            Some(category) => self.set_category(category),
+            None => {
+                self.only(name, true);
+                self.refresh_devices |= name == "devices";
+                self.refresh_ignored |= name == "ignored";
+            }
+        }
     }
 
     pub fn set_edit(&mut self, on: bool) { self.only("edit", on) }
@@ -623,7 +647,7 @@ fn page(ctx: &egui::Context, name: &str, shown: bool, child: bool) -> (f32, f32,
 
 /// Left edge and width of a drawer. In the single-column mobile layout the list fills the window, so the rail's right edge leaves
 /// no room: the drawer takes the whole content rect (already inside the safe area) instead of 0 px.
-fn drawer_span(rail_right: f32, content: egui::Rect, compact: bool) -> (f32, f32) {
+pub(crate) fn drawer_span(rail_right: f32, content: egui::Rect, compact: bool) -> (f32, f32) {
     if compact { (content.left(), content.width()) } else { (rail_right, DRAWER.min(content.right() - rail_right)) }
 }
 

@@ -28,6 +28,8 @@
 	Add to a space	添加到空间
 	Add	添加
 	Cancel	取消
+	Discard changes?	放弃更改？
+	Discard	放弃
 	Unpin	取消置顶
 	Pin to top	置顶
 	Remove from low priority	移出低优先级
@@ -600,7 +602,6 @@ menu	Bring All to Front	全部置于前面
 	This device does not have the account's recovery keys: enter the key to read old encrypted messages	此设备没有该账户的恢复密钥：请输入密钥以读取旧的加密消息
 	This account has no recovery key: without one, encrypted messages are lost with the devices	此账户没有恢复密钥：没有它，加密消息会随设备一起丢失
 	Restoring…	正在恢复…
-	Restore	恢复
 	Not now	以后再说
 	Don't ask again for this account	不再为此账户询问
 	Copy recovery key	复制恢复密钥
@@ -894,16 +895,6 @@ emoji	Pin	图钉
 	Download speech model	下载语音模型
 	Download translation model ({n} MB)	下载翻译模型（{n} MB）
 	Download translation models ({n} MB)	下载翻译模型（{n} MB）
-	Speech recognition model.	语音识别模型。
-	Apple speech recognition model, downloaded by the system.	Apple 语音识别模型，由系统下载。
-	Translation model.	翻译模型。
-	Translation models.	翻译模型。
-	Downloaded only once: it stays on this device.	只需下载一次，之后保留在本设备上。
-	Downloaded only once: they stay on this device.	只需下载一次，之后保留在此设备上。
-	Transcription happens on this device: the audio does not leave it.	转写在本设备上完成：音频不会离开设备。
-	Translation happens on this device: the text is not sent out to be translated.	翻译在本设备上完成：文本不会发送到外部进行翻译。
-	Size: {n} MB	大小：{n} MB
-	License: {name}	许可证：{name}
 	Installed · {n} MB	已安装 · {n} MB
 	Translation	翻译
 	Transcription and translation	转写与翻译
@@ -916,7 +907,6 @@ emoji	Pin	图钉
 	Model	模型
 	From file	来自文件
 	Load from file	从文件载入
-	Instructions	使用说明
 	From language	源语言
 	To language	目标语言
 	Invalid model	模型无效

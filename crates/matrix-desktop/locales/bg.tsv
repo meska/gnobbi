@@ -28,6 +28,8 @@
 	Add to a space	Добавяне към пространство
 	Add	Добави
 	Cancel	Отказ
+	Discard changes?	Да се отхвърлят ли промените?
+	Discard	Отхвърляне
 	Unpin	Откачи
 	Pin to top	Закачи най-отгоре
 	Remove from low priority	Премахни от нисък приоритет
@@ -600,7 +602,6 @@ menu	Bring All to Front	Всички най-отпред
 	This device does not have the account's recovery keys: enter the key to read old encrypted messages	Това устройство няма ключовете за възстановяване на профила: въведете ключа, за да четете стари шифровани съобщения
 	This account has no recovery key: without one, encrypted messages are lost with the devices	Този профил няма ключ за възстановяване: без него шифрованите съобщения се губят заедно с устройствата
 	Restoring…	Възстановяване…
-	Restore	Възстанови
 	Not now	Не сега
 	Don't ask again for this account	Не питай повече за този профил
 	Copy recovery key	Копирай ключа за възстановяване
@@ -894,16 +895,6 @@ emoji	Pin	Кабърче
 	Download speech model	Изтегляне на гласов модел
 	Download translation model ({n} MB)	Изтегляне на модел за превод ({n} MB)
 	Download translation models ({n} MB)	Изтегляне на модели за превод ({n} MB)
-	Speech recognition model.	Модел за разпознаване на реч.
-	Apple speech recognition model, downloaded by the system.	Модел на Apple за разпознаване на реч, изтеглен от системата.
-	Translation model.	Модел за превод.
-	Translation models.	Модели за превод.
-	Downloaded only once: it stays on this device.	Изтегля се само веднъж и остава на това устройство.
-	Downloaded only once: they stay on this device.	Изтеглят се само веднъж: остават на това устройство.
-	Transcription happens on this device: the audio does not leave it.	Транскрипцията се извършва на това устройство: звукът не го напуска.
-	Translation happens on this device: the text is not sent out to be translated.	Преводът се извършва на това устройство: текстът не се изпраща навън за превод.
-	Size: {n} MB	Размер: {n} MB
-	License: {name}	Лиценз: {name}
 	Installed · {n} MB	Инсталиран · {n} MB
 	Translation	Превод
 	Transcription and translation	Транскрипция и превод
@@ -916,7 +907,6 @@ emoji	Pin	Кабърче
 	Model	Модел
 	From file	От файл
 	Load from file	Зареждане от файл
-	Instructions	Инструкции
 	From language	От език
 	To language	На език
 	Invalid model	Невалиден модел
