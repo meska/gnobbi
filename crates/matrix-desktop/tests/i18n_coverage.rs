@@ -151,7 +151,7 @@ fn de_ru_match_italian_keys() {
 #[test]
 fn tlh_vec_la_are_complete() {
     // Names, units, file names and loanwords that are the same word in the language.
-    const SAME: &[&str] = &["Emoji", "File", "Media", "Moderator", "Sepia", "Server", "Thread", "Video", "video", "Audio", "error", "example.org", "gnobbi-keys.txt", "gnobbi-recovery-key.txt", "{text} in {path}", "±{n} m", "Zoom", "Matrix ID", "Wi-Fi", "🎥 Video", "🎵 Audio", "📎 File", "Info", "Original", "Menu", "Gnomes", "Invite", "local", "No", "Zoom {n}", "{n} m", "{n} km", "GIF", "Recover", "(you)", "Language", "{month} {year}", "September", "October", "November", "December"];
+    const SAME: &[&str] = &["Emoji", "File", "Media", "Moderator", "Sepia", "Server", "Thread", "Video", "video", "Audio", "error", "example.org", "gnobbi-keys.txt", "gnobbi-recovery-key.txt", "{text} in {path}", "±{n} m", "Zoom", "Matrix ID", "Wi-Fi", "🎥 Video", "🎵 Audio", "📎 File", "Info", "Original", "Menu", "Volume", "Gnomes", "Invite", "local", "No", "Zoom {n}", "{n} m", "{n} km", "GIF", "Recover", "(you)", "Language", "{month} {year}", "September", "October", "November", "December"];
     let keys = keys_used();
     let italian = parse(LANGUAGES.iter().find(|l| l.code == "it").unwrap().source, 2).0;
     let mut bad = Vec::new();
