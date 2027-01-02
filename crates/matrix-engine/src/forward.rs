@@ -52,7 +52,7 @@ pub enum Forward {
     Reupload { source: Origin, thumbnail: Option<(Origin, Value)>, mime: String, info: Value, content: Value },
 }
 
-/// The content of the forwards this run queued, by transaction id: until the server echoes the event the timeline holds a
+/// The content of the forwards and video GIFs this run queued, by transaction id: until the server echoes the event the timeline holds a
 /// local item with no raw JSON to read the mark from (same idea as `sending::sent_album`). Bounded: an older entry only
 /// costs the label of a message that is already gone from the queue.
 /// shortcut: in memory, so after a restart the bubble of a queued forward shows the fallback until the server echoes it (the
@@ -61,7 +61,7 @@ pub enum Forward {
 static QUEUED: std::sync::Mutex<Vec<(String, Value)>> = std::sync::Mutex::new(Vec::new());
 
 #[cfg(feature = "sdk")]
-fn remember(transaction_id: &str, content: &Value) {
+pub(crate) fn remember(transaction_id: &str, content: &Value) {
     let mut queued = QUEUED.lock().unwrap_or_else(|e| e.into_inner());
     if queued.len() >= 64 {
         queued.remove(0);
@@ -69,7 +69,7 @@ fn remember(transaction_id: &str, content: &Value) {
     queued.push((transaction_id.to_owned(), content.clone()));
 }
 
-/// The content of a forward this run queued (see `QUEUED`).
+/// The content of a forward or video GIF this run queued (see `QUEUED`).
 #[cfg(feature = "sdk")]
 pub fn queued_content(transaction_id: &str) -> Option<Value> {
     QUEUED.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(t, _)| t == transaction_id).map(|(_, c)| c.clone())

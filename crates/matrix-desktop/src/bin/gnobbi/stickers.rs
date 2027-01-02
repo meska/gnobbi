@@ -787,12 +787,14 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, textures: &Avatars, t: &Design
         if !crowded { top_actions(ui, &mut panel.manage); }
         crowded
     }).inner;
+    let above = ui.cursor().top();
     error_line(ui, panel);
     if panel.scope.as_ref().is_some_and(|scope| panel.room_failed(scope)) {
         ui.label(RichText::new(i18n::t("Packs not loaded")).color(ui.visuals().error_fg_color));
     }
     let (cols, side) = grid(w);
-    let height = rows * side + 3. * GAP; // half a row shows there is more to scroll
+    // Half a row shows there is more to scroll. The error lines take their room from the grid: the bar stays put.
+    let height = (rows * side + 3. * GAP - (ui.cursor().top() - above)).max(side);
     let packs = match &panel.packs {
         Some(Ok(p)) => matrix_engine::stickers::packs_of_kind(panel.local.sorted(p), gif),
         other => {
@@ -2048,6 +2050,14 @@ mod tests {
             assert!((slots[0].top() - empty_slots[0].top()).abs() < 0.5 && (a.height() - b.height()).abs() < 0.5, "{window}: {slots:?} {empty_slots:?}");
             assert!(slots[0].top() >= cells[0].bottom() && slots[0].bottom() <= a.bottom() + 0.5, "{window}: {a:?} {:?} {:?}", cells[0], slots[0]);
         }
+    }
+
+    #[test]
+    fn an_error_line_takes_its_room_from_the_grid_not_from_the_pack_bar() {
+        let mut fine = Panel { packs: Some(Ok(vec![pack("a")])), ..Default::default() };
+        let mut failed = Panel { packs: Some(Ok(vec![pack("a")])), error: Some("Video too long"), ..Default::default() };
+        let ((a, _, slots), (b, _, failed_slots)) = (layout(390., &mut fine), layout(390., &mut failed));
+        assert!((a.height() - b.height()).abs() < 0.5 && (slots[0].top() - failed_slots[0].top()).abs() < 0.5, "{a:?} {b:?}");
     }
 
     #[test]

@@ -823,10 +823,14 @@ pub(crate) async fn queue_text(
         use matrix_sdk::ruma::events::room::message::{MessageType, RoomMessageEventContent, VideoMessageEventContent};
         let (Some(body), Some(url)) = (video["body"].as_str(), video["url"].as_str()) else { return Err(SendError::InvalidInput) };
         let content = RoomMessageEventContent::new(MessageType::Video(VideoMessageEventContent::plain(body.to_owned(), url.into())));
+        let sent = video.clone();
         // ruma's `info` drops the GIF marks, so it travels beside the typed content; the timeline adds the thread relation.
         let extra = [("info".to_owned(), video["info"].take())].into_iter().collect();
         let handle = timeline.send_with_extra_content(content.into(), Some(extra)).await.map_err(|_| SendError::Transport)?;
-        return echo_of(&mut updates, room, request, handle).await;
+        let queued = echo_of(&mut updates, room, request, handle).await?;
+        // The local echo has no raw JSON: without this it reads as a plain video until the server echoes it.
+        crate::forward::remember(queued.0.as_str(), &sent);
+        return Ok(queued);
     }
     let content = match (&request.sticker, &request.poll) {
         (Some(s), _) => crate::stickers::content_of(&s.sticker).map_err(|_| SendError::InvalidInput)?.into(),
@@ -1233,7 +1237,20 @@ mod video_thread_tests {
             transaction_id: super::fresh_transaction_id(), body: String::new(), attachment: None, poll: None, mentions: Vec::new(),
             sticker: Some(super::StickerSend { sticker, thread: thread.map(matrix_domain::EventId::new) }),
         };
+        let timeline = std::sync::Arc::new(timeline);
         super::queue_text(&client, &room, &timeline, &request).await.unwrap();
+        // The local echo is a moving picture from the start: a poster fetched for it as a video would stay.
+        let row = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                if let Some(media) = crate::room_sync::loaded(&room, &timeline).await.local.into_iter().find_map(|l| l.event.media) {
+                    break media;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("local echo");
+        assert_eq!((row.kind, row.animated), (crate::history::MediaKind::Image, true));
         let echo = client.send_queue().local_echoes().await.unwrap().into_values().flatten().next().expect("queued");
         let matrix_sdk::send_queue::LocalEchoContent::Event { serialized_event, .. } = echo.content else { panic!("an event") };
         serde_json::from_str(serialized_event.into_raw().0.json().get()).unwrap()
